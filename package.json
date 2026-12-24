@@ -1,0 +1,71 @@
+{
+  "name": "ensemble-projects",
+  "version": "0.1.0-beta.1",
+  "description": "Project management inside Obsidian. Table, Gantt and Kanban over plain Markdown notes, with a local API for agents and scripts.",
+  "repository": "github:CrolionDL/Ensemble-Projects",
+  "type": "module",
+  "main": "main.js",
+  "imports": {
+    "#main": "./src/main.ts",
+    "#store": "./src/store/index.ts",
+    "#store/*": "./src/store/*.ts",
+    "#ui/*": "./src/ui/*.ts",
+    "#modals/*": "./src/modals/*.ts",
+    "#test/*": "./test/*.ts"
+  },
+  "scripts": {
+    "dev": "run-p dev:js dev:css",
+    "dev:js": "pnpm build:viewer && tsdown --watch",
+    "dev:css": "node scripts/build-styles.mjs --watch",
+    "build": "run-p build:js build:css",
+    "build:js": "pnpm build:viewer && PRODUCTION=1 tsdown",
+    "build:css": "PRODUCTION=1 node scripts/build-styles.mjs",
+    "check": "run-p check:**",
+    "check:code": "oxlint ./src ./packages ./test",
+    "check:format": "oxfmt --check ./src ./packages ./test",
+    "check:submission": "eslint --max-warnings 0 src/ packages/",
+    "check:types": "tsc -noEmit -skipLibCheck",
+    "fix": "run-p fix:**",
+    "fix:code": "oxlint --fix ./src ./packages ./test",
+    "fix:format": "oxfmt ./src ./packages ./test",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "demo": "vitest run --config test/demo/vitest.config.ts --root .",
+    "test:coverage": "vitest run --coverage",
+    "build:viewer": "node scripts/build-viewer.mjs",
+    "build:packages": "pnpm --filter @dotpm/core --filter @dotpm/api --filter @dotpm/viewer build"
+  },
+  "devDependencies": {
+    "@2bad/axiom": "2.1.1",
+    "@2bad/tsconfig": "4.0.0",
+    "@arethetypeswrong/cli": "0.18.6",
+    "@dotpm/api": "workspace:*",
+    "@dotpm/core": "workspace:*",
+    "@dotpm/ui": "workspace:*",
+    "@types/node": "26.6.12",
+    "@typescript-eslint/parser": "8.76.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.17.0",
+    "eslint-plugin-obsidianmd": "0.6.0",
+    "happy-dom": "21.0.4",
+    "lightningcss": "1.33.0",
+    "monkey-around": "3.0.0",
+    "npm-run-all2": "9.1.0",
+    "obsidian": "1.13.1",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "publint": "0.3.25",
+    "tsdown": "0.23.10",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "volta": {
+    "node": "24.15.0",
+    "pnpm": "11.5.3"
+  },
+  "packageManager": "pnpm@11.5.3"
+}

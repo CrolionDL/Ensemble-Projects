@@ -1,0 +1,58 @@
+/* How text sits in a chip, badge, count or small button, everywhere in the plugin.
+
+   The text's box is trimmed to the height of its capitals, digits and Chinese characters, and that
+   box is what gets centered. A line box centers on the font's ascent and descent instead,
+   rounded to whole pixels, which leaves the glyphs a pixel or two off at some sizes.
+   The hair of space on top makes up for Chinese characters and bold capitals, which reach
+   a little above the font's stated capital height.
+
+   A new pill joins one of the two lists below. It never nudges its text with padding,
+   `top` or a line-height of its own. SVG text has the same rule in `svgText` (dom.ts). */
+
+/* The text is an element of its own beside an icon or dot; the pill is a flex row. */
+.pm-chip-label,
+.pm-chip-btn-label,
+.pm-chip-btn-detail,
+.pm-split-btn-label,
+.pm-filter-chip-field > span:not(.pm-filter-chip-icon),
+.pm-vh-count,
+.pm-update-count {
+  padding-top: 0.035em;
+  text-box: trim-both cap alphabetic;
+}
+
+/* The pill holds nothing but its text. */
+.pm-avatar,
+.pm-chip-btn-badge,
+.pm-crumb-badge,
+.pm-kanban-col-count,
+.pm-timeline-key,
+.pm-note-suggest-type,
+button.pm-filter-chip-op,
+button.pm-filter-chip-value {
+  display: inline-block;
+  align-content: center;
+  text-align: center;
+  white-space: nowrap;
+  padding-block: 0.035em 0;
+  text-box: trim-both cap alphabetic;
+}
+
+/* Trimmed text no longer holds a pill open, so its line height does. */
+.pm-chip,
+.pm-chip-btn-badge,
+.pm-crumb-badge,
+.pm-kanban-col-count,
+.pm-timeline-key,
+.pm-note-suggest-type {
+  box-sizing: content-box;
+  min-height: 1lh;
+}
+.pm-kanban-col-count,
+.pm-note-suggest-type {
+  min-height: calc(1lh + 2px);
+}
+/* A label inside a line of text, no taller than that text. */
+.pm-timeline-key {
+  min-height: calc(1lh - 2px);
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@dotpm/core",
+  "version": "0.2.0",
+  "description": "The dotpm domain: project and task types, dates, filtering, scheduling and the YAML pipeline",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dotpm/obsidian-pm.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "temporal-polyfill": "1.0.9"
+  }
+}

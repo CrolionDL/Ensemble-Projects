@@ -1,0 +1,439 @@
+/* Expected completion, deviation and state. Rows are flex lines whose name and track share
+   what the figures leave; when they can't, the figures drop to a second line together. */
+.pm-plan-strip {
+  margin-bottom: 12px;
+}
+.pm-plan-strip .pm-metric {
+  flex-basis: 150px;
+}
+.pm-plan-strip .pm-metric-value {
+  min-height: 26px;
+}
+.pm-plan-strip .pm-metric:last-child {
+  flex-grow: 1.6;
+}
+.pm-plan-strip .pm-metric:last-child .pm-metric-sub {
+  color: var(--text-muted);
+}
+.pm-plan-gaps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: -4px 0 12px;
+  padding: 0 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.pm-plan-detail .pm-plan-gaps {
+  margin: 0;
+  padding: 0;
+}
+.pm-plan-state {
+  white-space: nowrap;
+}
+
+/* The `button` prefix outranks core button chrome. */
+button.pm-plan-link,
+button.pm-plan-title {
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.pm-plan-link {
+  color: var(--text-accent);
+}
+button.pm-plan-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+button.pm-plan-link:hover,
+button.pm-plan-title:hover {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-accent-hover);
+  text-decoration: underline;
+}
+button.pm-plan-link:focus-visible,
+button.pm-plan-title:focus-visible,
+.pm-plan-row .pm-collapse-toggle:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+
+.pm-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 34px;
+  padding: 2px 0;
+  font-size: var(--font-ui-smaller);
+}
+.pm-plan-row--project {
+  margin: 0 -12px;
+  padding: 0 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+}
+.pm-plan-row--project:hover {
+  background: var(--background-modifier-hover);
+}
+.pm-plan-row--project.is-open {
+  background: var(--background-secondary);
+}
+.pm-plan-row--project .pm-plan-title {
+  font-size: var(--font-ui-small);
+}
+.pm-plan-row--head .pm-plan-title {
+  font-weight: 700;
+}
+.pm-plan-row--child .pm-plan-name {
+  padding-left: 20px;
+}
+.pm-plan-row--axis {
+  min-height: 0;
+  padding-bottom: 4px;
+}
+.pm-plan-row .pm-collapse-toggle {
+  margin: 0 -4px 0 -10px;
+}
+.pm-plan-name {
+  display: flex;
+  flex: 1 1 150px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pm-plan-name .pm-attention-dot {
+  margin-right: 2px;
+}
+/* Between the name and the bar, the same width in every row. */
+.pm-plan-side {
+  display: flex;
+  flex: 0 0 140px;
+  align-items: center;
+  gap: 4px 8px;
+  white-space: nowrap;
+}
+.pm-plan-track {
+  position: relative;
+  flex: 2 1 170px;
+  min-width: 0;
+}
+.pm-plan-axis {
+  display: flex;
+  justify-content: space-between;
+  height: 16px;
+  color: var(--text-faint);
+}
+.pm-plan-axis-end {
+  margin-left: auto;
+}
+.pm-plan-axis-today {
+  position: absolute;
+  transform: translateX(-50%);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-accent);
+}
+.pm-plan-axis-today--start {
+  transform: none;
+}
+.pm-plan-axis-today--end {
+  transform: translateX(-100%);
+}
+
+.pm-span {
+  position: relative;
+  height: 34px;
+}
+.pm-span-bar,
+.pm-span-late {
+  position: absolute;
+  top: 11px;
+  height: 12px;
+  border-radius: 4px;
+}
+.pm-span-bar {
+  min-width: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--pm-plan-color) 24%, var(--background-primary));
+}
+.pm-span-late {
+  box-sizing: border-box;
+  border: 1px dashed var(--text-muted);
+  border-left: none;
+  border-radius: 0 4px 4px 0;
+}
+.pm-span-fill {
+  height: 100%;
+  background: var(--pm-plan-color);
+}
+.pm-span-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text-accent);
+}
+
+.pm-plan-figures {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  max-width: 100%;
+}
+.pm-plan-row--axis .pm-plan-figures {
+  width: 426px;
+}
+.pm-plan-figure,
+.pm-plan-tasks {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pm-plan-figure-label {
+  color: var(--text-muted);
+}
+.pm-plan-figure--actual {
+  width: 76px;
+}
+.pm-plan-figure--expected {
+  width: 98px;
+}
+.pm-plan-figure--deviation {
+  width: 116px;
+}
+.pm-plan-figure--state {
+  width: 100px;
+}
+
+.pm-plan-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 8px 12px 8px 12px;
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+}
+.pm-plan-card > .pm-plan-detail:last-child {
+  margin-bottom: -12px;
+  border-radius: 0 0 var(--radius-m) var(--radius-m);
+}
+.pm-plan-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+}
+.pm-plan-fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pm-plan-list .pm-plan-row {
+  border-top: 1px solid var(--background-modifier-border);
+}
+.pm-plan-track--task {
+  display: grid;
+  grid-template-columns: minmax(24px, 1fr) 52px 72px;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.pm-plan-people {
+  display: flex;
+  flex-shrink: 0;
+}
+.pm-plan-due {
+  color: var(--text-muted);
+}
+.pm-plan-late {
+  color: var(--text-error);
+}
+.pm-plan-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--background-modifier-border);
+}
+.pm-plan-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--pm-plan-color);
+}
+.pm-plan-bar-tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text-normal);
+}
+
+.pm-prop-row--limit .pm-prop-label {
+  white-space: normal;
+}
+/* The field drops under its label once the two no longer fit side by side. */
+.pm-edit-props .pm-prop-row--limit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.pm-edit-props .pm-prop-row--limit .pm-prop-label {
+  flex: 0 0 148px;
+}
+.pm-edit-props .pm-prop-row--limit .pm-prop-value {
+  flex: 1 1 200px;
+}
+.pm-prop-row--limit .pm-prop-value,
+.pm-prop-row--limit .pm-rule-input {
+  min-width: 0;
+}
+.pm-prop-row--limit .pm-rule-input {
+  max-width: 100%;
+}
+.pm-prop-row--limit .pm-rule-input input {
+  flex: 0 1 220px;
+  min-width: 48px;
+}
+.pm-prop-row--limit .pm-rule-input span {
+  flex-shrink: 0;
+}
+
+.pm-plan-warning {
+  padding: 4px 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-warning);
+}
+.pm-prop-grid .pm-plan-warning {
+  grid-column: 1 / -1;
+}
+.pm-plan-note {
+  margin-top: 8px;
+  font-size: var(--font-ui-smaller);
+}
+.pm-plan-note-title {
+  font-weight: 600;
+  color: var(--text-warning);
+}
+.pm-plan-note-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.pm-baseline-head {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.pm-baseline-head button {
+  margin-left: auto;
+}
+.pm-baseline-table td {
+  white-space: nowrap;
+}
+.pm-baseline-table td:last-child {
+  width: 100%;
+  white-space: normal;
+}
+.modal.pm-baseline-modal {
+  width: min(560px, 92vw);
+}
+.pm-baseline-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pm-baseline-intro {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.pm-baseline-projects {
+  max-height: 240px;
+  overflow: auto;
+}
+.pm-baseline-project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: var(--font-ui-small);
+}
+.pm-baseline-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-baseline-modal .pm-plan-note {
+  margin-top: 0;
+}
+.pm-baseline-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pm-baseline-reason textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+/* Milestones the state hangs on, and those past their baseline date. */
+.pm-timeline--noted {
+  height: 104px;
+}
+.pm-timeline--noted.pm-timeline--two-rows {
+  height: 170px;
+}
+.pm-timeline--noted .pm-timeline-item--low .pm-timeline-label {
+  top: 104px;
+}
+.pm-timeline--noted .pm-timeline-item--low::before {
+  height: 74px;
+}
+.pm-timeline-notes {
+  margin-top: 2px;
+}
+.pm-timeline-item--key .pm-timeline-dot {
+  width: 12px;
+  height: 12px;
+  top: 15px;
+  border-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
+}
+.pm-timeline-key {
+  margin-right: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.pm-timeline-late {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  color: var(--text-error);
+}
+.pm-timeline-item--late .pm-timeline-dot {
+  border-color: var(--color-red);
+}

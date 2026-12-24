@@ -1,0 +1,120 @@
+/* The page standard: every page fills the width it has, splits into columns by its own
+   width rather than the window's, and puts its content in cards on a 4/8/12 spacing grid. */
+.pm-overview,
+.pm-edit,
+.pm-project-list-container {
+  padding: 12px 16px 24px;
+  overflow: auto;
+  container: pm-page / inline-size;
+}
+
+.pm-page-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+/* Columns wrap once they no longer fit, so the break follows the interface size as well as
+   the width, which a query condition can't. */
+.pm-page-main {
+  flex: 999 1 560px;
+}
+.pm-page-side {
+  flex: 1 1 300px;
+}
+.pm-page-main,
+.pm-page-side,
+.pm-edit-column,
+.pm-edit-wide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.pm-edit-wide:not(:empty) {
+  margin-bottom: 12px;
+}
+.pm-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.pm-card {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+}
+.pm-card--flush {
+  padding: 0;
+  overflow: auto hidden;
+}
+.pm-card--flush > .pm-card-head {
+  margin: 0;
+  padding: 10px 12px 2px;
+}
+.pm-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.pm-card-title {
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.pm-card-note {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+/* The `button` prefix outranks core button chrome. */
+button.pm-attention-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: calc(100% + 12px);
+  height: 30px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--font-ui-smaller);
+  text-align: left;
+}
+button.pm-attention-row:hover {
+  background: var(--background-modifier-hover);
+}
+button.pm-attention-row:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+.pm-attention-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--pm-glyph-color);
+}
+.pm-attention-text {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pm-attention-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-normal);
+}
+.pm-attention-project {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}

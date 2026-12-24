@@ -1,0 +1,359 @@
+// @vitest-environment happy-dom
+import type { App, Plugin } from 'obsidian'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type PMPlugin from '#main'
+import { type ProjectRef, ProjectStore, VaultIndex, setBaseline } from '#store'
+import { type FakeAppLike, makeFakeApp } from '#test/fakeVault'
+import {
+  DEFAULT_SETTINGS,
+  type PMSettings,
+  type Project,
+  type StateThresholds,
+  type Task,
+  deviationText,
+  makeTask,
+  percentText,
+  setLocale
+} from '@dotpm/core'
+import { openBaseline } from '#modals/BaselineModal'
+import { parseLimit, renderThresholdFields } from '#ui/ThresholdFields'
+import { renderMilestones } from './panels'
+import { baselineSignature, planSignature, renderBaselineCard, renderPlanRows, renderPlanStrip } from './planPanels'
+
+vi.mock('#ui/ModalFactory', () => ({ openTaskByPath: vi.fn<() => Promise<void>>() }))
+vi.mock('obsidian', async (original) => ({
+  ...(await original<object>()),
+  Modal: class {
+    modalEl = activeDocument.body.createDiv('modal')
+    contentEl = this.modalEl.createDiv()
+    onOpen(): void {}
+    onClose(): void {}
+    setTitle(): void {}
+    open(): void {
+      this.onOpen()
+    }
+    close(): void {
+      this.onClose()
+      this.modalEl.remove()
+    }
+  },
+  ButtonComponent: class {
+    buttonEl: HTMLButtonElement
+    constructor(parent: HTMLElement) {
+      this.buttonEl = parent.createEl('button')
+    }
+    setButtonText(text: string): this {
+      this.buttonEl.textContent = text
+      return this
+    }
+    setCta(): this {
+      return this
+    }
+    setDisabled(disabled: boolean): this {
+      this.buttonEl.disabled = disabled
+      return this
+    }
+    onClick(run: () => void): this {
+      this.buttonEl.addEventListener('click', run)
+      return this
+    }
+  }
+}))
+
+const DAY = (day: number): string => `2026-01-${String(day).padStart(2, '0')}`
+
+const found = <T>(value: T | null | undefined): T => {
+  if (value == null) throw new Error('not found')
+  return value
+}
+
+describe('plan panels', () => {
+  let app: FakeAppLike
+  let settings: PMSettings
+  let index: VaultIndex
+  let store: ProjectStore
+  let plugin: PMPlugin
+  let host: HTMLElement
+
+  const task = (id: string, over: Partial<Task> = {}): Task =>
+    makeTask({ id, title: id, status: 'in-progress', start: DAY(1), due: DAY(20), ...over })
+  const project = async (title: string, tasks: Task[], parent?: Project): Promise<Project> => {
+    const created = await store.createProject(title, 'Projects', { parentPath: parent?.filePath })
+    for (const entry of tasks) await store.insertTask(created, entry)
+    return created
+  }
+  const ref = (of: Project): ProjectRef => found(index.projectRef(of.filePath))
+  const baseline = (of: Project, reason?: string) =>
+    setBaseline({ app: app as unknown as App, index, store }, of.filePath, { reason, date: DAY(1) })
+  const button = (text: string, from: ParentNode = activeDocument): HTMLButtonElement =>
+    found([...from.querySelectorAll('button')].find((el) => el.textContent === text))
+  const texts = (selector: string): string[] => [...host.querySelectorAll(selector)].map((el) => el.textContent)
+
+  const rows = (refs: ProjectRef[], selected: string | null = null) => {
+    host.empty()
+    const onSelect = vi.fn<(path: string | null) => void>()
+    const openProject = vi.fn<(path: string) => Promise<void>>(() => Promise.resolve())
+    const list = refs.map((entry) => ({ ref: entry }))
+    renderPlanRows(host, { plugin, rows: list, title: 'Rows', selected, onSelect, openProject })
+    return { onSelect, openProject }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 0, 10, 12) })
+    setLocale('zh')
+    app = makeFakeApp({ liveMetadataCache: true }).app
+    settings = { ...DEFAULT_SETTINGS }
+    index = new VaultIndex(app as unknown as App, () => settings)
+    index.register({ registerEvent: () => undefined } as unknown as Plugin)
+    store = new ProjectStore(app as unknown as App, () => settings, index)
+    plugin = {
+      app,
+      settings,
+      index,
+      store,
+      openAsMarkdown: vi.fn<(path: string) => Promise<void>>(() => Promise.resolve())
+    } as unknown as PMPlugin
+    host = activeDocument.body.createDiv()
+  })
+  afterEach(() => {
+    activeDocument.body.empty()
+    setLocale('en')
+    vi.useRealTimers()
+  })
+
+  it('shows four sub-projects as worked out by hand, and as planOf has them', async () => {
+    const root = await project('总项目', [])
+    // Ten of twenty days are gone by the 10th, so each task running 1-20 should be at 50%.
+    const parts = [
+      await project('用户中心', [task('a', { progress: 60 })], root),
+      await project('订单', [task('b', { progress: 45 }), task('b2', { progress: 41 })], root),
+      await project('支付', [task('c', { progress: 30 }), task('c2', { progress: 50, start: DAY(10) })], root),
+      await project('风控', [task('d', { progress: 45 })], root)
+    ]
+    await baseline(root)
+    rows(parts.map(ref))
+    const shown = [...host.querySelectorAll('.pm-plan-row--project')].map((row) =>
+      [...row.querySelectorAll('.pm-plan-figure')].map((el) => el.textContent)
+    )
+    expect(shown).toEqual([
+      ['实际60%', '应完成50%', '领先 10 个百分点', '正常'],
+      ['实际43%', '应完成50%', '落后 7 个百分点', '关注'],
+      // c2 runs 10-20: one of eleven days, so (50 + 9.09) / 2.
+      ['实际40%', '应完成29.5%', '领先 10.5 个百分点', '正常'],
+      ['实际45%', '应完成50%', '落后 5 个百分点', '正常']
+    ])
+    for (const [i, part] of parts.entries()) {
+      const plan = index.planOf(ref(part))
+      expect(shown[i][0]).toContain(percentText(found(plan.actual)))
+      expect(shown[i][1]).toContain(percentText(found(plan.expected)))
+      expect(shown[i][2]).toBe(deviationText(found(plan.deviation), index.thresholdsOf(ref(part))))
+    }
+
+    host.empty()
+    renderPlanStrip(host, plugin, ref(root))
+    expect(texts('.pm-metric-value')).toEqual(['47%', '44.9%', '领先 2.1 个百分点', '正常'])
+  })
+
+  it('says why, naming the lag and the late key milestone', async () => {
+    const review = task('评审', { type: 'milestone', start: '', status: 'todo', keyMilestone: true })
+    const p = await project('P', [task('a', { progress: 41 }), review])
+    await baseline(p)
+    await store.updateTask(p, '评审', { due: DAY(23) })
+    renderPlanStrip(host, plugin, ref(p))
+    expect(texts('.pm-plan-state')).toEqual(['关注'])
+    expect(texts('.pm-metric-sub').at(-1)).toBe('落后 9 个百分点 · 关键里程碑“评审”晚 3 天')
+
+    host.empty()
+    renderMilestones(host, plugin, [ref(p)])
+    expect(texts('.pm-timeline-key')).toEqual(['关键'])
+    expect(texts('.pm-timeline-late')).toEqual(['晚 3 天'])
+  })
+
+  it('shows no deviation without a baseline, and offers to set one', async () => {
+    const review = task('评审', { type: 'milestone', due: DAY(5), status: 'todo', keyMilestone: true })
+    const p = await project('P', [task('a', { progress: 10 }), review])
+    renderPlanStrip(host, plugin, ref(p))
+    expect(texts('.pm-metric-label')).toEqual(['实际', '状态'])
+    expect(host.textContent).toContain('未定基线')
+    expect(host.textContent).not.toMatch(/落后|领先|持平/)
+    rows([ref(p)], p.filePath)
+    expect(host.textContent).not.toMatch(/落后|领先|持平|应完成/)
+    renderMilestones(host, plugin, [ref(p)])
+    expect(texts('.pm-timeline-late')).toEqual([])
+
+    button('定基线', host).click()
+    button('定基线', found(activeDocument.querySelector('.modal'))).click()
+    await vi.waitFor(() => expect(index.baselinesOf(ref(p))).toHaveLength(1))
+  })
+
+  it('opens the details of the picked project, and the project itself from its name', async () => {
+    const p = await project('P', [task('a', { progress: 30, assignees: ['Ann'] }), task('late', { due: DAY(15) })])
+    await baseline(p)
+    await store.updateTask(p, 'late', { due: DAY(18) })
+    let calls = rows([ref(p)])
+    expect(host.querySelector('.pm-plan-detail')).toBeNull()
+    found(host.querySelector<HTMLElement>('.pm-plan-row--project')).click()
+    expect(calls.onSelect).toHaveBeenCalledExactlyOnceWith(p.filePath)
+
+    calls = rows([ref(p)], p.filePath)
+    const detail = found(host.querySelector('.pm-plan-detail'))
+    expect(detail.textContent).toContain('Ann')
+    expect(detail.querySelectorAll('.pm-plan-list .pm-plan-row')).toHaveLength(2)
+    expect(texts('.pm-plan-list .pm-plan-late').sort()).toEqual(['', '晚 3 天'])
+    const columns = [...detail.querySelectorAll('.pm-plan-list .pm-plan-track')].map((track) =>
+      [...track.children].map((el) => el.className)
+    )
+    expect(columns).toEqual(Array(2).fill(['pm-plan-bar', 'pm-plan-due', 'pm-plan-late']))
+    button('P', host).click()
+    expect(calls.openProject).toHaveBeenCalledOnce()
+    expect(calls.onSelect).not.toHaveBeenCalled()
+  })
+
+  it('counts the tasks of a project and those past due, and marks what is archived', async () => {
+    const top = await project('P', [task('a', { status: 'done' }), task('b', { due: DAY(5) })])
+    const child = await project('C', [task('c', { due: DAY(6) })], top)
+    const old = await project('Old', [task('d')], top)
+    await store.updateProject(old, { archived: true })
+    rows([ref(top)], top.filePath)
+    const counts = (): string[] => texts('.pm-plan-side').filter((text) => text.startsWith('任务'))
+    expect(counts()).toEqual(['任务1/32 项已逾期', '任务0/11 项已逾期'])
+    expect(button(child.title, host)).toBeDefined()
+    expect(host.textContent).not.toContain('Old')
+
+    settings.showArchivedProjects = true
+    rows([ref(top)], top.filePath)
+    expect(counts()).toHaveLength(3)
+    const names = texts('.pm-plan-list .pm-plan-name')
+    expect(names).toContain('Old已归档')
+    expect(names).toContain('C')
+  })
+
+  it('asks for a reason to set a baseline anew, and writes nothing when cancelled', async () => {
+    const root = await project('Root', [task('a')])
+    const child = await project('Child', [task('b')], root)
+    openBaseline(plugin, root.filePath)
+    const covered = [...activeDocument.querySelectorAll('.pm-baseline-name')].map((el) => el.textContent)
+    expect(covered).toEqual(['Root', 'Child'])
+    expect(button('定基线').disabled).toBe(false)
+    button('取消').click()
+    expect(activeDocument.querySelector('.modal')).toBeNull()
+    expect(index.baselinesOf(ref(root))).toHaveLength(0)
+
+    await baseline(child)
+    openBaseline(plugin, root.filePath)
+    const confirm = button('重定基线')
+    const reason = found(activeDocument.querySelector('textarea'))
+    const type = (text: string): void => {
+      reason.value = text
+      reason.dispatchEvent(new Event('input'))
+    }
+    expect(confirm.disabled).toBe(true)
+    type('   ')
+    expect(confirm.disabled).toBe(true)
+    type('范围扩大')
+    confirm.click()
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal')).toBeNull())
+    expect(index.currentBaseline(ref(child))).toMatchObject({ version: 2, reason: '范围扩大' })
+    expect(index.currentBaseline(ref(root))).toMatchObject({ version: 1 })
+  })
+
+  it('lists every baseline and opens its note', async () => {
+    const p = await project('P', [task('a')])
+    const [first] = await baseline(p)
+    const before = baselineSignature(plugin, ref(p))
+    await baseline(p, '客户变更')
+    expect(baselineSignature(plugin, ref(p))).not.toBe(before)
+    renderBaselineCard(host, plugin, ref(p))
+    expect(texts('tbody tr').map((text) => text.slice(0, 2))).toEqual(['v2', 'v1'])
+    expect(texts('tbody td:last-child')).toEqual(['客户变更', '首次定基线'])
+    button('v1', host).click()
+    expect(plugin.openAsMarkdown).toHaveBeenCalledWith(first.path)
+  })
+
+  it('names the tasks the baseline lacks', async () => {
+    const p = await project('P', [task('a')])
+    await baseline(p)
+    const before = planSignature(plugin, ref(p))
+    await store.insertTask(p, task('新增'))
+    await store.insertTask(p, task('没日期', { start: '', due: '' }))
+    expect(planSignature(plugin, ref(p))).not.toBe(before)
+    renderBaselineCard(host, plugin, ref(p))
+    expect(host.textContent).toContain('2 个任务未纳入基线')
+    expect(host.textContent).toContain('1 个任务没有截止日期')
+    host.empty()
+    renderPlanStrip(host, plugin, ref(p))
+    expect(texts('.pm-plan-gaps span')).toEqual(['2 个任务未纳入基线 · 1 个任务没有截止日期'])
+  })
+
+  describe('state limits', () => {
+    const fields = (own: Partial<StateThresholds>, above: ProjectRef[]) => {
+      host.empty()
+      const onChange = vi.fn<(key: keyof StateThresholds, value: number | false | undefined) => void>()
+      renderThresholdFields(host, { plugin, own, above, onChange })
+      return onChange
+    }
+    const placeholders = (): string[] => [...host.querySelectorAll('input')].map((el) => el.placeholder)
+
+    it('names the level each limit comes from', async () => {
+      const root = await project('Root', [])
+      const child = await project('Child', [], root)
+      await store.updateProject(root, { config: { attentionLag: 3, delayedDays: 7 } })
+      fields({}, [ref(root), ref(child)])
+      expect(placeholders()).toEqual([
+        '3（继承自Root）',
+        '10（继承自仓库设置）',
+        '关闭（继承自仓库设置）',
+        '7（继承自Root）'
+      ])
+      await store.updateProject(child, { config: { attentionLag: 4 } })
+      fields({}, [ref(root), ref(child)])
+      expect(placeholders()[0]).toBe('4（继承自Child）')
+    })
+
+    it('sets a limit, turns days off, and goes back to inheriting in one click', async () => {
+      const p = await project('P', [])
+      const onChange = fields({ attentionLag: 4, attentionDays: 2 }, [ref(p)])
+      const [lag] = host.querySelectorAll('input')
+      expect(lag.value).toBe('4')
+      lag.value = '6.5'
+      lag.dispatchEvent(new Event('change'))
+      expect(onChange).toHaveBeenLastCalledWith('attentionLag', 6.5)
+      lag.value = '120'
+      lag.dispatchEvent(new Event('change'))
+      expect(onChange).toHaveBeenCalledOnce()
+
+      const icons = (row: number): NodeListOf<HTMLElement> =>
+        host.querySelectorAll('.pm-prop-row--limit')[row].querySelectorAll('.pm-icon-btn')
+      icons(0)[0].click()
+      expect(onChange).toHaveBeenLastCalledWith('attentionLag', undefined)
+      icons(2)[1].click()
+      expect(onChange).toHaveBeenLastCalledWith('attentionDays', false)
+      expect(icons(1)).toHaveLength(0)
+    })
+
+    it('reads whole days or off, and points with decimals', () => {
+      expect(['3', '0', '关闭', 'OFF', '1.5', '-1'].map((text) => parseLimit('delayedDays', text))).toEqual([
+        3,
+        0,
+        false,
+        false,
+        undefined,
+        undefined
+      ])
+      expect(['5.5', '0', '101', 'x', ''].map((text) => parseLimit('attentionLag', text))).toEqual([
+        5.5,
+        0,
+        undefined,
+        undefined,
+        undefined
+      ])
+    })
+
+    it('warns when the limits it inherits and its own are the wrong way round', () => {
+      fields({ attentionLag: 12 }, [])
+      expect(texts('.pm-plan-warning')).toHaveLength(1)
+      fields({ attentionLag: 10 }, [])
+      expect(texts('.pm-plan-warning')).toHaveLength(0)
+    })
+  })
+})

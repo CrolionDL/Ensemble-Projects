@@ -1,0 +1,68 @@
+/* Interface size. Obsidian's own sizes are scaled once on the body and handed to the
+   plugin's roots under their usual names, so core controls inside them follow along while
+   the rest of the app keeps its size. Pixel lengths in these files are scaled at build
+   time (scripts/scale-css.mjs). */
+/* The settings tab sits among Obsidian's own, so it keeps their size whatever is picked. */
+.pm-settings-group {
+  --pm-scale: 1;
+}
+body {
+  --pm-font-ui-smaller: calc(var(--font-ui-smaller) * var(--pm-scale, 1));
+  --pm-font-ui-small: calc(var(--font-ui-small) * var(--pm-scale, 1));
+  --pm-font-ui-medium: calc(var(--font-ui-medium) * var(--pm-scale, 1));
+  --pm-font-ui-large: calc(var(--font-ui-large) * var(--pm-scale, 1));
+  --pm-input-height: calc(var(--input-height) * var(--pm-scale, 1));
+  --pm-checkbox-size: calc(var(--checkbox-size) * var(--pm-scale, 1));
+  --pm-icon-xs: calc(var(--icon-xs) * var(--pm-scale, 1));
+  --pm-icon-s: calc(var(--icon-s) * var(--pm-scale, 1));
+  --pm-icon-m: calc(var(--icon-m) * var(--pm-scale, 1));
+  --pm-icon-l: calc(var(--icon-l) * var(--pm-scale, 1));
+  --pm-size-4-1: calc(var(--size-4-1) * var(--pm-scale, 1));
+  --pm-size-4-2: calc(var(--size-4-2) * var(--pm-scale, 1));
+  --pm-size-4-3: calc(var(--size-4-3) * var(--pm-scale, 1));
+  --pm-size-4-4: calc(var(--size-4-4) * var(--pm-scale, 1));
+  --pm-size-4-6: calc(var(--size-4-6) * var(--pm-scale, 1));
+  --pm-size-4-8: calc(var(--size-4-8) * var(--pm-scale, 1));
+}
+.pm-root,
+.pm-pop,
+.pm-modal,
+.pm-prompt-modal,
+.pm-confirm-modal,
+.import-modal-container,
+.pm-te-view,
+.pm-release-notes {
+  --font-ui-smaller: var(--pm-font-ui-smaller);
+  --font-ui-small: var(--pm-font-ui-small);
+  --font-ui-medium: var(--pm-font-ui-medium);
+  --font-ui-large: var(--pm-font-ui-large);
+  --input-height: var(--pm-input-height);
+  --checkbox-size: var(--pm-checkbox-size);
+  --icon-xs: var(--pm-icon-xs);
+  --icon-s: var(--pm-icon-s);
+  --icon-m: var(--pm-icon-m);
+  --icon-l: var(--pm-icon-l);
+  --size-4-1: var(--pm-size-4-1);
+  --size-4-2: var(--pm-size-4-2);
+  --size-4-3: var(--pm-size-4-3);
+  --size-4-4: var(--pm-size-4-4);
+  --size-4-6: var(--pm-size-4-6);
+  --size-4-8: var(--pm-size-4-8);
+
+  font-size: var(--font-ui-medium);
+}
+
+/* The two plugin tokens with no Obsidian equivalent. Both are theme-dependent and
+   overridden for dark mode in widgets.css; everything else uses theme variables directly. */
+.pm-root {
+  --pm-ghost-border: rgba(0, 0, 0, 0.06);
+  --pm-shadow-ambient: rgba(0, 0, 0, 0.06);
+
+  font-family: var(--font-interface);
+  color: var(--text-normal);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
