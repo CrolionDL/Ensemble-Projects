@@ -51,11 +51,12 @@ export class SnapshotModal extends Modal {
       .filter((date) => weekOf(date) === weekOf(now))
       .sort()
       .at(-1)
-    if (latest)
+    if (latest) {
       this.contentEl.createDiv({
         cls: 'pm-baseline-intro',
         text: t('snapshot.again', { date: formatDateLong(latest) })
       })
+    }
     if (updateDraft.count) {
       this.contentEl.createDiv({ cls: 'pm-plan-warning', text: tn('snapshot.pending', updateDraft.count) })
     }

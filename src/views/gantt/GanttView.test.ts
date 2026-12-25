@@ -23,18 +23,22 @@ vi.mock('#ui/ModalFactory', () => ({}))
 vi.mock('../PMViewRouter', () => ({}))
 vi.mock('obsidian', async (original) => ({
   ...(await original<object>()),
-  Notice: class {
-    constructor(text: string) {
-      notices.push(text)
-    }
+  Notice: function (text: string) {
+    notices.push(text)
   },
   Menu: class {
     addItem(build: (item: object) => void): this {
       const entry = { title: '', run: () => {} }
       const item = {
-        setTitle: (title: string) => ((entry.title = title), item),
+        setTitle: (title: string) => {
+          entry.title = title
+          return item
+        },
         setIcon: () => item,
-        onClick: (run: () => void) => ((entry.run = run), item)
+        onClick: (run: () => void) => {
+          entry.run = run
+          return item
+        }
       }
       build(item)
       menus.push(entry)

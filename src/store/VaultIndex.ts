@@ -350,8 +350,9 @@ export class VaultIndex {
         }
         this.read(file)
         this.resolveUnowned()
-        if ([this.tasks, this.projects, this.baselines, this.snapshots].some((known) => known.has(file.path)))
+        if ([this.tasks, this.projects, this.baselines, this.snapshots].some((known) => known.has(file.path))) {
           this.emitChange()
+        }
       })
     )
   }

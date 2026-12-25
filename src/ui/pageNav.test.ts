@@ -9,7 +9,7 @@ import { NativeHeader, taskCrumbs } from './pageNav'
 vi.mock('obsidian', async (original) => ({ ...(await original<object>()), Platform: { isMobile: false } }))
 
 const page = (html: string): { view: ItemView; close: () => void } => {
-  const containerEl = document.body.createDiv()
+  const containerEl = activeDocument.body.createDiv()
   containerEl.innerHTML = html
   const done: (() => void)[] = []
   const view = { containerEl, register: (fn: () => void) => done.push(fn) } as unknown as ItemView
@@ -21,7 +21,7 @@ const HEADER =
 describe('NativeHeader', () => {
   afterEach(() => {
     Object.assign(Platform, { isMobile: false })
-    document.body.empty()
+    activeDocument.body.empty()
   })
 
   it('moves the native buttons, again after a redraw, and puts them back on close', () => {
@@ -29,7 +29,7 @@ describe('NativeHeader', () => {
     const native = new NativeHeader(view)
     const before = view.containerEl.innerHTML
     for (let i = 0; i < 2; i++) {
-      const row = document.body.createDiv()
+      const row = activeDocument.body.createDiv()
       const [start, end] = [row.createDiv(), row.createDiv()]
       native.mount(start, end)
       expect(start.querySelector('.view-header-nav-buttons')).not.toBeNull()
@@ -45,7 +45,7 @@ describe('NativeHeader', () => {
   it('leaves the native header alone on mobile and when it is not the one it knows', () => {
     const mount = (html: string): HTMLElement => {
       const { view } = page(html)
-      new NativeHeader(view).mount(document.body.createDiv(), document.body.createDiv())
+      new NativeHeader(view).mount(activeDocument.body.createDiv(), activeDocument.body.createDiv())
       return view.containerEl
     }
     expect(mount('<div class="view-header"></div>').classList.contains('pm-view--own-header')).toBe(false)
