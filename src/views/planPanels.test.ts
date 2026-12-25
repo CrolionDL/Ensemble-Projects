@@ -169,6 +169,29 @@ describe('plan panels', () => {
     expect(texts('.pm-timeline-late')).toEqual(['晚 3 天'])
   })
 
+  it('says how far a milestone’s predecessors are, and leaves whether it is done to its status', async () => {
+    const other = await project('Q', [task('q', { status: 'done' })])
+    const review = task('评审', { type: 'milestone', start: '', due: DAY(5), status: 'todo', dependencies: ['a', 'q'] })
+    const p = await project('P', [task('a', { progress: 50 }), review])
+    renderMilestones(host, plugin, [ref(p)])
+    expect(texts('.pm-timeline-before')).toEqual(['前置 1/2 · 75%'])
+
+    // All of them done and its day gone by: still open until someone says otherwise.
+    await store.updateTask(p, 'a', { status: 'done' })
+    host.empty()
+    renderMilestones(host, plugin, [ref(p)])
+    expect(texts('.pm-timeline-before')).toEqual(['前置 2/2 · 100%'])
+    expect(texts('.pm-timeline-item--done')).toEqual([])
+    expect(host.textContent).toContain('已完成 0/1')
+
+    await store.updateTask(p, '评审', { status: 'done' })
+    host.empty()
+    renderMilestones(host, plugin, [ref(p)])
+    expect(texts('.pm-timeline-before')).toEqual([])
+    expect(host.querySelectorAll('.pm-timeline-item--done')).toHaveLength(1)
+    expect(other.tasks).toHaveLength(1)
+  })
+
   it('shows no deviation without a baseline, and offers to set one', async () => {
     const review = task('评审', { type: 'milestone', due: DAY(5), status: 'todo', keyMilestone: true })
     const p = await project('P', [task('a', { progress: 10 }), review])
@@ -177,7 +200,8 @@ describe('plan panels', () => {
     expect(host.textContent).toContain('未定基线')
     expect(host.textContent).not.toMatch(/落后|领先|持平/)
     rows([ref(p)], p.filePath)
-    expect(host.textContent).not.toMatch(/落后|领先|持平|应完成/)
+    expect(texts('.pm-plan-row:not(.pm-plan-row--axis), .pm-plan-facts').join(' ')).not.toMatch(/落后|领先|持平|应完成/)
+    expect(texts('.pm-plan-row--axis .pm-plan-column')).toEqual(['任务', '实际', '应完成', '偏差', '状态'])
     renderMilestones(host, plugin, [ref(p)])
     expect(texts('.pm-timeline-late')).toEqual([])
 
@@ -215,7 +239,7 @@ describe('plan panels', () => {
     const old = await project('Old', [task('d')], top)
     await store.updateProject(old, { archived: true })
     rows([ref(top)], top.filePath)
-    const counts = (): string[] => texts('.pm-plan-side').filter((text) => text.startsWith('任务'))
+    const counts = (): string[] => texts('.pm-plan-side').filter((text) => /^任务\d/.test(text))
     expect(counts()).toEqual(['任务1/32 项已逾期', '任务0/11 项已逾期'])
     expect(button(child.title, host)).toBeDefined()
     expect(host.textContent).not.toContain('Old')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, makeProject, makeTask, type PMSettings, type Project } from '@dotpm/core'
-import { collapsedTaskIds, setAllCollapsed, toggleCollapsed } from './collapse'
+import { anyCollapsed, collapsedTaskIds, setAllCollapsed, toggleCollapsed } from './collapse'
 
 function settings(): PMSettings {
   return structuredClone(DEFAULT_SETTINGS)
@@ -66,7 +66,7 @@ describe('setAllCollapsed', () => {
     const cfg = settings()
     const p = project('Projects/A.md', [parent('t1', 't1a'), makeTask({ id: 't2' })])
 
-    setAllCollapsed(cfg, [p], true)
+    setAllCollapsed(cfg, [p], true, false)
 
     expect(cfg.collapsedTasks['Projects/A.md']).toEqual(['t1'])
   })
@@ -75,8 +75,22 @@ describe('setAllCollapsed', () => {
     const cfg = settings()
     cfg.collapsedTasks['Projects/A.md'] = ['t1']
 
-    setAllCollapsed(cfg, [project('Projects/A.md')], false)
+    setAllCollapsed(cfg, [project('Projects/A.md')], false, false)
 
     expect(cfg.collapsedTasks['Projects/A.md']).toEqual([])
+  })
+
+  it('folds the projects that head their tasks, but not one with sub-projects in view', () => {
+    const cfg = settings()
+    const root = project('Projects/A.md')
+    const child = { ...project('Projects/B.md', [parent('t1', 't1a')]), parentPath: root.filePath }
+
+    setAllCollapsed(cfg, [root, child], true, true)
+    expect(cfg.collapsedTasks).toEqual({ 'Projects/A.md': [], 'Projects/B.md': ['t1', child.id] })
+
+    // The table has no headings: it leaves the fold alone and does not count it.
+    setAllCollapsed(cfg, [root, child], false, false)
+    expect(cfg.collapsedTasks['Projects/B.md']).toEqual([child.id])
+    expect([anyCollapsed(cfg, [root, child], false), anyCollapsed(cfg, [root, child], true)]).toEqual([false, true])
   })
 })

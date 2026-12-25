@@ -33,6 +33,8 @@ import {
 } from '@dotpm/ui'
 import type { ProjectRef } from '#store'
 import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
+import { NativeHeader, homeCrumb, renderUpButton } from '#ui/pageNav'
+import { openSnapshot } from '#modals/SnapshotModal'
 import { UpdateResultModal, reviewUpdate } from '#modals/UpdateReviewModal'
 import type { DraftEntry, UpdateField } from '../update/UpdateDraft'
 import {
@@ -70,6 +72,7 @@ const RELOAD_MS = 150
 export class WeeklyUpdateView extends ItemView {
   private state: WeeklyUpdateState = {}
   private headerEl!: HTMLElement
+  private native!: NativeHeader
   private bodyEl!: HTMLElement
   private header: ViewHeader | null = null
   private countEl!: HTMLElement
@@ -133,6 +136,7 @@ export class WeeklyUpdateView extends ItemView {
     root.empty()
     root.addClasses(['pm-root', 'pm-update-page'])
     this.headerEl = root.createDiv('pm-vh-mount')
+    this.native = new NativeHeader(this)
     this.bodyEl = root.createDiv('pm-update')
     this.renderHeader()
     this.register(this.plugin.index.onChange(() => this.scheduleReload()))
@@ -183,17 +187,15 @@ export class WeeklyUpdateView extends ItemView {
 
   private renderHeader(): void {
     this.header?.destroy()
-    const { index, router } = this.plugin
+    const { index } = this.plugin
     const header = new ViewHeader(this.headerEl)
     this.header = header
+    this.native.mount(header.start, header.end)
+    const above = [homeCrumb(this.plugin, this.leaf)]
+    renderUpButton(header.start, above)
     renderBreadcrumb(header.context, {
       icon: 'clipboard-pen',
-      ancestors: [
-        {
-          title: t('dashboard.title'),
-          onOpen: safeAsync((newTab: boolean) => router.openDashboard(newTab ? 'tab' : this.leaf))
-        }
-      ],
+      ancestors: above,
       title: t('update.title'),
       foldLabel: t('header.parentProjects')
     })
@@ -220,6 +222,12 @@ export class WeeklyUpdateView extends ItemView {
       .setAriaLabel(t('update.discardAll'))
       .setTooltip(t('update.discardAll'))
       .onClick(() => this.discard())
+    new ChipButton(header.actions)
+      .setIcon('camera')
+      .setLabel(t('snapshot.save'))
+      .setAriaLabel(t('snapshot.save'))
+      .setTooltip(t('snapshot.hint'))
+      .onClick(() => openSnapshot(this.plugin, this.state.root))
     new SplitButton(header.actions)
       .setIcon('save')
       .setLabel(t('update.save'))

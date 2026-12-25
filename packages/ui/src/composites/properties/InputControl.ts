@@ -16,6 +16,7 @@ export function renderInputControl(opts: InputControlOpts): void {
   const inputType = opts.inputType ?? 'text'
   const has = opts.value !== ''
   const trigger = opts.container.createEl('button', { cls: 'pm-prop-inline' })
+  if (inputType === 'text') trigger.addClass('pm-prop-inline--text')
   if (!has) trigger.addClass('pm-prop-inline--empty')
   trigger.createSpan({
     cls: 'pm-prop-inline-label',

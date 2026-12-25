@@ -1,21 +1,33 @@
 import {
-  type StatusConfig,
+  type ResolvedProjectConfig,
   type Task,
   makeTask,
   isTerminalStatus,
   getCompleteStatusId,
   getDefaultStatusId,
+  evenWeight,
+  taskProgress,
+  weighedTasks,
   t
 } from '@dotpm/core'
 import { renderNoteLink, Checkbox, IconButton } from '@dotpm/ui'
+import { rollupLabels } from '#ui/ProgressRuleFields'
+import { renderWeightBar } from '#ui/ShareBar'
+
+export interface SubtasksPanelOpts {
+  task: Task
+  config: ResolvedProjectConfig
+  openSubtask: (filePath: string) => void
+  /** Optional parts left open, kept by the editor across its redraws. */
+  shown: Set<string>
+}
 
 /** The header count is how many subtasks sit in a terminal status. */
 export function renderSubtasksPanel(
   container: HTMLElement,
-  task: Task,
-  statuses: StatusConfig[],
-  openSubtask: (filePath: string) => void
+  { task, config, openSubtask, shown }: SubtasksPanelOpts
 ): void {
+  const { statuses } = config
   const subSection = container.createDiv('pm-modal-section')
 
   const subHeader = subSection.createDiv('pm-subtasks-header')
@@ -49,6 +61,7 @@ export function renderSubtasksPanel(
           sub.progress = checked ? 100 : 0
           renderSubtasks()
           renderCount()
+          renderWeights()
         })
 
       // A subtask typed into the add field below has no note yet, so there is nothing to
@@ -69,6 +82,7 @@ export function renderSubtasksPanel(
           task.subtasks = task.subtasks.filter((s) => s.id !== sub.id)
           renderSubtasks()
           renderCount()
+          renderWeights()
         })
     }
   }
@@ -90,5 +104,47 @@ export function renderSubtasksPanel(
     addInput.value = ''
     renderSubtasks()
     renderCount()
+    renderWeights()
   })
+
+  const weightsEl = subSection.createDiv('pm-subtask-weights')
+  /** Changes the draft only: the subtasks' notes are written when the editor saves. */
+  function renderWeights(): void {
+    weightsEl.empty()
+    const weighed = weighedTasks(task.subtasks, config)
+    if (weighed.length < 2) return
+    const details = weightsEl.createEl('details')
+    details.open = shown.has('subtaskWeights')
+    details.addEventListener('toggle', () => {
+      if (details.open) shown.add('subtaskWeights')
+      else shown.delete('subtaskWeights')
+    })
+    details.createEl('summary', { text: t('weights.subtasksHeading') })
+    const rollup = config.progressRollup
+    if (rollup !== 'weight') {
+      details.createDiv({ cls: 'pm-modal-hint', text: t('weights.unused', { rollup: rollupLabels()[rollup] }) })
+      return
+    }
+    details.createDiv({ cls: 'pm-modal-hint', text: t('weights.hint') })
+    renderWeightBar(details, {
+      parts: weighed.map(({ task: sub }) => ({
+        id: sub.id,
+        title: sub.title,
+        value: taskProgress(sub, config)
+      })),
+      weights: weighed.map(({ weight }) => weight),
+      onChange: (weights) => {
+        weighed.forEach((entry, i) => {
+          if (entry.weight === weights[i]) return
+          entry.weight = weights[i]
+          entry.task.progressWeight = weights[i]
+        })
+      },
+      onEven: () => {
+        for (const { task: sub } of weighed) sub.progressWeight = evenWeight(sub, config.defaultTaskWeight)
+        renderWeights()
+      }
+    })
+  }
+  renderWeights()
 }

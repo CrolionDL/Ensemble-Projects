@@ -4,11 +4,11 @@ import { t } from '../i18n'
 /**
  * The built-in fields each presentation can show, in their default order: table columns,
  * what a board card carries, and the text beside a timeline bar. Custom fields follow as
- * `cf:<id>`. `project` exists only while a view covers several projects, and on a board
- * `subtasks` puts each subtask on a card of its own.
+ * `cf:<id>`. A board card names its `project` only while the view covers several, and its
+ * `subtasks` puts each subtask on a card of its own. A table heads each project's rows instead.
  */
 const BUILT_IN: Record<ViewMode, string[]> = {
-  table: ['title', 'project', 'status', 'priority', 'assignees', 'due', 'progress', 'time'],
+  table: ['title', 'status', 'priority', 'assignees', 'due', 'progress', 'time'],
   kanban: ['priority', 'description', 'time', 'tags', 'progress', 'project', 'assignees', 'due', 'subtasks'],
   gantt: ['title', 'assignees', 'progress', 'dates', 'status', 'priority']
 }
@@ -23,7 +23,6 @@ const HIDDEN_BY_DEFAULT: Record<ViewMode, ReadonlySet<string>> = {
 const CUSTOM_SHOWN_BY_DEFAULT: Record<ViewMode, boolean> = { table: true, kanban: false, gantt: false }
 
 export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
-  project: 130,
   status: 130,
   priority: 110,
   assignees: 140,

@@ -223,11 +223,12 @@ export function renderPlanRows(parent: HTMLElement, opts: PlanRowsOpts): void {
   const late = entries.some(({ span }) => span && span.forecast > span.finish)
   const card = renderCard(parent, opts.title, late ? t('plan.legendLate') : '', 'pm-plan-card')
 
+  const line = card.createDiv('pm-plan-row pm-plan-row--axis')
+  line.toggleClass('pm-plan-row--undated', !axis)
+  line.createDiv('pm-plan-name')
+  line.createDiv('pm-plan-side').createSpan({ cls: 'pm-plan-column', text: t('overview.tasks') })
+  const track = line.createDiv('pm-plan-track pm-plan-axis')
   if (axis) {
-    const line = card.createDiv('pm-plan-row pm-plan-row--axis')
-    line.createDiv('pm-plan-name')
-    line.createDiv('pm-plan-side')
-    const track = line.createDiv('pm-plan-track pm-plan-axis')
     const now = axis.pos(today().toString())
     if (now > 14) track.createSpan({ text: formatDateShort(axis.start) })
     if (now < 86) track.createSpan({ cls: 'pm-plan-axis-end', text: formatDateShort(axis.end) })
@@ -235,7 +236,13 @@ export function renderPlanRows(parent: HTMLElement, opts: PlanRowsOpts): void {
     label.style.left = `${now}%`
     if (now <= 5) label.addClass('pm-plan-axis-today--start')
     if (now >= 95) label.addClass('pm-plan-axis-today--end')
-    line.createDiv('pm-plan-figures')
+  }
+  // Named here only where the rows have no room to name each figure themselves.
+  const columns = line.createDiv('pm-plan-figures')
+  for (const key of ['actual', 'expected', 'deviation', 'state'] as const) {
+    columns
+      .createDiv(`pm-plan-figure pm-plan-figure--${key}`)
+      .createSpan({ cls: 'pm-plan-column', text: t(`plan.${key}`) })
   }
 
   for (const { ref, level, span, plan } of entries) {

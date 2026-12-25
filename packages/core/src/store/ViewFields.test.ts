@@ -17,9 +17,10 @@ const one = { customFields: [client], multi: false }
 const many = { customFields: [client], multi: true }
 
 describe('view fields', () => {
-  it('offers the project only while a view spans projects', () => {
-    expect(availableFields('table', one)).not.toContain('project')
-    expect(availableFields('table', many)).toContain('project')
+  it('offers the project on a board only while the view spans projects, and never in a table', () => {
+    expect(availableFields('kanban', one)).not.toContain('project')
+    expect(availableFields('kanban', many)).toContain('project')
+    expect(availableFields('table', many)).not.toContain('project')
     expect(availableFields('table', one).at(-1)).toBe('cf:client')
   })
 

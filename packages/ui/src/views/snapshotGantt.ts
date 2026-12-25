@@ -1,15 +1,6 @@
-import {
-  type GanttGranularity,
-  type Task,
-  applyTaskFilterPromote,
-  flattenTasks,
-  shownFields,
-  today,
-  t
-} from '@dotpm/core'
+import { type GanttGranularity, type Task, applyTaskFilterPromote, shownFields, today, t } from '@dotpm/core'
 import { svgEl } from '#dom'
 import { SegmentedControl } from '#primitives/SegmentedControl'
-import { renderProjectChip } from '../composites/projectChip'
 import { renderStatusDot } from '../StatusBadge'
 import {
   barAsideText,
@@ -18,8 +9,17 @@ import {
   drawMilestoneDiamond,
   drawMilestoneLabels,
   drawRowHover,
-  drawTaskBar
+  drawTaskBar,
+  type GanttRow
 } from '../gantt/bars'
+import {
+  type GanttGroup,
+  type GanttGroupRow,
+  drawGroupBar,
+  inOrder,
+  layoutRows,
+  renderGroupLabel
+} from '../gantt/groups'
 import type { GanttCanvas } from '../gantt/canvas'
 import { renderGridLines, renderTodayLine } from '../gantt/canvas'
 import { renderTimelineHeader } from '../gantt/header'
@@ -32,17 +32,7 @@ import {
   dateToX,
   nonWorkingDay
 } from '../gantt/TimelineConfig'
-import {
-  allTasks,
-  customFieldColumns,
-  fieldCatalogOf,
-  filterContextOf,
-  isMulti,
-  mergedConfig,
-  projectOf,
-  queryOf,
-  type ViewModel
-} from './model'
+import { customFieldColumns, fieldCatalogOf, filterContextOf, mergedConfig, queryOf, type ViewModel } from './model'
 
 const granularities = (): { id: GanttGranularity; label: string }[] => [
   { id: 'day', label: t('granularity.day') },
@@ -52,10 +42,17 @@ const granularities = (): { id: GanttGranularity; label: string }[] => [
   { id: 'year', label: t('granularity.year') }
 ]
 
-const noop = (): void => {}
-
-function visibleTasks(model: ViewModel): Task[] {
-  return applyTaskFilterPromote(allTasks(model), queryOf(model), filterContextOf(model))
+function visibleGroups(model: ViewModel): GanttGroup[] {
+  const query = queryOf(model)
+  const context = filterContextOf(model)
+  return model.projects.map((project) => ({
+    id: project.id,
+    title: project.title,
+    color: project.color,
+    parentId: project.parentId ?? null,
+    progress: project.progress ?? null,
+    tasks: applyTaskFilterPromote(project.tasks, query, context)
+  }))
 }
 
 function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth: number): void {
@@ -65,16 +62,13 @@ function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth
   el.createSpan({ cls: 'pm-gantt-label-spacer' })
   renderStatusDot(el, task.status, mergedConfig(model).statuses, 'pm-gantt-label-dot')
   el.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
-  if (isMulti(model)) {
-    const owner = projectOf(model, task.id)
-    if (owner) renderProjectChip(el, { title: owner.title, color: owner.color, onClick: noop })
-  }
-  if (task.progress > 0) el.createSpan({ text: `${task.progress}%`, cls: 'pm-gantt-label-progress' })
+  el.createSpan({ text: task.progress > 0 ? `${task.progress}%` : '', cls: 'pm-gantt-label-progress' })
 }
 
 function renderBody(container: HTMLElement, model: ViewModel, granularity: GanttGranularity): void {
-  const tasks = visibleTasks(model)
-  const rows = flattenTasks(tasks).map((f) => ({ task: f.task, depth: f.depth }))
+  const groups = visibleGroups(model)
+  const tasks = groups.flatMap((group) => group.tasks)
+  const rows = layoutRows(groups, new Set())
   const cfg = buildTimelineConfig(tasks, granularity, {
     isHidden: nonWorkingDay(model.nonWorkingDays, model.settings.holidays)
   })
@@ -90,7 +84,6 @@ function renderBody(container: HTMLElement, model: ViewModel, granularity: Gantt
   leftHeader.setCssStyles({ height: `${HEADER_HEIGHT}px` })
   leftHeader.createSpan({ text: t('columns.task'), cls: 'pm-gantt-left-header-label' })
   const leftBody = leftPanel.createDiv('pm-gantt-left-body')
-
   const rightPanel = wrapper.createDiv('pm-gantt-right')
   const headerSticky = rightPanel.createDiv('pm-gantt-header-sticky')
   headerSticky.setCssStyles({ width: `${cfg.totalWidth}px`, height: `${HEADER_HEIGHT}px` })
@@ -99,27 +92,32 @@ function renderBody(container: HTMLElement, model: ViewModel, granularity: Gantt
 
   const svgContainer = rightPanel.createDiv('pm-gantt-svg-container')
   svgContainer.setCssStyles({ width: `${cfg.totalWidth}px`, marginTop: `-${HEADER_HEIGHT}px` })
-  const svgHeight = HEADER_HEIGHT + (rows.length + 1) * ROW_HEIGHT
+  const svgHeight = HEADER_HEIGHT + (rows.count + 1) * ROW_HEIGHT
   const canvasSvg = svgEl('svg', { width: cfg.totalWidth, height: svgHeight, class: 'pm-gantt-svg' })
   svgContainer.appendChild(canvasSvg)
 
   const canvas: GanttCanvas = { svgEl: canvasSvg, headerSvgEl, cfg, weekLabel: model.settings.ganttWeekLabel }
   renderTimelineHeader(canvas)
-  renderGridLines(canvas, rows.length)
+  renderGridLines(canvas, rows.count)
   renderTodayLine(canvas, svgHeight)
 
   const barsGroup = svgEl('g', { class: 'pm-gantt-bars' })
   canvasSvg.appendChild(barsGroup)
-  rows.forEach(({ task, depth }, row) => {
+  const drawTask = ({ task, depth, row }: GanttRow): void => {
     renderLabel(leftBody, model, task, depth)
     if (!task.start && !task.due) return
     const color = barColor(canvas, statuses, task)
     drawRowHover(barsGroup, canvas, row)
     if (task.type === 'milestone') drawMilestoneDiamond(barsGroup, canvas, task, row, color)
     else drawTaskBar(barsGroup, canvas, statuses, task, row, color, barAsideText(task, labelFields, labelSource))
-  })
-  drawDependencyArrows(canvas, rows)
-  drawMilestoneLabels(canvas, statuses, rows)
+  }
+  const drawGroup = (row: GanttGroupRow): void => {
+    renderGroupLabel(leftBody, row)
+    drawGroupBar(barsGroup, canvas, row)
+  }
+  inOrder(rows, drawGroup, drawTask)
+  drawDependencyArrows(canvas, rows.tasks)
+  drawMilestoneLabels(canvas, statuses, rows.tasks, rows.count)
 
   leftPanel.addEventListener(
     'wheel',

@@ -1,4 +1,5 @@
 import { t } from '@dotpm/core'
+import { setTooltip } from '#platform'
 import { scaled } from '../gantt/TimelineConfig'
 
 export interface MilestonePoint {
@@ -11,6 +12,9 @@ export interface MilestonePoint {
   key?: boolean
   /** How late it is against the baseline, in words. */
   late?: string
+  /** How far the tasks it depends on are, in words. */
+  before?: string
+  tooltip?: string
 }
 
 const LABEL_WIDTH = 104
@@ -58,12 +62,15 @@ export function renderMilestoneTimeline(
     const label = item.createDiv('pm-timeline-label')
     label.createDiv({ cls: 'pm-timeline-name', text: point.name })
     label.createDiv({ cls: 'pm-timeline-date', text: point.dateLabel })
+    if (point.tooltip) setTooltip(label, point.tooltip)
+    if (point.before) label.createDiv({ cls: 'pm-timeline-before', text: point.before })
     if (!point.key && !point.late) continue
     const notes = label.createDiv('pm-timeline-notes')
     if (point.key) notes.createSpan({ cls: 'pm-timeline-key', text: t('plan.keyShort') })
     if (point.late) notes.createSpan({ cls: 'pm-timeline-late', text: point.late })
   }
   if (points.some((point) => point.key || point.late)) timeline.addClass('pm-timeline--noted')
+  if (points.some((point) => point.before)) timeline.addClass('pm-timeline--before')
   if (hasLowRow) timeline.addClass('pm-timeline--two-rows')
   return timeline
 }

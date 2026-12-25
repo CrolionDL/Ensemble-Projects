@@ -23,6 +23,11 @@ import {
   delayDays,
   forecastFinish,
   hydrateBaseline,
+  hydrateSnapshot,
+  type StatusCategory,
+  type ProgressRules,
+  SNAPSHOT_FRONTMATTER_KEY,
+  type WeekSnapshot,
   hydrateProjectConfig,
   isKeyMilestone,
   judge,
@@ -43,6 +48,9 @@ import {
   tasksAbove,
   tasksExpected,
   tasksHavePlan,
+  taskProgress,
+  type Weighted,
+  categoryOf,
   tasksProgress,
   unbaselinedTasks,
   undatedTasks,
@@ -95,6 +103,7 @@ export interface TaskRef extends Partial<StateThresholds> {
   progressWeight: number | undefined
   progressCeiling: number | undefined
   keyMilestone?: boolean
+  external?: boolean
   start: string
   due: string
   completed: string
@@ -128,6 +137,23 @@ export interface ProgressPart {
   value: number | null
 }
 
+/** Where the tasks a milestone directly depends on stand, all together. */
+export interface PredecessorSummary {
+  done: number
+  total: number
+  /** Whole percents by task weight. 100 only once every one of them is done. */
+  percent: number
+  open: TaskRef[]
+}
+
+export interface WeightedTask {
+  id: string
+  title: string
+  /** 0-100. */
+  value: number
+  weight: number
+}
+
 export interface ProjectRollup extends ProjectTotals {
   /** Weighted completion across the project and its sub-projects, 0-100 unrounded. */
   progress: number
@@ -135,6 +161,11 @@ export interface ProjectRollup extends ProjectTotals {
 
 /** A baseline and the note holding it. */
 export interface BaselineRef extends Baseline {
+  path: string
+}
+
+/** A weekly snapshot and the note holding it. */
+export interface SnapshotRef extends WeekSnapshot {
   path: string
 }
 
@@ -146,6 +177,7 @@ export interface KeyMilestone {
   forecast: string
   /** Days past the planned date, 0 when on time. Null without a planned date. */
   delayDays: number | null
+  done: boolean
 }
 
 /** How a project stands against its plan, its sub-projects included. */
@@ -181,6 +213,18 @@ type TaskNode = TaskRef & { subtasks: TaskNode[] }
 
 /** What a project's tasks add up: how far they are, or how far they should be. */
 type Measure = (tasks: TaskNode[], ref: ProjectRef) => { tasks: number | null; milestones: () => number | null }
+
+function keyMilestones(tasks: TaskNode[], ctx: PlanContext): KeyMilestone[] {
+  return liveTasks(tasks, ctx)
+    .filter(isKeyMilestone)
+    .map((task) => ({
+      task,
+      planned: plannedDates(task, ctx).due,
+      forecast: forecastFinish(task, ctx),
+      delayDays: delayDays(task, ctx),
+      done: categoryOf(task, ctx) === 'done'
+    }))
+}
 
 function str(raw: unknown, fallback = ''): string {
   return typeof raw === 'string' ? raw : fallback
@@ -225,6 +269,7 @@ export class VaultIndex {
   private taskById = new Map<string, TaskRef>()
   private tasksByProject = new Map<string, Set<string>>()
   private baselines = new Map<string, BaselineRef>()
+  private snapshots = new Map<string, SnapshotRef>()
   private changeHandlers = new Set<() => void>()
   private noteColors = new Map<string, string>()
   private colorHandlers = new Set<() => void>()
@@ -249,6 +294,7 @@ export class VaultIndex {
     this.taskById.clear()
     this.tasksByProject.clear()
     this.baselines.clear()
+    this.snapshots.clear()
     this.treeDirty = true
     this.dependentsDirty = true
     for (const file of this.app.vault.getMarkdownFiles()) this.read(file)
@@ -304,7 +350,8 @@ export class VaultIndex {
         }
         this.read(file)
         this.resolveUnowned()
-        if ([this.tasks, this.projects, this.baselines].some((known) => known.has(file.path))) this.emitChange()
+        if ([this.tasks, this.projects, this.baselines, this.snapshots].some((known) => known.has(file.path)))
+          this.emitChange()
       })
     )
   }
@@ -540,15 +587,7 @@ export class VaultIndex {
       if (empty || tasksHavePlan(tasks, ctx)) planned = true
       plan.unbaselined.push(...unbaselinedTasks(tasks, ctx))
       plan.undated.push(...undatedTasks(tasks, ctx))
-      for (const task of liveTasks(tasks, ctx).filter(isKeyMilestone)) {
-        const { due } = plannedDates(task, ctx)
-        plan.keyMilestones.push({
-          task,
-          planned: due,
-          forecast: forecastFinish(task, ctx),
-          delayDays: delayDays(task, ctx)
-        })
-      }
+      plan.keyMilestones.push(...keyMilestones(tasks, ctx))
     }
 
     plan.state = null
@@ -559,6 +598,44 @@ export class VaultIndex {
     const late = plan.keyMilestones.some((milestone) => (milestone.delayDays ?? 0) > 0)
     plan.state = late && plan.lagState !== 'delayed' ? 'attention' : plan.lagState
     return plan
+  }
+
+  /** Its key milestones and those of its sub-projects, whether or not it has a baseline yet. */
+  keyMilestonesOf(ref: ProjectRef, asOf: string = today().toString()): KeyMilestone[] {
+    return [ref, ...this.descendantRefs(ref.path, this.isArchived(ref.path))].flatMap((project) =>
+      keyMilestones(this.progressTasks(project), this.planContext(project, asOf))
+    )
+  }
+
+  /** Every weekly snapshot holding a project, taken of it or of one above it, oldest first. */
+  snapshotsOf(ref: ProjectRef): SnapshotRef[] {
+    // A folder copied on disk repeats its snapshots.
+    const byId = new Map<string, SnapshotRef>()
+    for (const snapshot of this.snapshots.values()) {
+      if (!byId.has(snapshot.id) && snapshot.projects.some((entry) => entry.id === ref.id)) {
+        byId.set(snapshot.id, snapshot)
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
+  }
+
+  categoryOf(ref: ProjectRef, task: TaskRef): StatusCategory {
+    return categoryOf({ ...task, subtasks: [] }, this.progressContext(ref))
+  }
+
+  progressRulesOf(ref: ProjectRef): Pick<ProgressRules, 'progressRollup' | 'defaultTaskWeight' | 'progressCeiling'> {
+    return this.progressContext(ref)
+  }
+
+  /** The project's own top-level tasks that carry weight in its progress, with how much each carries. */
+  weightedTasks(ref: ProjectRef): WeightedTask[] {
+    const ctx = this.progressContext(ref)
+    return weighedTasks(this.progressTasks(ref), ctx).map(({ task, weight }) => ({
+      id: task.id,
+      title: task.title,
+      value: taskProgress(task, ctx),
+      weight
+    }))
   }
 
   /** The top-level work a project is made of: its own tasks that count, milestones aside. */
@@ -749,6 +826,52 @@ export class VaultIndex {
     return this.taskById.get(taskId) ?? null
   }
 
+  /**
+   * Adds up the tasks behind a list of dependencies, in whichever projects they sit. Each
+   * goes by its own project's rules, and cancelled ones are left out. Null when none remain.
+   */
+  predecessorSummary(dependencies: string[]): PredecessorSummary | null {
+    const trees = new Map<string, { ctx: ProgressContext; nodes: Map<string, TaskNode> }>()
+    const treeOf = (project: ProjectRef) => {
+      const known = trees.get(project.path)
+      if (known) return known
+      const nodes = new Map<string, TaskNode>()
+      const visit = (node: TaskNode): void => {
+        nodes.set(node.id, node)
+        node.subtasks.forEach(visit)
+      }
+      this.progressTasks(project).forEach(visit)
+      const tree = { ctx: this.progressContext(project), nodes }
+      trees.set(project.path, tree)
+      return tree
+    }
+
+    const items: (Weighted & { task: TaskRef; done: boolean })[] = []
+    for (const id of new Set(dependencies)) {
+      const task = this.task(id)
+      const project = task?.projectPath ? this.projectRef(task.projectPath) : null
+      if (!task || !project) continue
+      const { ctx, nodes } = treeOf(project)
+      const node = nodes.get(id)
+      if (!node || !countedTasks([node], ctx).length) continue
+      items.push({
+        task,
+        done: categoryOf(node, ctx) === 'done',
+        value: taskProgress(node, ctx),
+        weight: task.progressWeight ?? ctx.defaultTaskWeight
+      })
+    }
+    if (!items.length) return null
+    const open = items.filter((item) => !item.done).map((item) => item.task)
+    const average = weightedAverage(items) ?? weightedAverage(items.map((item) => ({ ...item, weight: 1 }))) ?? 0
+    return {
+      done: items.length - open.length,
+      total: items.length,
+      percent: open.length ? Math.min(Math.round(average), 99) : 100,
+      open
+    }
+  }
+
   allTaskRefs(): TaskRef[] {
     return [...this.tasks.values()]
   }
@@ -858,6 +981,9 @@ export class VaultIndex {
     else if (frontmatter[BASELINE_FRONTMATTER_KEY] === true) {
       const baseline = hydrateBaseline(frontmatter, path)
       if (baseline) this.baselines.set(path, { ...baseline, path })
+    } else if (frontmatter[SNAPSHOT_FRONTMATTER_KEY] === true) {
+      const snapshot = hydrateSnapshot(frontmatter, path)
+      if (snapshot) this.snapshots.set(path, { ...snapshot, path })
     }
   }
 
@@ -901,6 +1027,7 @@ export class VaultIndex {
       progressCeiling: readCeiling(frontmatter.progressCeiling),
       ...readThresholds(frontmatter),
       ...(frontmatter.keyMilestone === true ? { keyMilestone: true } : {}),
+      ...(frontmatter.external === true ? { external: true } : {}),
       start: str(frontmatter.start),
       due: str(frontmatter.due),
       completed: str(frontmatter.completed),
@@ -957,10 +1084,12 @@ export class VaultIndex {
     const project = this.projects.get(from)
     const task = this.tasks.get(from)
     const baseline = this.baselines.get(from)
-    if (!project && !task && !baseline) return false
+    const snapshot = this.snapshots.get(from)
+    if (!project && !task && !baseline && !snapshot) return false
     this.forget(from)
     if (this.isExcluded(to)) return true
     if (baseline) this.baselines.set(to, { ...baseline, path: to })
+    if (snapshot) this.snapshots.set(to, { ...snapshot, path: to })
     if (project) {
       project.path = to
       this.projects.set(to, project)
@@ -987,11 +1116,17 @@ export class VaultIndex {
     const projects = [...this.projects.values()].filter((ref) => ref.path.startsWith(from))
     const tasks = [...this.tasks.values()].filter((ref) => ref.path.startsWith(from))
     const baselines = [...this.baselines.values()].filter((ref) => ref.path.startsWith(from))
-    if (!projects.length && !tasks.length && !baselines.length) return false
+    const snapshots = [...this.snapshots.values()].filter((ref) => ref.path.startsWith(from))
+    if (!projects.length && !tasks.length && !baselines.length && !snapshots.length) return false
     for (const ref of baselines) {
       this.forget(ref.path)
       const path = to + ref.path.slice(from.length)
       this.baselines.set(path, { ...ref, path })
+    }
+    for (const ref of snapshots) {
+      this.forget(ref.path)
+      const path = to + ref.path.slice(from.length)
+      this.snapshots.set(path, { ...ref, path })
     }
     // Projects first: a task's owner is resolved from the folder it now sits in.
     for (const ref of projects) {
@@ -1049,7 +1184,7 @@ export class VaultIndex {
       this.treeDirty = true
       return true
     }
-    return this.baselines.delete(normalized)
+    return this.baselines.delete(normalized) || this.snapshots.delete(normalized)
   }
 
   /**

@@ -1,5 +1,6 @@
 /* Expected completion, deviation and state. Rows are flex lines whose name and track share
-   what the figures leave; when they can't, the figures drop to a second line together. */
+   what the figures leave. Short of room the figures give up their labels to the row on top,
+   and only when that isn't enough do they drop to a second line together. */
 .pm-plan-strip {
   margin-bottom: 12px;
 }
@@ -210,6 +211,10 @@ button.pm-plan-title:focus-visible,
 .pm-plan-figure-label {
   color: var(--text-muted);
 }
+.pm-plan-column {
+  display: none;
+  color: var(--text-faint);
+}
 .pm-plan-figure--actual {
   width: 76px;
 }
@@ -221,6 +226,53 @@ button.pm-plan-title:focus-visible,
 }
 .pm-plan-figure--state {
   width: 100px;
+}
+
+.pm-plan-row--undated {
+  display: none;
+}
+/* Conditions in em follow the interface size through the card's own font size, which pixels
+   there cannot: 71em is what a full row takes, 56em a compact one. */
+.pm-plan-card {
+  container: pm-plan / inline-size;
+  font-size: 13px;
+}
+@container pm-plan (min-width: 56em) and (max-width: 71em) {
+  .pm-plan-row {
+    column-gap: 10px;
+  }
+  .pm-plan-row--undated {
+    display: flex;
+  }
+  .pm-plan-column {
+    display: inline;
+  }
+  .pm-plan-row .pm-plan-figure-label {
+    display: none;
+  }
+  .pm-plan-name {
+    flex-basis: 100px;
+  }
+  .pm-plan-side {
+    flex-basis: 112px;
+  }
+  .pm-plan-figures,
+  .pm-plan-row--axis .pm-plan-figures {
+    width: 312px;
+    column-gap: 8px;
+  }
+  .pm-plan-figure--actual {
+    width: 40px;
+  }
+  .pm-plan-figure--expected {
+    width: 52px;
+  }
+  .pm-plan-figure--deviation {
+    width: 108px;
+  }
+  .pm-plan-figure--state {
+    width: 88px;
+  }
 }
 
 .pm-plan-detail {
@@ -252,7 +304,7 @@ button.pm-plan-title:focus-visible,
 }
 .pm-plan-track--task {
   display: grid;
-  grid-template-columns: minmax(24px, 1fr) 52px 72px;
+  grid-template-columns: minmax(24px, 1fr) 52px minmax(52px, 72px);
   align-items: center;
   gap: 8px;
   white-space: nowrap;
@@ -399,16 +451,16 @@ button.pm-plan-title:focus-visible,
 
 /* Milestones the state hangs on, and those past their baseline date. */
 .pm-timeline--noted {
-  height: 104px;
+  height: calc(104px + var(--pm-timeline-before, 0px));
 }
 .pm-timeline--noted.pm-timeline--two-rows {
-  height: 170px;
+  height: calc(170px + 2 * var(--pm-timeline-before, 0px));
 }
 .pm-timeline--noted .pm-timeline-item--low .pm-timeline-label {
-  top: 104px;
+  top: calc(104px + var(--pm-timeline-before, 0px));
 }
 .pm-timeline--noted .pm-timeline-item--low::before {
-  height: 74px;
+  height: calc(74px + var(--pm-timeline-before, 0px));
 }
 .pm-timeline-notes {
   margin-top: 2px;

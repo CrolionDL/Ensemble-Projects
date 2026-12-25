@@ -1,30 +1,33 @@
-import { Notice } from 'obsidian'
+import { openPredecessorsText, predecessorText } from '#ui/predecessors'
+import { Menu, Notice } from 'obsidian'
 import { type Task, t } from '@dotpm/core'
 import {
   svgEl,
   safeAsync,
   barAsideText,
   barColor,
+  barSpan,
   drawDependencyArrows,
   drawMilestoneDiamond,
   drawMilestoneLabels,
   drawRowHover,
   drawTaskBar,
-  type GanttRow,
   ROW_HEIGHT,
   HEADER_HEIGHT,
   BAR_PADDING,
   BAR_BORDER_RADIUS,
   xToDate,
   getSnapPoints,
-  snapX
+  snapX,
+  scaled
 } from '@dotpm/ui'
 import { openTaskModal } from '#ui/ModalFactory'
 import { attachBarDrag } from './GanttDragHandler'
-import { handleLinkDotClick } from './GanttLinkHandler'
+import { attachLinkDot } from './GanttLinkHandler'
+import { setLink } from './dependencyEdits'
 import type { RendererContext } from './GanttRenderer'
 
-export function renderTaskBar(g: SVGGElement, task: Task, row: number, _depth: number, ctx: RendererContext): void {
+export function renderTaskBar(g: SVGGElement, task: Task, row: number, ctx: RendererContext): void {
   const project = ctx.scope.projectOf(task.id)
   if (!project) return
   if (!task.start && !task.due) {
@@ -85,27 +88,7 @@ export function renderTaskBar(g: SVGGElement, task: Task, row: number, _depth: n
     barGroup.appendChild(handle)
   }
 
-  const DOT_R = 4
-  const DOT_GAP = 4
-  for (const side of ['left', 'right'] as const) {
-    const cx = side === 'left' ? x - DOT_GAP - DOT_R : x + width + DOT_GAP + DOT_R
-    const cy = y + height / 2
-    const dot = svgEl('circle', {
-      cx,
-      cy,
-      r: DOT_R,
-      class: 'pm-gantt-link-dot',
-      cursor: 'crosshair'
-    })
-    dot.addEventListener('mousedown', (e: MouseEvent) => {
-      e.stopPropagation()
-    })
-    dot.addEventListener('click', (e: MouseEvent) => {
-      e.stopPropagation()
-      handleLinkDotClick(dot, task.id, side, ctx.link, ctx.plugin, ctx.scope, ctx.onRefresh)
-    })
-    barGroup.appendChild(dot)
-  }
+  addLinkDots(barGroup, task, { left: x, right: x + width, middle: y + height / 2 }, ctx)
 
   if (task.start && task.due) {
     ctx.cleanupFns.push(
@@ -136,6 +119,28 @@ export function renderTaskBar(g: SVGGElement, task: Task, row: number, _depth: n
     }
     openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
   })
+}
+
+/** A dot on each side to pull a dependency from, with more room to grab than it shows. */
+function addLinkDots(
+  group: SVGGElement,
+  task: Task,
+  { left, right, middle }: { left: number; right: number; middle: number },
+  ctx: RendererContext
+): void {
+  group.setAttribute('data-task-id', task.id)
+  const reach = scaled(10)
+  for (const side of ['left', 'right'] as const) {
+    const cx = side === 'left' ? left - reach : right + reach
+    const dot = svgEl('g', { class: 'pm-gantt-link-dot' })
+    dot.appendChild(svgEl('circle', { cx, cy: middle, r: reach, class: 'pm-gantt-link-dot-reach' }))
+    dot.appendChild(svgEl('circle', { cx, cy: middle, r: scaled(5), class: 'pm-gantt-link-dot-mark' }))
+    const tooltip = svgEl('title', {})
+    tooltip.textContent = t(side === 'right' ? 'gantt.linkDotRight' : 'gantt.linkDotLeft')
+    dot.appendChild(tooltip)
+    attachLinkDot(dot, task.id, side, { x: cx, y: middle }, ctx)
+    group.appendChild(dot)
+  }
 }
 
 function renderEmptyRowClickTarget(g: SVGGElement, task: Task, row: number, ctx: RendererContext): void {
@@ -214,20 +219,49 @@ function renderEmptyRowClickTarget(g: SVGGElement, task: Task, row: number, ctx:
 function renderMilestoneDiamond(g: SVGGElement, task: Task, row: number, color: string, ctx: RendererContext): void {
   const project = ctx.scope.projectOf(task.id)
   if (!project) return
-  const diamond = drawMilestoneDiamond(g, ctx, task, row, color)
+  const before = ctx.plugin.index.predecessorSummary(task.dependencies)
+  const notes = before ? [predecessorText(before), openPredecessorsText(before)].filter(Boolean) : []
+  const group = svgEl('g', { class: 'pm-gantt-bar-group' })
+  g.appendChild(group)
+  const diamond = drawMilestoneDiamond(group, ctx, task, row, color, notes)
+  const span = barSpan(ctx, task)
+  if (span) addLinkDots(group, task, { ...span, middle: HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2 }, ctx)
   diamond?.addEventListener('click', () => {
     openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
   })
 }
 
 export function renderMilestoneLabels(ctx: RendererContext): void {
-  drawMilestoneLabels(ctx, ctx.statuses, visibleRows(ctx))
+  drawMilestoneLabels(ctx, ctx.statuses, ctx.rows.tasks, ctx.rows.count)
 }
 
+/** The arrows, each with a wider unseen line behind the bars that opens a menu to remove it. */
 export function renderDependencyArrows(ctx: RendererContext): void {
-  drawDependencyArrows(ctx, visibleRows(ctx))
-}
+  const arrows = drawDependencyArrows(ctx, ctx.rows.tasks)
+  const bars = ctx.svgEl.querySelector('.pm-gantt-bars')
+  if (!bars) return
+  // Under the bars and dots, which keep their own clicks, but over the row highlight.
+  const hovers = svgEl('g', {})
+  bars.querySelectorAll(':scope > .pm-gantt-row-hover').forEach((hover) => hovers.appendChild(hover))
+  const hits = svgEl('g', { class: 'pm-gantt-arrow-hits' })
+  bars.before(hovers, hits)
 
-function visibleRows(ctx: RendererContext): GanttRow[] {
-  return ctx.flatTasks.filter((f) => f.visible || f.depth === 0).map((f) => ({ task: f.task, depth: f.depth }))
+  for (const { path, from, to } of arrows) {
+    const names = { from: from.title, to: to.title }
+    const hit = svgEl('path', { d: path.getAttribute('d') ?? '', class: 'pm-gantt-arrow-hit' })
+    const tooltip = svgEl('title', {})
+    tooltip.textContent = t('gantt.arrowHint', names)
+    hit.appendChild(tooltip)
+    hit.addEventListener('mouseenter', () => path.classList.add('pm-gantt-arrow--hover'))
+    hit.addEventListener('mouseleave', () => path.classList.remove('pm-gantt-arrow--hover'))
+    hit.addEventListener('click', (e: MouseEvent) => {
+      const project = ctx.scope.projectOf(to.id)
+      if (!project) return
+      const remove = safeAsync(() => setLink(ctx.plugin, project, { from: from.id, to: to.id }, false, ctx.onRefresh))
+      new Menu()
+        .addItem((item) => item.setTitle(t('gantt.removeLink', names)).setIcon('unlink').onClick(remove))
+        .showAtMouseEvent(e)
+    })
+    hits.appendChild(hit)
+  }
 }

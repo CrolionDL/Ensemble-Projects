@@ -91,26 +91,43 @@ function model(overrides: Partial<ViewModel> = {}): ViewModel {
 }
 
 describe('snapshot table', () => {
-  it('lists the tree in order with a project column for several projects', () => {
+  it('lists the tree in order under a heading per project', () => {
     const host = document.body.createDiv()
     renderSnapshotTable(host, model())
     const headers = Array.from(host.querySelectorAll('thead th')).map((th) => th.textContent?.trim())
-    expect(headers).toEqual([
-      '',
-      'Task ↑',
-      'Project',
-      'Status',
-      'Priority',
-      'Assignees',
-      'Due',
-      'Progress',
-      'Time',
-      'Sprint'
-    ])
+    expect(headers).toEqual(['', 'Task ↑', 'Status', 'Priority', 'Assignees', 'Due', 'Progress', 'Time', 'Sprint'])
     const rows = Array.from(host.querySelectorAll('tbody tr')).map((tr) => (tr as HTMLElement).dataset.taskId)
-    expect(rows).toEqual(['b', 'm', 'a', 'c'])
+    expect(rows).toEqual([undefined, 'm', 'a', 'c', undefined, 'b'])
+    const headings = Array.from(host.querySelectorAll('.pm-project-heading-title')).map((el) => el.textContent)
+    expect(headings).toEqual(['Alpha', 'Beta'])
     expect(host.querySelector('tr[data-task-id="a"] .pm-task-title-text')?.textContent).toBe('Parent')
     expect(host.querySelector('tr[data-task-id="b"]')?.classList.contains('pm-table-row--done')).toBe(true)
+  })
+
+  it('starts a block at each top-level task and keeps its subtasks inside it', () => {
+    const host = document.body.createDiv()
+    renderSnapshotTable(host, model())
+    const ids = (cls: string) =>
+      Array.from(host.querySelectorAll<HTMLElement>(`tbody tr.${cls}`)).map((tr) => tr.dataset.taskId)
+    expect(ids('pm-table-row--group')).toEqual([undefined, 'm', 'a', undefined, 'b'])
+    expect(ids('pm-table-row--nested')).toEqual(['c'])
+  })
+
+  it('starts a block at a match whose parent was filtered out', () => {
+    const view = model({
+      filter: { conditions: [{ field: 'status', op: 'any', value: ['in-progress'] }], showArchived: false }
+    })
+    expect(tableRows(view).map((row) => [row.task.id, row.startsGroup])).toEqual([['c', true]])
+  })
+
+  it('puts tags on a line of their own below the title', () => {
+    const view = model()
+    view.projects[0].tasks[0].tags = ['docs']
+    const host = document.body.createDiv()
+    renderSnapshotTable(host, view)
+    const cell = host.querySelector('tr[data-task-id="a"] .pm-table-cell-title--tagged')
+    expect(cell?.querySelector(':scope > .pm-table-tags')?.textContent).toBe('docs')
+    expect(host.querySelector('tr[data-task-id="b"] .pm-table-cell-title--tagged')).toBeNull()
   })
 
   it('shows the columns the view chose, in its order and at its widths', () => {
@@ -192,10 +209,12 @@ describe('snapshot gantt', () => {
   it('draws a label, a bar or diamond per row, and arrows for dependencies', () => {
     const host = document.body.createDiv()
     renderSnapshotGantt(host, model())
-    const labels = Array.from(host.querySelectorAll('.pm-gantt-label-row')).map(
-      (el) => (el as HTMLElement).dataset.taskId
-    )
-    expect(labels).toEqual(['a', 'c', 'm', 'b'])
+    const labels = Array.from(host.querySelectorAll('.pm-gantt-label-row')).map((el) => {
+      const { taskId, projectId } = (el as HTMLElement).dataset
+      return taskId ?? projectId
+    })
+    expect(labels).toEqual(['p1', 'a', 'c', 'm', 'p2', 'b'])
+    expect(host.querySelectorAll('.pm-gantt-group-bar').length).toBe(2)
     expect(host.querySelectorAll('.pm-gantt-bar').length).toBe(3)
     expect(host.querySelectorAll('.pm-gantt-milestone').length).toBe(1)
     expect(host.querySelectorAll('.pm-gantt-arrow').length).toBe(1)

@@ -14,6 +14,7 @@ import {
   totalLoggedHours,
   viewFieldLabel
 } from '@dotpm/core'
+import { ProjectHeadingRow, groupTableRows } from '../composites/ProjectHeadingRow'
 import { TaskRow } from '../composites/TaskRow'
 import { AssigneesCell } from '../composites/cells/AssigneesCell'
 import { CustomFieldCell, type CustomFieldValue } from '../composites/cells/CustomFieldCell'
@@ -21,7 +22,6 @@ import { DueDateCell } from '../composites/cells/DueDateCell'
 import { ExpandCell } from '../composites/cells/ExpandCell'
 import { PriorityCell } from '../composites/cells/PriorityCell'
 import { ProgressCell } from '../composites/cells/ProgressCell'
-import { ProjectCell } from '../composites/cells/ProjectCell'
 import { StatusCell } from '../composites/cells/StatusCell'
 import { TimeCell } from '../composites/cells/TimeCell'
 import { TitleCell } from '../composites/cells/TitleCell'
@@ -43,6 +43,7 @@ import { compareTasks } from './tableSort'
 interface TreeRow extends FlatTask {
   guides: boolean[]
   isLastChild: boolean
+  startsGroup: boolean
 }
 
 const noop = (): void => {}
@@ -76,7 +77,7 @@ export function tableRows(model: ViewModel): TreeRow[] {
     if (!items) return
     items.forEach((item, i) => {
       const isLastChild = i === items.length - 1
-      rows.push({ ...item, guides: padGuides(trail, item.depth), isLastChild })
+      rows.push({ ...item, guides: padGuides(trail, item.depth), isLastChild, startsGroup: parentId === null })
       add(item.task.id, childTreeGuides(trail, isLastChild))
     })
   }
@@ -127,9 +128,20 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
   }
 
   const tbody = table.createEl('tbody')
-  for (const flat of tableRows(model)) {
+  const groups = model.projects.map((project) => ({
+    id: project.id,
+    title: project.title,
+    color: project.color,
+    parentId: project.parentId ?? null,
+    progress: project.progress ?? null
+  }))
+  const projectIdOf = (taskId: string): string | undefined => projectOf(model, taskId)?.id
+  for (const flat of groupTableRows(tableRows(model), groups, projectIdOf, new Set())) {
+    if ('group' in flat) {
+      new ProjectHeadingRow(tbody, { heading: flat, columns, selectable: false })
+      continue
+    }
     const { task, depth } = flat
-    const owner = projectOf(model, task.id)
     const ownConfig = configOf(model, task.id)
     const isDone = isTerminalStatus(task.status, ownConfig.statuses)
     const statusConfig = getStatusConfig(config.statuses, task.status)
@@ -140,6 +152,7 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
       isDone,
       isArchived: task.archived === true,
       isSelected: false,
+      startsGroup: flat.startsGroup,
       onRowClick: noop
     })
     new ExpandCell(row, { hasSubtasks: task.subtasks.length > 0, collapsed: false, onToggle: noop })
@@ -150,14 +163,12 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
             task,
             treeGuides: model.settings.showSubtreeConnections ? flat.guides : null,
             isLastChild: flat.isLastChild,
+            nested: !flat.startsGroup,
             showTagColors: model.settings.showTagColors,
             onTitleClick: noop,
             onTitleSave: noSave,
             onAddSubtask: noop
           })
-          break
-        case 'project':
-          new ProjectCell(row, { title: owner?.title ?? '', color: owner?.color ?? '', onClick: noop })
           break
         case 'status':
           new StatusCell(row, { task, statuses: config.statuses, onChange: noop })

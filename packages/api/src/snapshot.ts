@@ -19,6 +19,8 @@ export const SNAPSHOT_VERSION = 2
 const READABLE_VERSIONS: unknown[] = [1, SNAPSHOT_VERSION]
 
 export interface SnapshotProject extends ProjectResource {
+  /** As shown at export, whole percent. Null when nothing in the project counts. */
+  progress?: number | null
   tasks: TaskResource[]
 }
 

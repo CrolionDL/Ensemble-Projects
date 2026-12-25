@@ -1,11 +1,3 @@
-.pm-overview-crumbs {
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-}
 .pm-overview-crumb {
   cursor: pointer;
 }
@@ -15,15 +7,19 @@
 .pm-overview-crumb:hover {
   color: var(--text-accent);
 }
-.pm-overview-crumb-sep {
-  color: var(--text-faint);
-}
 
 .pm-overview-header {
   margin-bottom: 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
+}
+/* Drops below the title as one group once the title would have to give way to it. */
+.pm-overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .pm-overview-banner {
@@ -55,7 +51,7 @@
 }
 
 .pm-overview-identity {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 
@@ -169,12 +165,16 @@
 
 .pm-timeline {
   position: relative;
-  height: 88px;
+  height: calc(88px + var(--pm-timeline-before, 0px));
   margin-top: 12px;
   min-width: var(--pm-timeline-min-width, 320px);
 }
+/* Room in each row for a line on the tasks a milestone waits on. */
+.pm-timeline--before {
+  --pm-timeline-before: 18px;
+}
 .pm-timeline--two-rows {
-  height: 134px;
+  height: calc(134px + 2 * var(--pm-timeline-before, 0px));
 }
 
 .pm-timeline-track {
@@ -241,13 +241,13 @@
   text-align: center;
 }
 .pm-timeline-item--low .pm-timeline-label {
-  top: 88px;
+  top: calc(88px + var(--pm-timeline-before, 0px));
 }
 .pm-timeline-item--low::before {
   content: '';
   position: absolute;
   top: 26px;
-  height: 58px;
+  height: calc(58px + var(--pm-timeline-before, 0px));
   border-left: 1px solid var(--background-modifier-border);
 }
 .pm-timeline-item--start .pm-timeline-label {
@@ -271,4 +271,11 @@
   margin-top: 2px;
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
+}
+
+.pm-timeline-before {
+  margin-top: 2px;
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  color: var(--text-muted);
 }

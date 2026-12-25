@@ -8,6 +8,7 @@ import {
   progressChoices,
   shownProgress,
   stringifyCustomValue,
+  t,
   type CustomFieldDef,
   type Project,
   totalLoggedHours
@@ -22,7 +23,9 @@ import {
   DueDateCell,
   ExpandCell,
   PriorityCell,
-  ProjectCell,
+  IconButton,
+  type ProjectHeading,
+  ProjectHeadingRow,
   ProgressCell,
   SelectCell,
   StatusCell,
@@ -36,6 +39,33 @@ import { buildTaskContextMenu } from '#ui/TaskContextMenu'
 import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { toggleCollapsed } from '../collapse'
 import { linkedRefs } from '../linkedRefs'
+
+/** A project's heading: the row folds its tasks, its name opens it. */
+export function renderHeadingRow(tbody: HTMLElement, heading: ProjectHeading, ctx: TableContext): void {
+  const project = ctx.scope.projects.find((entry) => entry.id === heading.group.id)
+  if (!project) return
+  const { el } = new ProjectHeadingRow(tbody, {
+    heading,
+    columns: ctx.columns,
+    selectable: true,
+    actions: {
+      onToggle: safeAsync(async () => {
+        toggleCollapsed(ctx.plugin.settings, project, project.id)
+        await ctx.plugin.saveSettings()
+        await ctx.onRefresh()
+      }),
+      onOpen: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+    }
+  })
+  new IconButton(el.createEl('td', { cls: 'pm-table-cell pm-table-cell-actions' }))
+    .setIcon('plus')
+    .setTooltip(t('task.add'))
+    .setRevealOnHover(true)
+    .onClick((e) => {
+      e.stopPropagation()
+      openTaskModal(ctx.plugin, project, { onSave: () => ctx.onRefresh() })
+    })
+}
 
 export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: TableContext): void {
   const { task, depth } = flat
@@ -52,6 +82,7 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     isDone,
     isArchived: !!task.archived,
     isSelected: ctx.state.selectedTaskId === task.id,
+    startsGroup: flat.startsGroup,
     onRowClick: () => {
       ctx.state.selectedTaskId = task.id
       updateSelectedRow(ctx.state)
@@ -100,13 +131,6 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     switch (column) {
       case 'title':
         renderTitleCell(row, flat, project, ctx)
-        break
-      case 'project':
-        new ProjectCell(row, {
-          title: project.title,
-          color: project.color,
-          onClick: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
-        })
         break
       case 'status':
         new StatusCell(row, {
@@ -181,6 +205,7 @@ function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project,
     task,
     treeGuides: ctx.showSubtreeConnections ? flat.guides : null,
     isLastChild: flat.isLastChild,
+    nested: !flat.startsGroup,
     showTagColors: ctx.plugin.settings.showTagColors,
     onTitleClick: () => {
       openTaskModal(ctx.plugin, project, {
@@ -252,7 +277,7 @@ export function updateSelectedRow(state: TableState): void {
   let row = state.tableBody.querySelector(`tr[data-task-id="${state.selectedTaskId}"]`)
   if (!row && state.wrapper && state.renderWindow) {
     // Row is outside the virtual window: scroll it into range and re-render.
-    const idx = state.visibleRows.findIndex((f) => f.task.id === state.selectedTaskId)
+    const idx = state.visibleRows.findIndex((row) => 'task' in row && row.task.id === state.selectedTaskId)
     if (idx === -1) return
     const thead = state.wrapper.querySelector('thead')
     const headerHeight = thead?.instanceOf(HTMLElement) ? thead.offsetHeight : 0

@@ -95,6 +95,45 @@ describe('VaultIndex.progressOf', () => {
     expect(progress('Root')).toBeCloseTo(48)
   })
 
+  it('adds up what a milestone depends on, across projects and by weight', async () => {
+    await project('A')
+    await project('B', 'config:\n  defaultTaskWeight: 3\n')
+    await task('A', 'a1', 0, '', 'done')
+    await task('B', 'b1', 40)
+    await task('B', 'gone', 0, '', 'cancelled')
+    index.build()
+    const summary = index.predecessorSummary(['a1', 'b1', 'b1', 'gone', 'missing'])
+    // (100 x 1 + 40 x 3) / 4
+    expect(summary).toMatchObject({ done: 1, total: 2, percent: 55 })
+    expect(summary?.open.map((entry) => entry.id)).toEqual(['b1'])
+    expect(index.predecessorSummary(['a1'])).toMatchObject({ done: 1, total: 1, percent: 100, open: [] })
+    expect(index.predecessorSummary(['gone', 'missing'])).toBeNull()
+  })
+
+  it('never calls a set of predecessors complete while one is open', async () => {
+    await project('A', 'config:\n  progressCeiling: 100\n')
+    await task('A', 'a1', 100)
+    await task('A', 'zero', 50, 'progressWeight: 0\n')
+    index.build()
+    expect(index.predecessorSummary(['a1'])).toMatchObject({ done: 0, percent: 99 })
+    expect(index.predecessorSummary(['zero'])).toMatchObject({ done: 0, percent: 50 })
+  })
+
+  it('lists the tasks that carry weight, with what each carries', async () => {
+    await project('A', 'config:\n  defaultTaskWeight: 2\n')
+    await task('A', 'a1', 80)
+    await task('A', 'a2', 20, 'progressWeight: 3\n')
+    await task('A', 'out', 50, 'progressWeight: 0\n')
+    await task('A', 'gone', 50, '', 'cancelled')
+    await task('A', 'm1', 0, 'type: milestone\n')
+    index.build()
+    const ref = index.projectRef('A/A.md')
+    expect(ref && index.weightedTasks(ref).map((entry) => [entry.id, entry.value, entry.weight])).toEqual([
+      ['a1', 80, 2],
+      ['a2', 20, 3]
+    ])
+  })
+
   it('weighs sub-projects by the days they span when asked', async () => {
     await project('Root', 'config:\n  progressRollup: duration\n')
     await project('A', UNDER_ROOT)

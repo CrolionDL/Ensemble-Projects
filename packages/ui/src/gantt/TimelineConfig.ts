@@ -21,6 +21,13 @@ export function scaled(size: number): number {
   return Math.round(size * uiScale)
 }
 
+/** Roughly how wide 10px text draws: near enough to keep labels apart without measuring. */
+export function textWidth(text: string): number {
+  let ems = 0
+  for (const char of text) ems += (char.codePointAt(0) ?? 0) >= 0x2e80 ? 1.04 : 0.68
+  return ems * scaled(10)
+}
+
 /** The header's two rows: the coarser unit on top, the ticks below. */
 export function headerBands(): Record<'top' | 'bottom', { y: number; height: number; midY: number }> {
   const split = scaled(24)

@@ -1,4 +1,4 @@
-import { clickTarget, type OpenTarget } from './PMViewRouter'
+import { clickTarget } from './PMViewRouter'
 import {
   ButtonComponent,
   Menu,
@@ -11,6 +11,7 @@ import {
   type ViewStateResult
 } from 'obsidian'
 import type PMPlugin from '#main'
+import { NativeHeader, crumbsAbove, homeCrumb, renderPageHeader } from '#ui/pageNav'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import { handleMarkdownLinks } from '#ui/markdownLinks'
 import {
@@ -32,12 +33,15 @@ import {
   renderPropRow,
   renderMetricStrip,
   type MetricStat,
+  type ViewHeader,
   renderTagChip,
   renderTimeChip,
   renderGlyph
 } from '@dotpm/ui'
 import { linkedRefs } from './linkedRefs'
 import { renderAttention, renderCard, renderMilestones } from './panels'
+import { openReport } from '#modals/ReportModal'
+import { heatmapSignature, renderHeatmap } from './heatmap'
 import { planSignature, renderPlanRows, renderPlanStrip } from './planPanels'
 
 export const PM_PROJECT_OVERVIEW_VIEW_TYPE = 'ensemble-project-overview'
@@ -55,6 +59,9 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
   private state: ProjectOverviewState = {}
   private project: Project | null = null
   private description = new Component()
+  private headerEl!: HTMLElement
+  private header: ViewHeader | null = null
+  private native!: NativeHeader
   private container!: HTMLElement
   /** Parent, sub-projects and task totals as last drawn, so an unrelated index change doesn't repaint. */
   private signature = ''
@@ -118,6 +125,8 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.containerEl.addClass('pm-view')
     this.contentEl.empty()
     this.contentEl.addClass('pm-root')
+    this.headerEl = this.contentEl.createDiv('pm-vh-mount')
+    this.native = new NativeHeader(this)
     this.container = this.contentEl.createDiv('pm-overview')
     this.register(
       this.plugin.store.onProjectChanged((path) => {
@@ -136,6 +145,8 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
   }
 
   onClose(): Promise<void> {
+    this.header?.destroy()
+    this.header = null
     this.description.unload()
     this.contentEl.empty()
     return Promise.resolve()
@@ -154,6 +165,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
 
   private renderMissing(): void {
     this.container.empty()
+    this.renderPageHeader(null)
     new EmptyState(this.container).setIcon('📋').setTitle(t('project.missingTitle')).setBody(t('project.missingBody'))
   }
 
@@ -169,7 +181,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     const rollup = this.totals(project)
     const refs = this.subtree(project)
 
-    this.renderBreadcrumbs(project)
+    this.renderPageHeader(project)
     this.renderArchivedBanner(project)
     this.renderHeader(project, rollup)
     const ref = this.plugin.index.projectRef(project.filePath)
@@ -180,6 +192,10 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     const side = grid.createDiv('pm-page-side')
 
     this.renderProgress(main, project)
+    if (ref) {
+      const children = this.children(project).map((child) => ({ ref: child, level: 'child' as const }))
+      renderHeatmap(main, this.plugin, [{ ref, level: 'head' as const }, ...children], ref.path)
+    }
     renderMilestones(main, this.plugin, refs)
     this.renderDescription(main, project)
     renderAttention(side, this.plugin, refs)
@@ -204,8 +220,13 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
       ),
       this.subtree(project).map((ref) => [
         ref.title,
-        index.taskRefs(ref.path).map((task) => [task.title, task.status, task.type, task.due])
+        index.taskRefs(ref.path).map((task) => {
+          const before = task.type === 'milestone' ? index.predecessorSummary(task.dependencies) : null
+          const waiting = before && [before.done, before.total, before.percent, before.open.map((open) => open.title)]
+          return [task.title, task.status, task.type, task.due, waiting]
+        })
       ]),
+      heatmapSignature(this.plugin, this.subtree(project)),
       this.children(project).map((child) => {
         const { total, done, overdue, progress } = index.rollupSummary(child)
         return [child.path, index.isArchived(child.path), total, done, overdue, progress]
@@ -250,6 +271,19 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     }
   }
 
+  private renderPageHeader(project: Project | null): void {
+    const above = project
+      ? crumbsAbove(this.plugin, project.filePath, 'overview', this.leaf)
+      : [homeCrumb(this.plugin, this.leaf)]
+    this.header?.destroy()
+    this.header = renderPageHeader(this.headerEl, this.native, {
+      icon: project?.icon,
+      color: project?.color,
+      title: project?.title ?? t('common.project'),
+      above
+    })
+  }
+
   private renderHeader(project: Project, rollup: ProjectRollup): void {
     const header = this.container.createDiv('pm-overview-header')
     const tile = header.createDiv({ cls: 'pm-overview-icon' })
@@ -264,44 +298,29 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     if (project.teamMembers.length) bits.push(tn('overview.members', project.teamMembers.length))
     identity.createDiv({ cls: 'pm-overview-subline', text: bits.join(' · ') })
 
+    const actions = header.createDiv('pm-overview-actions')
     if (!this.plugin.index.isArchived(project.filePath)) {
-      new ButtonComponent(header)
+      new ButtonComponent(actions)
         .setButtonText(t('common.archive'))
         .setTooltip(t('overview.archiveTooltip'))
         .onClick(safeAsync(() => this.plugin.setProjectArchived(project.filePath, true)))
     }
-    new ButtonComponent(header)
+    new ButtonComponent(actions)
+      .setButtonText(t('report.export'))
+      .setTooltip(t('report.hint'))
+      .onClick(() => openReport(this.plugin, project.filePath))
+    new ButtonComponent(actions)
       .setButtonText(t('project.edit'))
       .onClick(safeAsync(() => this.plugin.router.openProjectEdit(project.filePath, this.leaf)))
-    new ButtonComponent(header)
+    new ButtonComponent(actions)
       .setButtonText(t('project.openAsNote'))
       .onClick(safeAsync(() => this.plugin.openAsMarkdown(project.filePath, this.leaf)))
-    new ButtonComponent(header)
+    new ButtonComponent(actions)
       .setButtonText(t('project.openTasks'))
       .setCta()
       .onClick(
         safeAsync(() => this.plugin.router.openScope(this.plugin.router.tasksScope(project.filePath), this.leaf))
       )
-  }
-
-  private renderBreadcrumbs(project: Project): void {
-    const chain: ProjectRef[] = []
-    for (let ref = this.plugin.index.parentOf(project.filePath); ref; ref = this.plugin.index.parentOf(ref.path)) {
-      chain.unshift(ref)
-    }
-    const { router } = this.plugin
-    const bar = this.container.createDiv('pm-overview-crumbs')
-    const crumb = (text: string, open: (target: OpenTarget | undefined) => Promise<void>): void => {
-      const link = bar.createSpan({ cls: 'pm-overview-crumb', text })
-      link.addEventListener(
-        'click',
-        safeAsync((e: MouseEvent) => open(clickTarget(e, this.leaf)))
-      )
-      bar.createSpan({ cls: 'pm-overview-crumb-sep', text: '/' })
-    }
-    crumb(t('dashboard.title'), (target) => router.openDashboard(target))
-    for (const ref of chain) crumb(ref.title, (target) => router.openProjectOverview(ref.path, target))
-    bar.createSpan({ text: project.title })
   }
 
   private renderMetrics(parent: HTMLElement, rollup: ProjectRollup, refs: ProjectRef[]): void {

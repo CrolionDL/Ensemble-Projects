@@ -34,11 +34,15 @@ const PHONE_LEVELS = ['pm-vh--phone', 'pm-vh--folded', 'pm-vh--bare']
  */
 export class ViewHeader {
   readonly el: HTMLElement
+  /** Ahead of everything: ways back. */
+  readonly start: HTMLElement
   readonly context: HTMLElement
   readonly view: HTMLElement
   readonly query: HTMLElement
   readonly options: HTMLElement
   readonly actions: HTMLElement
+  /** After everything: what the host adds to every page. */
+  readonly end: HTMLElement
   readonly bar: HTMLElement
   readonly tune: ChipButton
   private readonly row: HTMLElement
@@ -50,6 +54,7 @@ export class ViewHeader {
   constructor(parentEl: HTMLElement) {
     this.el = parentEl.createDiv('pm-vh')
     this.row = this.el.createDiv({ cls: 'pm-vh-row', attr: { role: 'toolbar' } })
+    this.start = this.row.createDiv('pm-vh-slot pm-vh-start')
     this.context = this.row.createDiv('pm-vh-slot pm-vh-context')
     this.view = this.row.createDiv('pm-vh-slot pm-vh-view')
     this.row.createDiv('pm-vh-spacer')
@@ -66,6 +71,7 @@ export class ViewHeader {
         else if (this.tuneItems) openTunePopover(this.tune.el, this.tuneItems())
       })
     this.actions = this.row.createDiv('pm-vh-slot pm-vh-actions')
+    this.end = this.row.createDiv('pm-vh-slot pm-vh-end')
     this.bar = this.el.createDiv('pm-vh-bar')
     this.observer = new ResizeObserver(() => this.fit())
     this.observer.observe(this.row)

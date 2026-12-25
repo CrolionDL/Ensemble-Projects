@@ -10,6 +10,8 @@ export interface TitleCellProps {
   /** One entry per indent column: does an ancestor at that column still have rows below it. Null draws no connectors. */
   treeGuides: boolean[] | null
   isLastChild: boolean
+  /** Shown under its parent, which already says it is a subtask. */
+  nested: boolean
   showTagColors: boolean
   onTitleClick: () => void
   onTitleSave: (newTitle: string) => Promise<void>
@@ -23,6 +25,8 @@ export class TitleCell {
     const { task } = props
     this.el = parentRow.createEl('td', { cls: 'pm-table-cell-title' })
     renderTreeGuides(this.el, props.treeGuides, props.isLastChild)
+    // The title and its badges are one line; the tags sit on their own line under it, so
+    // they start where the title starts whatever its length.
     const inner = this.el.createDiv('pm-table-title-inner')
 
     const titleSpan = inner.createSpan({ text: task.title, cls: 'pm-task-title-text' })
@@ -55,7 +59,7 @@ export class TitleCell {
         .setColor('var(--color-purple)')
         .setTooltip(t('taskForm.typeMilestone'))
     }
-    if (task.type === 'subtask') {
+    if (task.type === 'subtask' && !props.nested) {
       new Chip(inner)
         .setLabel(t('chip.subtask'))
         .setVariant('solid')
@@ -81,7 +85,8 @@ export class TitleCell {
     }
 
     if (task.tags.length) {
-      const tagRow = inner.createDiv('pm-table-tags')
+      this.el.addClass('pm-table-cell-title--tagged')
+      const tagRow = this.el.createDiv('pm-table-tags')
       for (const tag of task.tags) {
         renderTagChip(tagRow, tag, props.showTagColors)
       }

@@ -61,6 +61,7 @@ export const TASK_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'progressCeiling',
   ...STATE_THRESHOLDS,
   'keyMilestone',
+  'external',
   'customFields',
   // Written by older versions; owned so a save drops it.
   'collapsed'
@@ -197,6 +198,7 @@ export function buildTaskFrontmatter(
   if (task.progressCeiling !== undefined) fm.progressCeiling = task.progressCeiling
   Object.assign(fm, pickThresholds(task))
   if (task.keyMilestone) fm.keyMilestone = true
+  if (task.external) fm.external = true
   if (Object.keys(task.customFields).length) fm.customFields = task.customFields
   return fm
 }

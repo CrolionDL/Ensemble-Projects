@@ -1,5 +1,6 @@
 export { BaselineReasonRequiredError, setBaseline } from './Baselines'
 export type { BaselineOptions } from './Baselines'
+export { saveSnapshots, snapshotRoot, takeSnapshot } from './Snapshots'
 export { archiveTask, collectArchivable, unarchiveTask, withoutBlockedDependents } from './ArchiveOps'
 export type { ArchiveCandidate } from './ArchiveOps'
 export { ProjectNameConflictError, ProjectStore, TaskFileNameConflictError } from './ProjectStore'
@@ -11,10 +12,12 @@ export type {
   BaselineRef,
   KeyMilestone,
   ProgressPart,
+  PredecessorSummary,
   ProjectPlan,
   ProjectSpan,
   ProjectRef,
   ProjectRollup,
+  SnapshotRef,
   ProjectTotals,
   TaskRef
 } from './VaultIndex'
@@ -33,11 +36,13 @@ export {
 } from './people'
 export type { PersonCandidate, PersonLinkState, PersonMatch, PersonRef } from './people'
 export {
+  ensureFolder,
   findIgnoringCase,
   folderOf,
   newProjectFolder,
   projectFilePath,
   projectFolderOf,
+  projectReportFolder,
   projectPathForTaskPath,
   projectTaskFolder,
   TASK_FOLDER_NAME

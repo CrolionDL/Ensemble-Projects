@@ -20,12 +20,14 @@ import {
   ROW_HEIGHT,
   dateToX,
   headerBands,
+  textWidth,
   scaled
 } from './TimelineConfig'
 
-/** One drawn row: the task and where it sits, top to bottom. */
+/** One drawn task: `row` counts every row from the top, headings included. */
 export interface GanttRow {
   task: Task
+  row: number
   depth: number
 }
 
@@ -181,18 +183,36 @@ export function drawTaskBar(
   return { barGroup, rect, x, y, width, height }
 }
 
+const MILESTONE_SIZE = (): number => scaled(12)
+
+/** Where a task's bar or diamond begins and ends, null without dates. Arrows and link dots sit on these edges. */
+export function barSpan(canvas: GanttCanvas, task: Task): { left: number; right: number } | null {
+  const start = parsePlainDate(task.start)
+  const due = parsePlainDate(task.due)
+  if (task.type === 'milestone') {
+    const date = due ?? start
+    if (!date) return null
+    const middle = dateToX(canvas.cfg, date) + canvas.cfg.dayWidth / 2
+    return { left: middle - MILESTONE_SIZE(), right: middle + MILESTONE_SIZE() }
+  }
+  const from = start ?? due
+  if (!from) return null
+  return { left: dateToX(canvas.cfg, from), right: dateToX(canvas.cfg, (due ?? from).add({ days: 1 })) }
+}
+
 export function drawMilestoneDiamond(
   g: SVGGElement,
   canvas: GanttCanvas,
   task: Task,
   row: number,
-  color: string
+  color: string,
+  notes: string[] = []
 ): SVGPolygonElement | null {
-  const date = parsePlainDate(task.due) ?? parsePlainDate(task.start)
-  if (!date) return null
-  const cx = dateToX(canvas.cfg, date) + canvas.cfg.dayWidth / 2
+  const span = barSpan(canvas, task)
+  if (!span) return null
+  const cx = (span.left + span.right) / 2
   const cy = HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2
-  const size = scaled(12)
+  const size = MILESTONE_SIZE()
   const diamond = svgEl('polygon', {
     points: `${cx},${cy - size} ${cx + size},${cy} ${cx},${cy + size} ${cx - size},${cy}`,
     fill: color,
@@ -202,18 +222,59 @@ export function drawMilestoneDiamond(
   })
   g.appendChild(diamond)
   const tooltip = svgEl('title', {})
-  tooltip.textContent = `${t('gantt.milestoneTitle', { title: task.title })}\n${t('gantt.tooltipDate', { date: task.due || task.start || '—' })}`
+  tooltip.textContent = [
+    t('gantt.milestoneTitle', { title: task.title }),
+    t('gantt.tooltipDate', { date: task.due || task.start || '—' }),
+    ...notes
+  ].join('\n')
   diamond.appendChild(tooltip)
   return diamond
 }
 
-/** A dashed line down the body and a label in the sticky header for every dated milestone. */
-export function drawMilestoneLabels(canvas: GanttCanvas, statuses: StatusConfig[], rows: GanttRow[]): void {
-  const milestones = rows.filter(({ task }) => task.type === 'milestone' && (task.due || task.start))
+type Extent = [from: number, to: number]
+
+/** What the header's top row already says: its months, or its years. */
+function headerExtents(canvas: GanttCanvas): Extent[] {
+  const texts = canvas.headerSvgEl.querySelectorAll('.pm-gantt-header-month-top, .pm-gantt-header-year')
+  return Array.from(texts, (text) => {
+    const from = Number(text.getAttribute('x'))
+    return [from, from + textWidth(text.textContent ?? '')]
+  })
+}
+
+/**
+ * The middle for a label of `width` that is clear of everything in `taken`: over `x`, or
+ * the nearest free place beside it. Null when that is too far off to read as belonging to `x`.
+ */
+export function placeLabel(x: number, width: number, taken: readonly Extent[]): number | null {
+  const gap = scaled(6)
+  const half = width / 2
+  const isFree = (middle: number): boolean =>
+    middle >= half && taken.every(([from, to]) => middle + half + gap <= from || middle - half - gap >= to)
+  const besides = taken.flatMap(([from, to]) => [from - gap - half, to + gap + half])
+  const [nearest] = [x, ...besides].filter(isFree).sort((a, b) => Math.abs(a - x) - Math.abs(b - x))
+  return nearest !== undefined && Math.abs(nearest - x) <= half + scaled(64) ? nearest : null
+}
+
+/**
+ * A dashed line down the body and a label in the sticky header for every dated milestone.
+ * A label with no room is left out: the milestone's row and tooltip still name it.
+ */
+export function drawMilestoneLabels(
+  canvas: GanttCanvas,
+  statuses: StatusConfig[],
+  rows: GanttRow[],
+  rowCount = rows.length
+): void {
+  const day = (task: Task): string => task.due || task.start
+  const milestones = rows
+    .filter(({ task }) => task.type === 'milestone' && day(task))
+    .sort((a, b) => day(a.task).localeCompare(day(b.task)))
   if (!milestones.length) return
 
   const linesG = svgEl('g', { class: 'pm-gantt-milestone-labels' })
-  const totalH = HEADER_HEIGHT + rows.length * ROW_HEIGHT
+  const totalH = HEADER_HEIGHT + rowCount * ROW_HEIGHT
+  const taken = headerExtents(canvas)
 
   for (const { task } of milestones) {
     const date = parsePlainDate(task.due) ?? parsePlainDate(task.start)
@@ -236,9 +297,13 @@ export function drawMilestoneLabels(canvas: GanttCanvas, statuses: StatusConfig[
 
     // Label rides the sticky header so it stays visible while rows scroll.
     const title = task.title.length > 16 ? task.title.slice(0, 14) + '…' : task.title
+    const width = textWidth(title)
+    const middle = placeLabel(x, width, taken)
+    if (middle === null) continue
+    taken.push([middle - width / 2, middle + width / 2])
     canvas.headerSvgEl.appendChild(
       svgText(title, {
-        x,
+        x: middle,
         midY: headerBands().top.midY,
         'text-anchor': 'middle',
         class: 'pm-gantt-milestone-label',
@@ -250,36 +315,72 @@ export function drawMilestoneLabels(canvas: GanttCanvas, statuses: StatusConfig[
   canvas.svgEl.appendChild(linesG)
 }
 
-export function drawDependencyArrows(canvas: GanttCanvas, rows: GanttRow[]): void {
-  const indexMap = new Map<string, number>()
-  rows.forEach((row, i) => indexMap.set(row.task.id, i))
+/**
+ * Out to the right, down or up, and in from the left. Without room for that between the two
+ * edges it turns back along the line between the rows, in an S, so a task that starts the
+ * day another ends still shows which way the dependency runs.
+ */
+export function arrowPath(fromX: number, fromY: number, toX: number, toY: number): string {
+  const stub = scaled(12)
+  if (fromY === toY) return `M ${fromX} ${fromY} H ${toX}`
+  const between = fromY + (Math.sign(toY - fromY) * ROW_HEIGHT) / 2
+  const middle = (fromX + toX) / 2
+  const corners =
+    toX - fromX >= stub * 2
+      ? [
+          [middle, fromY],
+          [middle, toY]
+        ]
+      : [
+          [fromX + stub, fromY],
+          [fromX + stub, between],
+          [toX - stub, between],
+          [toX - stub, toY]
+        ]
+  const points = [[fromX, fromY], ...corners, [toX, toY]]
+  let d = `M ${fromX} ${fromY}`
+  for (let i = 1; i < points.length - 1; i++) {
+    const [x, y] = points[i]
+    const [prevX, prevY] = points[i - 1]
+    const [nextX, nextY] = points[i + 1]
+    const before = Math.hypot(x - prevX, y - prevY)
+    const after = Math.hypot(nextX - x, nextY - y)
+    const radius = Math.min(scaled(6), before / 2, after / 2)
+    // Every leg runs along one axis, so a step towards a neighbour is a step along that axis.
+    const enterX = x - Math.sign(x - prevX) * radius
+    const enterY = y - Math.sign(y - prevY) * radius
+    const leaveX = x + Math.sign(nextX - x) * radius
+    const leaveY = y + Math.sign(nextY - y) * radius
+    d += ` L ${enterX} ${enterY} Q ${x} ${y} ${leaveX} ${leaveY}`
+  }
+  return `${d} L ${toX} ${toY}`
+}
 
+export interface DependencyArrow {
+  path: SVGPathElement
+  from: Task
+  to: Task
+}
+
+/** An arrow from the end of each task to the start of what waits on it, where both are drawn. */
+export function drawDependencyArrows(canvas: GanttCanvas, rows: GanttRow[]): DependencyArrow[] {
+  const placed = new Map(rows.map(({ task, row }) => [task.id, { task, row, span: barSpan(canvas, task) }]))
+  const middleOf = (row: number): number => HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2
   const arrowGroup = svgEl('g', { class: 'pm-gantt-arrows' })
+  const arrows: DependencyArrow[] = []
 
-  for (const { task } of rows) {
-    if (!task.dependencies?.length) continue
-    const toRow = indexMap.get(task.id)
-    if (toRow === undefined) continue
-    const toY = HEADER_HEIGHT + toRow * ROW_HEIGHT + ROW_HEIGHT / 2
-    const taskStart = parsePlainDate(task.start)
-    if (!taskStart) continue
-    const toX = dateToX(canvas.cfg, taskStart)
-
-    for (const depId of task.dependencies) {
-      const fromRow = indexMap.get(depId)
-      if (fromRow === undefined) continue
-      const depDue = parsePlainDate(rows[fromRow].task.due)
-      if (!depDue) continue
-      const fromX = dateToX(canvas.cfg, depDue.add({ days: 1 }))
-      const fromY = HEADER_HEIGHT + fromRow * ROW_HEIGHT + ROW_HEIGHT / 2
-      const midX = (fromX + toX) / 2
-      arrowGroup.appendChild(
-        svgEl('path', {
-          d: `M ${fromX} ${fromY} C ${midX} ${fromY}, ${midX} ${toY}, ${toX} ${toY}`,
-          class: 'pm-gantt-arrow',
-          'marker-end': 'url(#pm-arrowhead)'
-        })
-      )
+  for (const to of placed.values()) {
+    if (!to.span) continue
+    for (const id of to.task.dependencies) {
+      const from = placed.get(id)
+      if (!from?.span) continue
+      const path = svgEl('path', {
+        d: arrowPath(from.span.right, middleOf(from.row), to.span.left, middleOf(to.row)),
+        class: 'pm-gantt-arrow',
+        'marker-end': 'url(#pm-arrowhead)'
+      })
+      arrowGroup.appendChild(path)
+      arrows.push({ path, from: from.task, to: to.task })
     }
   }
 
@@ -297,4 +398,5 @@ export function drawDependencyArrows(canvas: GanttCanvas, rows: GanttRow[]): voi
   defs.appendChild(marker)
 
   canvas.svgEl.appendChild(arrowGroup)
+  return arrows
 }

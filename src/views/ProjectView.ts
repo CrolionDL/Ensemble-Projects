@@ -59,6 +59,7 @@ import {
   openFieldsPopover,
   openGroupPopover,
   type BoardColumn,
+  type CrumbAncestor,
   FilterBar,
   openProjectSwitcher,
   openSavedViewsPopover,
@@ -97,8 +98,9 @@ import type { ExportViewState } from '../export/snapshot'
 import { GanttView } from './gantt/GanttView'
 import { KanbanView } from './KanbanView'
 import { openTaskModal } from '#ui/ModalFactory'
+import { NativeHeader, homeCrumb, renderPageHeader, renderUpButton } from '#ui/pageNav'
 import { exportViewAsHtml } from '../export/exportView'
-import { collapsedTaskIds, setAllCollapsed } from './collapse'
+import { anyCollapsed, setAllCollapsed } from './collapse'
 
 export const PM_PROJECT_VIEW_TYPE = 'ensemble-project'
 
@@ -167,6 +169,7 @@ export class ProjectView extends ItemView {
   granularity: GanttGranularity
   private subview: SubView | null = null
   private headerEl!: HTMLElement
+  private native!: NativeHeader
   private bodyEl!: HTMLElement
   private emptyEl!: HTMLElement
   private header: ViewHeader | null = null
@@ -300,6 +303,7 @@ export class ProjectView extends ItemView {
     root.empty()
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
+    this.native = new NativeHeader(this)
     this.bodyEl = root.createDiv('pm-content')
     this.emptyEl = root.createDiv('pm-filter-empty pm-hidden')
 
@@ -492,9 +496,12 @@ export class ProjectView extends ItemView {
 
   private renderEmptyScope(): void {
     this.header?.destroy()
-    this.header = null
     this.filterBar = null
-    this.headerEl.empty()
+    this.header = renderPageHeader(this.headerEl, this.native, {
+      icon: 'folder-x',
+      title: t('common.project'),
+      above: [homeCrumb(this.plugin, this.leaf)]
+    })
     this.bodyEl.empty()
     this.bodyEl.removeClass('pm-hidden')
     this.emptyEl.addClass('pm-hidden')
@@ -510,6 +517,8 @@ export class ProjectView extends ItemView {
     this.header?.destroy()
     const header = new ViewHeader(this.headerEl)
     this.header = header
+    this.native.mount(header.start, header.end)
+    renderUpButton(header.start, this.above(scope))
     this.renderContextSlot(header.context, scope, primary)
     this.renderViewSlot(header.view)
     this.renderQuerySlot(header.query)
@@ -637,10 +646,7 @@ export class ProjectView extends ItemView {
         ...common,
         icon: primary.icon,
         color: primary.color,
-        ancestors: this.plugin.index.ancestorRefs(primary.filePath).map((ref) => ({
-          title: ref.title,
-          onOpen: safeAsync((newTab: boolean) => this.goTo({ kind: 'project', path: ref.path }, newTab))
-        })),
+        ancestors: this.above(scope),
         title: primary.title,
         badge: count > 1 ? `+${count - 1}` : undefined
       })
@@ -653,11 +659,25 @@ export class ProjectView extends ItemView {
     renderBreadcrumb(parent, {
       ...common,
       icon: SCOPE_ICONS[kind],
-      ancestors: [],
+      ancestors: this.above(scope),
       title,
       badge: kind === 'picked' && count > named.length ? `+${count - named.length}` : undefined,
       scoped: true
     })
+  }
+
+  /** The home page, then the parent projects' tasks. A scope of several projects has only the home page above it. */
+  private above(scope: ProjectScope): CrumbAncestor[] {
+    const { index, router } = this.plugin
+    const { spec } = scope
+    const parents = spec.kind === 'project' || spec.kind === 'subtree' ? index.ancestorRefs(spec.path) : []
+    return [
+      homeCrumb(this.plugin, this.leaf),
+      ...parents.map((ref) => ({
+        title: ref.title,
+        onOpen: safeAsync((newTab: boolean) => this.goTo(router.tasksScope(ref.path), newTab))
+      }))
+    ]
   }
 
   private showModeMenu(anchor: HTMLElement, scope: ProjectScope, primary: Project): void {
@@ -1186,13 +1206,13 @@ export class ProjectView extends ItemView {
       )
     }
     if (this.currentView !== 'kanban') {
-      const anyCollapsed = collapsedTaskIds(this.plugin.settings, scope.projects).size > 0
+      const folded = anyCollapsed(this.plugin.settings, scope.projects, this.projectsFold(scope))
       options.push({
         id: 'collapse',
-        icon: anyCollapsed ? 'chevrons-up-down' : 'chevrons-down-up',
-        label: anyCollapsed ? t('gantt.expandAll') : t('gantt.collapseAll'),
+        icon: folded ? 'chevrons-up-down' : 'chevrons-down-up',
+        label: folded ? t('gantt.expandAll') : t('gantt.collapseAll'),
         chip: 'icon',
-        run: () => this.toggleCollapseAll(scope, anyCollapsed)
+        run: () => this.toggleCollapseAll(scope, folded)
       })
     }
     return options
@@ -1244,8 +1264,13 @@ export class ProjectView extends ItemView {
     })
   }
 
-  private toggleCollapseAll(scope: ProjectScope, anyCollapsed: boolean): void {
-    setAllCollapsed(this.plugin.settings, scope.projects, !anyCollapsed)
+  /** The table and the timeline head each project's tasks with a row that folds them. */
+  private projectsFold(scope: ProjectScope): boolean {
+    return this.currentView !== 'kanban' && scope.isMulti
+  }
+
+  private toggleCollapseAll(scope: ProjectScope, folded: boolean): void {
+    setAllCollapsed(this.plugin.settings, scope.projects, !folded, this.projectsFold(scope))
     void this.plugin.saveSettings()
     this.renderHeader()
     this.refreshSubview()

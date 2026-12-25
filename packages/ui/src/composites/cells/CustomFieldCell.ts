@@ -29,7 +29,8 @@ export class CustomFieldCell {
           this.empty('')
           return
         }
-        const link = this.el.createEl('a', { cls: 'external-link', text: value.url, href: value.url })
+        const link = this.el.createEl('a', { cls: 'external-link pm-cf-url', text: value.url, href: value.url })
+        link.setAttr('title', value.url)
         link.setAttr('target', '_blank')
         link.setAttr('rel', 'noopener')
         return
@@ -44,7 +45,9 @@ export class CustomFieldCell {
   }
 
   private empty(text: string): void {
-    this.el.createSpan({ text: text || '—', cls: 'pm-cf-value' })
+    const value = this.el.createSpan({ text: text || '—', cls: 'pm-cf-value' })
+    // Long text is cut off after two lines, so the whole of it stays readable on hover.
+    if (text) value.setAttr('title', text)
   }
 
   private renderLinks(links: AvatarPerson[]): void {

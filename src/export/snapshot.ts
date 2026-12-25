@@ -119,8 +119,11 @@ export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view:
     for (const priority of config.priorities) iconNames.add(priority.icon)
     for (const field of config.customFields) if (field.icon) iconNames.add(field.icon)
     iconNames.add(project.icon)
+    const ref = plugin.index.projectRef(project.filePath)
+    const progress = ref ? plugin.index.progressOf(ref) : null
     projects.push({
       ...toProjectResource(project, config, summarize(plugin, project)),
+      progress: progress === null ? null : Math.round(progress),
       // Written as shown here: a page has no settings to work progress out from.
       tasks: taskResources(project, project.id, true).map((task) => ({ ...task, progress: scope.progressOf(task.id) }))
     })

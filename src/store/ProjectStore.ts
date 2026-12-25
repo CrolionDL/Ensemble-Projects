@@ -63,9 +63,9 @@ import {
   projectTaskFolder,
   resolveVaultLink,
   TASK_FOLDER_NAME,
-  BASELINE_FOLDER_NAME,
+  RECORD_FOLDER_NAMES,
   moveStorageFolder,
-  projectBaselineFolder,
+  recordFolder,
   projectFilePath
 } from './vaultFs'
 import type { ImportNoteOptions, TaskSource } from './TaskSource'
@@ -972,11 +972,13 @@ export class ProjectStore implements TaskSource {
     if (this.app.vault.getAbstractFileByPath(target) instanceof TFile) return null
 
     const oldTaskFolder = projectTaskFolder(this.app, projectPath)
-    const oldBaselineFolder = projectBaselineFolder(this.app, projectPath)
+    const records = RECORD_FOLDER_NAMES.map((name) => ({ name, from: recordFolder(this.app, projectPath, name) }))
     await this.ensureFolder(target)
     const mark = (path: string): void => this.markSelfWrite(path)
     await moveStorageFolder(this.app, oldTaskFolder, normalizePath(`${target}/${TASK_FOLDER_NAME}`), mark)
-    await moveStorageFolder(this.app, oldBaselineFolder, normalizePath(`${target}/${BASELINE_FOLDER_NAME}`), mark)
+    for (const { name, from } of records) {
+      await moveStorageFolder(this.app, from, normalizePath(`${target}/${name}`), mark)
+    }
 
     const notePath = normalizePath(`${target}/${file.name}`)
     this.markSelfWrite(projectPath)
@@ -1427,7 +1429,12 @@ export class ProjectStore implements TaskSource {
         this.markDirty(project, [task.id], 'full')
       } else if (prev.title !== task.title) {
         this.markDirty(project, [task.id], 'full')
-      } else if (prev.status !== task.status || prev.completed !== task.completed || prev.progress !== task.progress) {
+      } else if (
+        prev.status !== task.status ||
+        prev.completed !== task.completed ||
+        prev.progress !== task.progress ||
+        prev.progressWeight !== task.progressWeight
+      ) {
         this.markDirty(project, [task.id], 'fm')
       }
     }

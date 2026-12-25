@@ -1,0 +1,140 @@
+import type { App, Plugin } from 'obsidian'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeFakeApp, type FakeAppLike, type FakeVault } from '#test/fakeVault'
+import { DEFAULT_SETTINGS, type PMSettings, type Project, type Task, makeTask, setLocale } from '@dotpm/core'
+import { setBaseline, takeSnapshot, type ProjectRef, ProjectStore, VaultIndex } from '#store'
+import { exportReport } from './exportReport'
+import { htmlToPdf } from './pdf'
+import { type Report, buildReport, defaultPeriod, reportCandidates } from './reportData'
+import { renderReportHtml } from './reportHtml'
+
+vi.mock('obsidian', async (original) => ({ ...(await original<object>()), Platform: { isDesktopApp: false } }))
+vi.mock('./pdf', () => ({ htmlToPdf: vi.fn(), canPrintPdf: () => true }))
+
+const expectDefined = <T>(value: T | null | undefined): T => {
+  if (value == null) throw new Error('expected value to be defined')
+  return value
+}
+const NONE = { conclusion: '', risks: '', needs: '' }
+
+describe('reports', () => {
+  let fake: FakeAppLike
+  let vault: FakeVault
+  let settings: PMSettings
+  let index: VaultIndex
+  let store: ProjectStore
+  let root: Project
+  let child: Project
+
+  const JAN = (day: number): string => `2026-01-${String(day).padStart(2, '0')}`
+  const task = (id: string, over: Partial<Task> = {}): Task =>
+    makeTask({ id, title: id, status: 'in-progress', start: JAN(1), due: JAN(20), ...over })
+  const ref = (of: Project): ProjectRef => expectDefined(index.projectRef(of.filePath))
+  const app = (): App => fake as unknown as App
+  const report = (of: Project, texts = NONE): Report => {
+    const snapshot = takeSnapshot(index, ref(root), JAN(10))
+    return expectDefined(buildReport(index, ref(of), snapshot, { from: JAN(4), next: JAN(20) }, texts))
+  }
+
+  beforeEach(async () => {
+    setLocale('zh')
+    const made = makeFakeApp({ liveMetadataCache: true })
+    fake = made.app
+    vault = made.vault
+    settings = { ...DEFAULT_SETTINGS }
+    index = new VaultIndex(app(), () => settings)
+    index.register({ registerEvent: () => undefined } as unknown as Plugin)
+    store = new ProjectStore(app(), () => settings, index)
+    root = await store.createProject('总项目', 'Projects', {})
+    child = await store.createProject('订单', 'Projects', { parentPath: root.filePath })
+    const done = { status: 'done', progress: 100 }
+    for (const entry of [
+      task('公开完成', { ...done, completed: JAN(5), external: true, description: '内部描述' }),
+      task('秘密完成', { ...done, completed: JAN(6) }),
+      task('上期完成', { ...done, completed: JAN(2), external: true }),
+      task('公开计划', { external: true, assignees: ['张三'] }),
+      task('秘密计划'),
+      task('以后', { external: true, start: JAN(25), due: JAN(30) }),
+      task('取消', { external: true, status: 'cancelled', subtasks: [task('取消的子任务', { external: true })] }),
+      task('公开评审', { type: 'milestone', keyMilestone: true, external: true, start: '', due: JAN(8) }),
+      task('秘密评审', { type: 'milestone', keyMilestone: true, start: '', due: JAN(15) })
+    ]) {
+      await store.insertTask(child, entry)
+    }
+    await setBaseline({ app: app(), index, store }, root.filePath, { date: JAN(1) })
+  })
+
+  it('names only what is marked as open to others', () => {
+    const made = report(root)
+    expect(made.done).toEqual([{ title: '公开完成', project: '订单', date: JAN(5) }])
+    expect(made.ahead.map((entry) => entry.title)).toEqual(['公开计划'])
+    expect(made.milestones).toMatchObject([{ title: '公开评审', date: JAN(8), late: 2, done: false }])
+    const html = renderReportHtml(made)
+    for (const hidden of ['秘密', '内部描述', '张三', '取消', '上期完成', '以后']) expect(html).not.toContain(hidden)
+    expect(html).toContain('公开评审')
+    // The dialog lists the rest, for a tick to let them in.
+    const snapshot = takeSnapshot(index, ref(root), JAN(10))
+    const all = reportCandidates(index, ref(root), snapshot, { from: JAN(4), next: JAN(20) })
+    expect(all.map((entry) => entry.task.title).sort()).toEqual(
+      ['公开完成', '公开计划', '公开评审', '秘密完成', '秘密计划', '秘密评审'].sort()
+    )
+  })
+
+  it('keeps the mark in the note and drops it with the setting', async () => {
+    await store.updateTask(child, '秘密计划', { external: true })
+    expect(report(root).ahead.map((entry) => entry.title)).toEqual(['公开计划', '秘密计划'])
+    await store.updateTask(child, '秘密计划', { external: undefined })
+    expect(report(root).ahead.map((entry) => entry.title)).toEqual(['公开计划'])
+  })
+
+  it('leaves out sections with nothing in them, and lets no text become markup', () => {
+    const plain = renderReportHtml(report(root))
+    expect(plain).not.toContain('主要风险')
+    const typed = renderReportHtml(
+      report(root, { conclusion: '<img src=x>', risks: '- 供应商 "A" 延期\n\n* 人力', needs: '' })
+    )
+    expect(typed).toContain('&lt;img src=x&gt;')
+    expect(typed).toContain('<li>供应商 &quot;A&quot; 延期</li><li>人力</li>')
+    expect(typed).not.toContain('需要对方决策')
+    expect(typed).not.toMatch(/<script|https?:/)
+  })
+
+  it('says so when projects are judged by thresholds of their own', async () => {
+    expect(renderReportHtml(report(root))).not.toContain('单独的状态阈值')
+    await store.updateProject(child, { config: { delayedLag: 7 } })
+    const html = renderReportHtml(report(root))
+    expect(html).toContain('订单 *')
+    expect(html).toContain('订单: 落后 5 / 7 个百分点')
+    expect(html).toContain('其余项目：落后 5 / 10 个百分点')
+  })
+
+  it('takes its figures from the snapshot, whatever happened since', async () => {
+    const snapshot = takeSnapshot(index, ref(root), JAN(10))
+    const before = expectDefined(snapshot.projects[0].actual)
+    await store.updateTask(child, '公开计划', { progress: 80 })
+    const period = { from: JAN(4), next: JAN(20) }
+    expect(buildReport(index, ref(child), snapshot, period, NONE)).toMatchObject({
+      title: '订单',
+      overall: { actual: before, depth: 0 },
+      projects: [{ title: '订单' }]
+    })
+    expect(buildReport(index, ref(root), { ...snapshot, projects: [] }, period, NONE)).toBeNull()
+  })
+
+  it('starts the period after the last snapshot before it, or a week back', () => {
+    const snapshot = takeSnapshot(index, ref(root), JAN(6))
+    expect(defaultPeriod(JAN(10), [snapshot])).toEqual({ from: JAN(7), next: JAN(17) })
+    expect(defaultPeriod(JAN(10), [])).toEqual({ from: JAN(4), next: JAN(17) })
+  })
+
+  it('writes a new file each time, and HTML where a PDF cannot be made', async () => {
+    const save = (format: 'html' | 'pdf') => exportReport({ app: app() }, ref(child), report(child), format)
+    const first = await save('html')
+    expect(first).toBe(`Projects/订单/_reports/订单 进展报告 ${JAN(10)}.html`)
+    expect(await save('html')).toBe(first.replace('.html', ' 2.html'))
+    vi.mocked(htmlToPdf).mockRejectedValueOnce(new Error('no'))
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+    expect(await save('pdf')).toBe(first.replace('.html', ' 3.html'))
+    expect(vault.contentAt(first)).toContain('<!DOCTYPE html>')
+  })
+})

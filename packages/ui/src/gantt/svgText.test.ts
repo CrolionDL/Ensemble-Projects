@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DEFAULT_STATUSES, type GanttGranularity, makeTask } from '@dotpm/core'
 import { svgEl } from '#dom'
-import { drawMilestoneLabels, drawTaskBar } from './bars'
+import { arrowPath, drawMilestoneLabels, drawTaskBar, placeLabel } from './bars'
 import type { GanttCanvas } from './canvas'
 import { renderTimelineHeader } from './header'
 import { buildTimelineConfig, headerBands, setUiScale } from './TimelineConfig'
@@ -52,7 +52,7 @@ describe('text in the timeline', () => {
     ])
     expect(middles(texts)).toEqual([bar && bar.y + bar.height / 2])
 
-    drawMilestoneLabels(canvas, DEFAULT_STATUSES, [{ task: milestone, depth: 0 }])
+    drawMilestoneLabels(canvas, DEFAULT_STATUSES, [{ task: milestone, depth: 0, row: 0 }])
     expect(middles(canvas.headerSvgEl.querySelectorAll('text'))).toEqual([headerBands().top.midY])
 
     for (const granularity of ['day', 'week', 'month', 'quarter', 'year'] as const) {
@@ -63,6 +63,49 @@ describe('text in the timeline', () => {
       expect(drawn).toHaveLength(2)
       expect(drawn).toEqual(expect.arrayContaining([top.midY, bottom.midY]))
     }
+  })
+
+  it('leads an arrow in from the left even where the next task starts as the last one ends', () => {
+    const legs = (path: string): number[] => [...path.matchAll(/[ML] (-?[\d.]+)/g)].map((match) => Number(match[1]))
+    // Right of the first task, back past the start of the second, and in.
+    const tight = legs(arrowPath(100, 20, 100, 60))
+    expect(Math.max(...tight)).toBeGreaterThan(100)
+    expect(Math.min(...tight)).toBeLessThan(100)
+    expect(tight.at(-1)).toBe(100)
+    const roomy = legs(arrowPath(100, 20, 200, 60))
+    expect([Math.min(...roomy), Math.max(...roomy)]).toEqual([100, 200])
+  })
+
+  it('keeps a milestone label over its day, or moves it just clear of what is there', () => {
+    expect(placeLabel(200, 60, [])).toBe(200)
+    expect(placeLabel(200, 60, [[100, 180]])).toBe(216)
+    expect(placeLabel(200, 60, [[190, 260]])).toBe(154)
+    expect(placeLabel(10, 60, [])).toBeNull()
+    expect(placeLabel(200, 60, [[0, 400]])).toBeNull()
+  })
+
+  it('never draws milestone labels over a month or one another', () => {
+    const milestones = ['2026-12-01', '2026-12-02', '2026-12-02', '2027-01-01'].map((due, i) =>
+      makeTask({ id: `m${i}`, title: '支付方案评审', type: 'milestone', due })
+    )
+    const cfg = buildTimelineConfig(milestones, 'week')
+    const canvas: GanttCanvas = { svgEl: svgEl('svg'), headerSvgEl: svgEl('svg'), cfg, weekLabel: 'weekNumber' }
+    renderTimelineHeader(canvas)
+    drawMilestoneLabels(
+      canvas,
+      DEFAULT_STATUSES,
+      milestones.map((entry) => ({ task: entry, depth: 0, row: 0 }))
+    )
+    const extents = Array.from(
+      canvas.headerSvgEl.querySelectorAll('.pm-gantt-header-month-top, .pm-gantt-milestone-label'),
+      (el) => {
+        const x = Number(el.getAttribute('x'))
+        const width = (el.textContent ?? '').length * 5
+        return el.getAttribute('text-anchor') === 'middle' ? [x - width, x + width] : [x, x + width]
+      }
+    ).sort((a, b) => a[0] - b[0])
+    expect(canvas.headerSvgEl.querySelectorAll('.pm-gantt-milestone-label').length).toBeGreaterThan(1)
+    for (let i = 1; i < extents.length; i++) expect(extents[i][0]).toBeGreaterThanOrEqual(extents[i - 1][1])
   })
 
   it('is only ever drawn by svgText, which does the centering', () => {

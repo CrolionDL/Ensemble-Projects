@@ -117,27 +117,59 @@
 }
 
 .pm-gantt-link-dot {
-  fill: transparent;
-  stroke: var(--interactive-accent);
-  stroke-width: 1.5;
+  cursor: crosshair;
   opacity: 0;
-  transition:
-    opacity 0.15s,
-    fill 0.15s;
-  pointer-events: all;
+  transition: opacity 0.15s;
 }
-.pm-gantt-bar-group:hover .pm-gantt-link-dot {
-  opacity: 0.5;
+.pm-gantt-link-dot-reach {
+  fill: transparent;
 }
-.pm-gantt-bar-group .pm-gantt-link-dot:hover {
-  opacity: 1;
-  fill: var(--interactive-accent);
-}
-.pm-gantt-bar-group .pm-gantt-link-dot--active {
-  opacity: 1;
-  fill: var(--interactive-accent);
+.pm-gantt-link-dot-mark {
+  fill: var(--background-primary);
+  stroke: var(--interactive-accent);
   stroke-width: 2;
-  filter: drop-shadow(0 0 3px var(--interactive-accent));
+}
+.pm-gantt-bar-group:hover .pm-gantt-link-dot,
+.pm-gantt-linking .pm-gantt-link-dot {
+  opacity: 1;
+}
+.pm-gantt-link-dot:hover .pm-gantt-link-dot-mark,
+.pm-gantt-link-dot--active .pm-gantt-link-dot-mark {
+  fill: var(--interactive-accent);
+}
+.pm-gantt-link-line {
+  fill: none;
+  stroke: var(--interactive-accent);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.pm-gantt-link-line--blocked {
+  stroke: var(--color-red);
+}
+.pm-gantt-link-target > :is(.pm-gantt-bar, .pm-gantt-milestone) {
+  stroke: var(--interactive-accent);
+  stroke-width: 2.5;
+}
+.pm-gantt-link-target--blocked {
+  cursor: not-allowed;
+}
+.pm-gantt-link-target--blocked > :is(.pm-gantt-bar, .pm-gantt-milestone) {
+  stroke: var(--color-red);
+  stroke-width: 2.5;
+}
+.pm-gantt-link-hint {
+  position: fixed;
+  z-index: var(--layer-tooltip);
+  max-width: 320px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-message);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-on-accent);
+  pointer-events: none;
+}
+.pm-gantt-link-hint--blocked {
+  background: var(--background-modifier-error);
 }
 
 .pm-gantt-milestone {

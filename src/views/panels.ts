@@ -1,5 +1,6 @@
 import type PMPlugin from '#main'
 import type { ProjectRef } from '#store'
+import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import { openTaskByPath } from '#ui/ModalFactory'
 import {
   Temporal,
@@ -99,13 +100,19 @@ export function renderMilestones(parent: HTMLElement, plugin: PMPlugin, refs: Pr
       state = 'next'
       nextTaken = true
     }
+    // Its own status settles a milestone, so what it waited on stops mattering there.
+    const before = entry.done ? null : index.predecessorSummary(entry.task.dependencies)
     return {
       name: entry.task.title,
       dateLabel: formatDateLong(entry.task.due),
       pos: posOf(entry.date),
       state,
       key: isKeyMilestone(entry.task),
-      late: entry.days ? tn('plan.daysLate', entry.days) : undefined
+      late: entry.days ? tn('plan.daysLate', entry.days) : undefined,
+      before: before
+        ? t('milestone.predecessorsShort', { done: before.done, total: before.total, percent: before.percent })
+        : undefined,
+      tooltip: before ? [predecessorText(before), openPredecessorsText(before)].filter(Boolean).join('\n') : undefined
     }
   })
   renderMilestoneTimeline(section, points, posOf(now))

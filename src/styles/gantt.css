@@ -99,11 +99,26 @@
   color: var(--interactive-accent);
 }
 
+/* A project's heading over its tasks */
+.pm-gantt-group-row {
+  background: var(--background-secondary);
+  cursor: pointer;
+}
+.pm-gantt-group-band {
+  fill: var(--background-secondary);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.pm-gantt-group-bar-track {
+  opacity: 0.3;
+}
+
 .pm-gantt-label-progress {
+  flex: 0 0 34px;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
   color: var(--text-muted);
-  flex-shrink: 0;
-  margin-right: 8px;
 }
 
 .pm-gantt-resize-handle {
@@ -268,10 +283,21 @@
   fill: none;
   stroke: var(--interactive-accent);
   stroke-width: 1.5;
-  stroke-dasharray: 4 3;
-  opacity: 0.4;
+  stroke-linejoin: round;
+  opacity: 0.75;
+  pointer-events: none;
+}
+.pm-gantt-arrow--hover {
+  stroke-width: 2.5;
+  opacity: 1;
+}
+.pm-gantt-arrow-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
 }
 .pm-gantt-arrowhead {
   fill: var(--interactive-accent);
-  opacity: 0.5;
 }

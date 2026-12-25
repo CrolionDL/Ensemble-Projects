@@ -1,5 +1,6 @@
 import { Menu } from 'obsidian'
 import type PMPlugin from '#main'
+import { openReport } from '#modals/ReportModal'
 import { folderOf, projectFolderOf, type ProjectRef } from '#store'
 import {
   type ProjectGroupBy,
@@ -163,6 +164,12 @@ export function openProjectContextMenu(plugin: PMPlugin, ref: ProjectRef, e: Mou
         .onClick(safeAsync(() => plugin.router.openScope({ kind: 'subtree', path: ref.path })))
     )
   }
+  menu.addItem((item) =>
+    item
+      .setTitle(t('report.export'))
+      .setIcon('file-output')
+      .onClick(() => openReport(plugin, ref.path))
+  )
   menu.addItem((item) =>
     item
       .setTitle(t('commands.duplicateProject'))

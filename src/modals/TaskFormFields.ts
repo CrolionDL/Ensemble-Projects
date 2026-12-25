@@ -1,3 +1,4 @@
+import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import type PMPlugin from '#main'
 import {
   type Project,
@@ -27,9 +28,9 @@ import {
   renderDateControl,
   renderMultiSelect,
   renderAddProperty,
-  renderDepRow,
   type SelectItem,
-  type HiddenProperty
+  type HiddenProperty,
+  setTooltip
 } from '@dotpm/ui'
 import { renderCustomFieldInput } from './CustomFieldInputs'
 import { RULE_TEXT, progressFixedReason, renderRuleInput, ruleSource } from '#ui/ProgressRuleFields'
@@ -44,6 +45,8 @@ export interface TaskFormFieldsContext {
   setParentId: (id: string | null) => void
   rerender: () => void
   shownExtras: Set<string>
+  /** Tasks waiting for this one, edited in place. They hold the dependency, so saving writes their notes. */
+  blocks: Set<string>
   /** Leaves the editor for the task a dependency names. */
   openTask: (path: string) => void
 }
@@ -68,7 +71,7 @@ const repeatOptions = (): SelectItem[] => [
  * the task in place and refresh their own chips.
  */
 export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFieldsContext): void {
-  const { task, project, plugin, rerender, shownExtras } = ctx
+  const { task, project, plugin, rerender, shownExtras, blocks } = ctx
   const config = plugin.store.configFor(project)
   const { statuses, priorities, priorityIcons, customFields } = config
   const grid = container.createDiv('pm-prop-grid')
@@ -241,6 +244,29 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
       'milestone'
     )
   }
+
+  renderPropRow(
+    grid,
+    t('task.external'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderSelectControl({
+        container: cell,
+        value: task.external ? 'yes' : 'no',
+        options: [
+          { id: 'no', label: t('common.no') },
+          { id: 'yes', label: t('common.yes') }
+        ],
+        onChange: (id) => {
+          task.external = id === 'yes' || undefined
+          rerender()
+        }
+      })
+      setTooltip(cell, t('task.externalHint'))
+      return cell
+    },
+    'share-2'
+  )
 
   renderPropRow(
     grid,
@@ -464,99 +490,115 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
   )
   tagsRow.addClass('pm-prop-row--wide')
 
-  if (task.dependencies.length > 0 || shownExtras.has('depends')) {
-    const ownTasks = flattenTasks(project.tasks)
-      .map((f) => f.task)
-      .filter((other) => other.id !== task.id)
-    const ownIds = new Set(ownTasks.map((other) => other.id))
-    // Tasks in other projects can be depended on too, so the picker offers the whole
-    // vault, this project first and everything else labelled with its project.
-    const foreign = plugin.index
-      .allTaskRefs()
-      .filter((ref) => ref.id !== task.id && !ownIds.has(ref.id))
-      .map((ref) => ({
-        id: ref.id,
-        label: ref.projectPath
-          ? `${ref.title}  ·  ${plugin.index.projectRef(ref.projectPath)?.title ?? ''}`.trimEnd()
-          : ref.title
-      }))
-    const allTasks: { id: string; label: string }[] = [
-      ...ownTasks.map((other) => ({ id: other.id, label: other.title })),
-      ...foreign
-    ]
-    const titleOf = (id: string) => allTasks.find((entry) => entry.id === id)?.label ?? id
-    const depRow = renderPropRow(
-      grid,
-      t('taskForm.dependsOn'),
-      () => {
-        const cell = createDiv('pm-prop-value')
-        renderMultiSelect({
-          container: cell,
-          search: true,
-          addLabel: t('taskForm.addDependency'),
-          addLabelMore: t('common.addAnother'),
-          placeholder: t('taskForm.searchTasks'),
-          depsList: true,
-          labelFor: titleOf,
-          linkFor: (id) => {
-            const path = plugin.index.task(id)?.path
-            return path ? { path, open: () => ctx.openTask(path) } : null
-          },
-          selected: () => task.dependencies.filter((id) => allTasks.some((entry) => entry.id === id)),
-          options: () => {
-            // Built once per open, not once per candidate. A predecessor chain can leave
-            // this project and come back, so every candidate is checked against the vault.
-            const edges = plugin.index.dependentsMap()
-            return allTasks.filter(
-              (entry) => task.dependencies.includes(entry.id) || !reaches(edges, task.id, entry.id)
-            )
-          },
-          add: (id) => {
-            if (!task.dependencies.includes(id)) task.dependencies.push(id)
-          },
-          remove: (id) => {
-            task.dependencies = task.dependencies.filter((d) => d !== id)
-          }
-        })
-        return cell
-      },
-      'link-2'
-    )
-    depRow.addClass('pm-prop-row--wide')
+  const ownTasks = flattenTasks(project.tasks)
+    .map((f) => f.task)
+    .filter((other) => other.id !== task.id)
+  const ownIds = new Set(ownTasks.map((other) => other.id))
+  // Tasks in other projects can be depended on too, so the picker offers the whole
+  // vault, this project first and everything else labelled with its project.
+  const foreign = plugin.index
+    .allTaskRefs()
+    .filter((ref) => ref.id !== task.id && !ownIds.has(ref.id))
+    .map((ref) => ({
+      id: ref.id,
+      label: ref.projectPath
+        ? `${ref.title}  ·  ${plugin.index.projectRef(ref.projectPath)?.title ?? ''}`.trimEnd()
+        : ref.title
+    }))
+  const allTasks: { id: string; label: string }[] = [
+    ...ownTasks.map((other) => ({ id: other.id, label: other.title })),
+    ...foreign
+  ]
+  const titleOf = (id: string) => allTasks.find((entry) => entry.id === id)?.label ?? id
+  const known = (id: string) => allTasks.some((entry) => entry.id === id)
+  const linkFor = (id: string) => {
+    const path = plugin.index.task(id)?.path
+    return path ? { path, open: () => ctx.openTask(path) } : null
   }
-
-  // The other side of a dependency, which is otherwise only visible from the task that
-  // declared it, and invisible altogether when that task is in another project.
-  const blocks = plugin.index.dependents(task.id)
-  if (blocks.length) {
-    const blocksRow = renderPropRow(
-      grid,
-      t('taskForm.blocks'),
-      () => {
-        const cell = createDiv('pm-prop-value')
-        const list = cell.createDiv('pm-prop-deps')
-        for (const ref of blocks) {
-          const owner = ref.projectPath ? plugin.index.projectRef(ref.projectPath) : null
-          renderDepRow(list, {
-            id: ref.id,
-            title: ref.title,
-            tooltip: owner ? t('taskForm.inProject', { title: owner.title }) : undefined,
-            link: { path: ref.path, open: () => ctx.openTask(ref.path) }
-          })
+  /** Who waits on whom as this form has it, so neither list offers a task that would close a cycle. */
+  const draftEdges = (): Map<string, string[]> => {
+    const edges = new Map(
+      [...plugin.index.dependentsMap()].map(([id, waiting]) => [id, waiting.filter((other) => other !== task.id)])
+    )
+    edges.set(task.id, [...blocks])
+    for (const id of task.dependencies) edges.set(id, [...(edges.get(id) ?? []), task.id])
+    return edges
+  }
+  const dependencyList = {
+    search: true,
+    addLabelMore: t('common.addAnother'),
+    placeholder: t('taskForm.searchTasks'),
+    depsList: true,
+    labelFor: titleOf,
+    linkFor
+  }
+  const depRow = renderPropRow(
+    grid,
+    t('taskForm.dependsOn'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderMultiSelect({
+        ...dependencyList,
+        container: cell,
+        addLabel: t('taskForm.addDependency'),
+        selected: () => task.dependencies.filter(known),
+        options: () => {
+          // Built once per open, not once per candidate. A predecessor chain can leave
+          // this project and come back, so every candidate is checked against the vault.
+          const edges = draftEdges()
+          return allTasks.filter((entry) => task.dependencies.includes(entry.id) || !reaches(edges, task.id, entry.id))
+        },
+        add: (id) => {
+          if (!task.dependencies.includes(id)) task.dependencies.push(id)
+          drawSummary()
+        },
+        remove: (id) => {
+          task.dependencies = task.dependencies.filter((d) => d !== id)
+          drawSummary()
         }
-        return cell
-      },
-      'link-2'
-    )
-    blocksRow.addClass('pm-prop-row--wide')
-  }
+      })
+      const summaryEl = cell.createDiv('pm-prop-predecessors')
+      // For information only: a milestone is done when its status says so.
+      function drawSummary(): void {
+        summaryEl.empty()
+        const summary = task.type === 'milestone' ? plugin.index.predecessorSummary(task.dependencies) : null
+        if (!summary) return
+        summaryEl.createDiv({ text: predecessorText(summary) })
+        if (summary.open.length) summaryEl.createDiv({ text: openPredecessorsText(summary) })
+      }
+      drawSummary()
+      return cell
+    },
+    'link-2'
+  )
+  depRow.addClass('pm-prop-row--wide')
+
+  const blocksRow = renderPropRow(
+    grid,
+    t('taskForm.blocks'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderMultiSelect({
+        ...dependencyList,
+        container: cell,
+        addLabel: t('taskForm.addBlocked'),
+        selected: () => [...blocks].filter(known),
+        options: () => {
+          const edges = draftEdges()
+          return allTasks.filter((entry) => blocks.has(entry.id) || !reaches(edges, entry.id, task.id))
+        },
+        add: (id) => blocks.add(id),
+        remove: (id) => blocks.delete(id)
+      })
+      return cell
+    },
+    'link-2'
+  )
+  blocksRow.addClass('pm-prop-row--wide')
 
   const hidden: HiddenProperty[] = []
   if (!task.recurrence && !shownExtras.has('repeat')) {
     hidden.push({ id: 'repeat', label: t('taskForm.repeat'), icon: 'repeat' })
-  }
-  if (task.dependencies.length === 0 && !shownExtras.has('depends')) {
-    hidden.push({ id: 'depends', label: t('taskForm.dependsOn'), icon: 'link-2' })
   }
   if (task.progressWeight === undefined && !shownExtras.has('weight')) {
     hidden.push({ id: 'weight', label: t('progress.weight'), icon: 'scale' })

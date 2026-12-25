@@ -1,3 +1,5 @@
+import { openReport } from '#modals/ReportModal'
+import { openSnapshot } from '#modals/SnapshotModal'
 import { MarkdownView, Notice, Platform, Plugin, WorkspaceLeaf, type ViewState } from 'obsidian'
 import {
   DEFAULT_PALETTE_COLOR,
@@ -175,6 +177,18 @@ export default class PMPlugin extends Plugin {
       callback: () => {
         void this.router.openWeeklyUpdate()
       }
+    })
+
+    this.addCommand({
+      id: 'save-weekly-snapshot',
+      name: t('snapshot.command'),
+      callback: () => openSnapshot(this)
+    })
+
+    this.addCommand({
+      id: 'export-report',
+      name: t('report.command'),
+      callback: () => openReport(this)
     })
 
     const sizes = [
@@ -690,6 +704,8 @@ export default class PMPlugin extends Plugin {
         continue
       }
       const live = new Set(known.map((ref) => ref.id))
+      const own = this.index.projectRef(path)?.id
+      if (own) live.add(own)
       const kept = ids.filter((id) => live.has(id))
       if (kept.length !== ids.length) dirty = true
       cleanedCollapsed[path] = kept

@@ -20,6 +20,15 @@ export const TASK_FOLDER_NAME = '_tasks'
 /** Where a project keeps its baselines, one note per version. */
 export const BASELINE_FOLDER_NAME = '_baselines'
 
+/** Where the weekly snapshots taken of a project go, one note each. */
+export const SNAPSHOT_FOLDER_NAME = '_snapshots'
+
+/** Where the reports exported for a project go. */
+export const REPORT_FOLDER_NAME = '_reports'
+
+/** What a project keeps beside its tasks, and takes along when it moves. */
+export const RECORD_FOLDER_NAMES = [BASELINE_FOLDER_NAME, SNAPSHOT_FOLDER_NAME, REPORT_FOLDER_NAME] as const
+
 /** The folder holding a path, empty for anything at the vault root. */
 export function folderOf(path: string): string {
   const at = path.lastIndexOf('/')
@@ -54,8 +63,22 @@ export function projectTaskFolder(app: App, projectPath: string): string {
 
 /** Where a project's baseline notes go, in either layout. They are found by project id, wherever they are. */
 export function projectBaselineFolder(app: App, projectPath: string): string {
+  return recordFolder(app, projectPath, BASELINE_FOLDER_NAME)
+}
+
+/** The same for its snapshots. */
+export function projectSnapshotFolder(app: App, projectPath: string): string {
+  return recordFolder(app, projectPath, SNAPSHOT_FOLDER_NAME)
+}
+
+/** And its reports. */
+export function projectReportFolder(app: App, projectPath: string): string {
+  return recordFolder(app, projectPath, REPORT_FOLDER_NAME)
+}
+
+export function recordFolder(app: App, projectPath: string, name: string): string {
   const own = projectFolderOf(app, projectPath)
-  return normalizePath(own ? `${own}/${BASELINE_FOLDER_NAME}` : projectPath.replace(/\.md$/, BASELINE_FOLDER_NAME))
+  return normalizePath(own ? `${own}/${name}` : projectPath.replace(/\.md$/, name))
 }
 
 /** Moves a project's storage folder. A no-op when there is none or the destination is taken. */
@@ -94,7 +117,7 @@ export async function moveTaskAttachmentFolder(
 /**
  * Keeps a renamed project note attached to its tasks. A note renamed inside the folder it
  * owns takes the folder with it, so the pair keeps matching; a note moved anywhere else
- * takes its task and baseline folders along as siblings. Returns where the note ended up.
+ * takes its task folder and records along as siblings. Returns where the note ended up.
  */
 export async function keepProjectStorageWithNote(
   app: App,
@@ -118,12 +141,12 @@ export async function keepProjectStorageWithNote(
     if (app.vault.getAbstractFileByPath(`${oldDir}/${TASK_FOLDER_NAME}`) instanceof TFolder) return newProjectPath
   }
 
-  // Both are looked up first: where they are depends on the task folder still being there.
+  // All are looked up first: where they are depends on the task folder still being there.
   const tasks = projectTaskFolder(app, oldProjectPath)
-  const baselines = projectBaselineFolder(app, oldProjectPath)
+  const records = RECORD_FOLDER_NAMES.map((name) => ({ name, from: recordFolder(app, oldProjectPath, name) }))
   const beside = normalizePath(newProjectPath.replace(/\.md$/, ''))
   await moveStorageFolder(app, tasks, beside + TASK_FOLDER_NAME, markSelfWrite)
-  await moveStorageFolder(app, baselines, beside + BASELINE_FOLDER_NAME, markSelfWrite)
+  for (const { name, from } of records) await moveStorageFolder(app, from, beside + name, markSelfWrite)
   return newProjectPath
 }
 

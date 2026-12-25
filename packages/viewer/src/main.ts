@@ -41,6 +41,8 @@ export function viewModelFromSnapshot(snapshot: Snapshot): ViewModel {
       title: project.title,
       color: project.color,
       icon: project.icon,
+      parentId: project.parentId,
+      progress: project.progress,
       tasks: tasksFromResources(project.tasks),
       config: {
         statuses: project.statuses,

@@ -106,7 +106,7 @@ export async function setBaseline(
 }
 
 /** A note without an id goes by its file name, which a rename would change under the baseline. */
-async function keepProjectId(app: App, ref: ProjectRef): Promise<void> {
+export async function keepProjectId(app: App, ref: ProjectRef): Promise<void> {
   const file = app.vault.getAbstractFileByPath(ref.path)
   if (!(file instanceof TFile) || app.metadataCache.getFileCache(file)?.frontmatter?.id !== undefined) return
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {

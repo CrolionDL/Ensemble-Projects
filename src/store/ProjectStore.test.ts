@@ -1437,6 +1437,32 @@ describe('ProjectStore.importTaskForest', () => {
   })
 })
 
+describe('subtask weights set in the parent’s editor', () => {
+  it('are written to the subtasks they changed, and only those', async () => {
+    const { store, vault, app } = newStore()
+    const project = await store.createProject('Weights', 'Projects')
+    const subtasks = ['One', 'Two'].map((title) => makeTask({ title, type: 'subtask' }))
+    const parent = makeTask({ title: 'Parent', subtasks })
+    await store.insertTask(project, parent)
+    const noteOf = async (path: string | undefined): Promise<string> => {
+      const file = vault.getAbstractFileByPath(path ?? '')
+      if (!(file instanceof TFile)) throw new Error('no note')
+      return vault.read(file)
+    }
+    const before = await noteOf(subtasks[1].filePath)
+
+    const draft = structuredClone(expectDefined(project.tasks.find((t) => t.id === parent.id)))
+    draft.subtasks[0].progressWeight = 3
+    await store.updateTask(project, parent.id, draft)
+
+    expect(await noteOf(subtasks[1].filePath)).toBe(before)
+    const file = vault.getAbstractFileByPath(project.filePath)
+    if (!(file instanceof TFile)) throw new Error('project file missing')
+    const reloaded = expectDefined(await new ProjectStore(app, () => SETTINGS).loadProject(file))
+    expect(reloaded.tasks[0].subtasks.map((t) => t.progressWeight)).toEqual([3, undefined])
+  })
+})
+
 describe('per-project config', () => {
   it('round-trips the config overrides through the project file', async () => {
     const { store, vault, app } = newStore()

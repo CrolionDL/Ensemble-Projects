@@ -28,6 +28,9 @@ export interface ViewProject {
   title: string
   color: string
   icon: string
+  parentId?: string | null
+  /** Worked out by the exporter; a page from before it was written has none. */
+  progress?: number | null
   tasks: Task[]
   config: ResolvedProjectConfig
 }

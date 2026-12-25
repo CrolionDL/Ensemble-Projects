@@ -21,16 +21,19 @@ import {
   t
 } from '@dotpm/core'
 import { personKeyer, type ProjectScope } from '#store'
-import { renderAddButton, childTreeGuides, compareTasks } from '@dotpm/ui'
+import { type ProjectHeading, renderAddButton, childTreeGuides, compareTasks, groupTableRows } from '@dotpm/ui'
 import { openTaskModal } from '#ui/ModalFactory'
 import { openAddTask } from '../addTask'
-import { renderTaskRow, updateSelectedRow, updateSelectAllCheckbox } from './TableRow'
+import { projectGroups } from '../projectGroups'
+import { renderHeadingRow, renderTaskRow, updateSelectedRow, updateSelectAllCheckbox } from './TableRow'
 
 /** A display row plus what the tree connectors need to know about its siblings. */
 export interface TableTreeRow extends FlatTask {
   /** One entry per indent column: does an ancestor at that column still have rows below it. */
   guides: boolean[]
   isLastChild: boolean
+  /** Top of the display list, including a match whose parent was filtered out. */
+  startsGroup: boolean
 }
 
 export interface TableState {
@@ -41,8 +44,8 @@ export interface TableState {
   lastCheckedTaskId: string | null
   tableBody: HTMLElement | null
   wrapper: HTMLElement | null
-  /** Display list after filter/sort/collapse. Drives the virtual window and selection. */
-  visibleRows: TableTreeRow[]
+  /** Display list after filter/sort/collapse, project headings included. Drives the virtual window and selection. */
+  visibleRows: (TableTreeRow | ProjectHeading)[]
   /** An estimate until the painted rows are measured. */
   rowHeight: number
   calibrating: boolean
@@ -294,14 +297,21 @@ function fillTableBody(ctx: TableContext): void {
     if (!items) return
     items.forEach((item, i) => {
       const isLastChild = i === items.length - 1
-      sorted.push({ ...item, guides: padGuides(trail, item.depth), isLastChild })
+      sorted.push({ ...item, guides: padGuides(trail, item.depth), isLastChild, startsGroup: parentId === null })
       addWithChildren(item.task.id, childTreeGuides(trail, isLastChild))
     })
   }
   addWithChildren(null, [])
 
-  // When filtering, show all matches regardless of collapsed parent.
-  ctx.state.visibleRows = hasActiveFilter ? sorted : sorted.filter((f) => f.visible)
+  const rows = groupTableRows(
+    sorted,
+    projectGroups(ctx.plugin, ctx.scope),
+    (id) => ctx.scope.projectOf(id)?.id,
+    ctx.collapsedIds
+  )
+  // When filtering, show all matches regardless of collapsed parent. A folded project
+  // stays folded: its heading still counts them.
+  ctx.state.visibleRows = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
   ctx.state.renderWindow = () => renderWindowRows(ctx)
   // The data changed, so repaint even if the window bounds happen to match.
   ctx.state.windowStart = -1
@@ -353,7 +363,9 @@ function renderWindowRows(ctx: TableContext): void {
   tbody.empty()
   if (start > 0) spacerRow(tbody, colCount, start * state.rowHeight)
   for (let i = start; i < end; i++) {
-    renderTaskRow(tbody, rows[i], ctx)
+    const row = rows[i]
+    if ('group' in row) renderHeadingRow(tbody, row, ctx)
+    else renderTaskRow(tbody, row, ctx)
   }
   if (end < rows.length) spacerRow(tbody, colCount, (rows.length - end) * state.rowHeight)
 
@@ -377,7 +389,7 @@ function calibrateRowHeight(ctx: TableContext): void {
   const tbody = state.tableBody
   if (state.calibrating || !tbody) return
 
-  const rows = Array.from(tbody.querySelectorAll<HTMLElement>('tr[data-task-id]'))
+  const rows = Array.from(tbody.querySelectorAll<HTMLElement>('tr.pm-table-row'))
   if (!rows.length) return
   const measured = rows.reduce((total, row) => total + row.offsetHeight, 0) / rows.length
   if (measured <= 0 || Math.abs(measured - state.rowHeight) <= 1) return
@@ -488,7 +500,7 @@ export function handleTableKeyDown(e: KeyboardEvent, ctx: TableContext): void {
 }
 
 export function getVisibleTaskIds(state: TableState): string[] {
-  return state.visibleRows.map((f) => f.task.id)
+  return state.visibleRows.flatMap((row) => ('task' in row ? [row.task.id] : []))
 }
 
 async function deleteTask(id: string, ctx: TableContext): Promise<void> {

@@ -2,6 +2,7 @@ import type { ViewStateResult } from 'obsidian'
 import { ButtonComponent, Menu, ItemView, Notice, WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
 import { ProjectNameConflictError } from '#store'
+import { NativeHeader, crumb, crumbsAbove, homeCrumb, renderPageHeader } from '#ui/pageNav'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import {
   type CustomFieldDef,
@@ -17,6 +18,7 @@ import {
   makeId,
   priorityIconSetLabels,
   collectAllAssignees,
+  evenWeight,
   flattenTasks,
   formatScale,
   mergeById,
@@ -38,14 +40,15 @@ import {
   customFieldTypeLabels,
   renderCustomFieldListEditor,
   EmptyState,
-  IconButton
+  IconButton,
+  type ViewHeader
 } from '@dotpm/ui'
 import { confirmDialog } from '#ui/ModalFactory'
 import { RULE_TEXT, renderRuleInput, rollupLabels, ruleSource } from '#ui/ProgressRuleFields'
 import { renderThresholdFields } from '#ui/ThresholdFields'
 import { renderCard } from './panels'
 import { baselineSignature, renderBaselineCard } from './planPanels'
-import { renderShareBar } from '#ui/ShareBar'
+import { renderShareBar, renderWeightBar } from '#ui/ShareBar'
 import { renderPersonPicker } from '#ui/PersonPicker'
 import { renderPriorityListEditor, renderStatusListEditor } from '#ui/PaletteListEditor'
 import { askReplacements } from '#modals/ReplaceOptionModal'
@@ -62,11 +65,18 @@ export class ProjectEditView extends ItemView {
   plugin: PMPlugin
   private state: ProjectEditState = {}
   private project: Project | null = null
+  private headerEl!: HTMLElement
+  private header: ViewHeader | null = null
+  private native!: NativeHeader
   private container!: HTMLElement
   /** Where the next section goes. */
   private column!: HTMLElement
   private baselineEl: HTMLElement | null = null
   private baselineSignature = ''
+  private weightsEl: HTMLElement | null = null
+  private weightsSignature = ''
+  /** Weight changes still being written. The bar is ahead of the index until they land. */
+  private savingWeights = 0
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -110,12 +120,21 @@ export class ProjectEditView extends ItemView {
     this.containerEl.addClass('pm-view')
     this.contentEl.empty()
     this.contentEl.addClass('pm-root')
+    this.headerEl = this.contentEl.createDiv('pm-vh-mount')
+    this.native = new NativeHeader(this)
     this.container = this.contentEl.createDiv('pm-edit')
-    this.register(this.plugin.index.onChange(() => this.drawBaseline()))
+    this.register(
+      this.plugin.index.onChange(() => {
+        this.drawWeights()
+        this.drawBaseline()
+      })
+    )
     return Promise.resolve()
   }
 
   onClose(): Promise<void> {
+    this.header?.destroy()
+    this.header = null
     this.contentEl.empty()
     return Promise.resolve()
   }
@@ -125,6 +144,7 @@ export class ProjectEditView extends ItemView {
     this.project = path ? await this.plugin.store.loadProjectByPath(path) : null
     if (!this.project) {
       this.container.empty()
+      this.renderPageHeader(null)
       new EmptyState(this.container).setIcon('📋').setTitle(t('project.missingTitle')).setBody(t('project.missingBody'))
       return
     }
@@ -162,9 +182,13 @@ export class ProjectEditView extends ItemView {
     if (!project) return
     this.container.empty()
 
+    this.renderPageHeader(project)
     this.renderHeader(project)
     this.column = this.container.createDiv('pm-edit-wide')
     this.renderShares(project)
+    this.weightsEl = this.column.createDiv('pm-edit-weights')
+    this.weightsSignature = ''
+    this.drawWeights()
     this.baselineEl = this.column.createDiv('pm-card')
     this.drawBaseline()
     const grid = this.container.createDiv('pm-edit-grid')
@@ -178,6 +202,20 @@ export class ProjectEditView extends ItemView {
     this.renderPriorities(project)
     this.renderBehavior(project)
     this.renderDangerZone(project)
+  }
+
+  private renderPageHeader(project: Project | null): void {
+    const above = project
+      ? crumbsAbove(this.plugin, project.filePath, 'overview', this.leaf)
+      : [homeCrumb(this.plugin, this.leaf)]
+    if (project) above.push(crumb({ title: project.title, path: project.filePath }, this.plugin, 'overview', this.leaf))
+    this.header?.destroy()
+    this.header = renderPageHeader(this.headerEl, this.native, {
+      icon: project?.icon,
+      color: project?.color,
+      title: project ? t('project.settings') : t('common.project'),
+      above
+    })
   }
 
   private renderHeader(project: Project): void {
@@ -495,6 +533,70 @@ export class ProjectEditView extends ItemView {
       onChange: (shares) => this.patchConfig('progressShares', shares)
     })
   }
+
+  /** How the project's own top-level tasks share its progress. Redrawn when their notes change elsewhere. */
+  private drawWeights(): void {
+    const el = this.weightsEl
+    const project = this.project
+    const ref = project && this.plugin.index.projectRef(project.filePath)
+    if (!project || !ref || !el?.isConnected || this.savingWeights) return
+    // The index lists tasks as it found them; neighbours on the bar should be neighbours in the views.
+    const order = new Map(project.tasks.map((task, i) => [task.id, i]))
+    const place = (id: string): number => order.get(id) ?? order.size
+    const tasks = this.plugin.index.weightedTasks(ref).sort((a, b) => place(a.id) - place(b.id))
+    const rollup = this.plugin.index.progressRollupOf(ref)
+    const signature = JSON.stringify([rollup, tasks])
+    if (signature === this.weightsSignature) return
+    this.weightsSignature = signature
+
+    const focusable = '.pm-share-handle, input, button'
+    const focused = [...el.querySelectorAll(focusable)].indexOf(activeDocument.activeElement as Element)
+    el.empty()
+    if (tasks.length < 2) return
+    const section = renderCard(el, t('weights.heading'))
+    if (rollup !== 'weight') {
+      section.createDiv({ cls: 'pm-overview-muted', text: t('weights.unused', { rollup: rollupLabels()[rollup] }) })
+      return
+    }
+    section.createDiv({ cls: 'pm-modal-hint', text: t('weights.hint') })
+    renderWeightBar(section, {
+      parts: tasks,
+      weights: tasks.map((task) => task.weight),
+      onChange: (weights) => {
+        const changed = new Map(
+          tasks.flatMap((task, i) => (task.weight === weights[i] ? [] : [[task.id, weights[i]] as const]))
+        )
+        tasks.forEach((task, i) => (task.weight = weights[i]))
+        this.saveWeights(project, changed)
+      },
+      onEven: safeAsync(async () => {
+        const fallback = this.plugin.store.configFor(project).defaultTaskWeight
+        const ids = new Set(tasks.map((task) => task.id))
+        const changed = new Map(
+          flattenTasks(project.tasks)
+            .filter(({ task }) => ids.has(task.id) && task.progressWeight !== evenWeight(task, fallback))
+            .map(({ task }) => [task.id, evenWeight(task, fallback)] as const)
+        )
+        if (!changed.size) return
+        if (!(await confirmDialog(this.app, tn('weights.evenConfirm', changed.size), t('shares.even')))) return
+        this.saveWeights(project, changed)
+      })
+    })
+    if (focused >= 0) el.querySelectorAll<HTMLElement>(focusable)[focused]?.focus()
+  }
+
+  private readonly saveWeights = safeAsync(async (project: Project, weights: Map<string, number | undefined>) => {
+    if (!weights.size) return
+    this.savingWeights++
+    try {
+      await this.plugin.store.updateTasks(project, [...weights.keys()], (task) => ({
+        progressWeight: weights.get(task.id)
+      }))
+    } finally {
+      this.savingWeights--
+      this.drawWeights()
+    }
+  })
 
   private renderProgress(project: Project): void {
     const section = this.section(t('settings.progress.heading'), t('projectEdit.progressHint'))

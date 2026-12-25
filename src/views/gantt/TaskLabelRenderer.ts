@@ -4,7 +4,8 @@ import {
   Chip,
   CollapseToggle,
   IconButton,
-  renderProjectChip,
+  type GanttGroupRow,
+  renderGroupLabel,
   renderStatusDot,
   safeAsync,
   ROW_HEIGHT,
@@ -24,13 +25,29 @@ export interface LabelContext {
   onRefresh: () => Promise<void>
 }
 
-export function renderTaskLabel(
-  container: HTMLElement,
-  task: Task,
-  depth: number,
-  _row: number,
-  ctx: LabelContext
-): void {
+/** A project's heading: the row folds it, its name opens it. */
+export function renderProjectLabel(container: HTMLElement, row: GanttGroupRow, ctx: LabelContext): void {
+  const project = ctx.scope.projects.find((entry) => entry.id === row.group.id)
+  if (!project) return
+  const el = renderGroupLabel(container, row, {
+    onToggle: safeAsync(async () => {
+      toggleCollapsed(ctx.plugin.settings, project, project.id)
+      await ctx.plugin.saveSettings()
+      await ctx.onRefresh()
+    }),
+    onOpen: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+  })
+  new IconButton(el)
+    .setIcon('plus')
+    .setTooltip(t('task.add'))
+    .setRevealOnHover(true)
+    .onClick((e) => {
+      e.stopPropagation()
+      openTaskModal(ctx.plugin, project, { onSave: () => ctx.onRefresh() })
+    })
+}
+
+export function renderTaskLabel(container: HTMLElement, task: Task, depth: number, ctx: LabelContext): void {
   // One row is one task, so its project is resolved once here.
   const project = ctx.scope.projectOf(task.id)
   if (!project) return
@@ -91,15 +108,6 @@ export function renderTaskLabel(
     openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
   })
 
-  // With one project the rows are all its own; with several, each says where it belongs.
-  if (ctx.scope.isMulti) {
-    renderProjectChip(el, {
-      title: project.title,
-      color: project.color,
-      onClick: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
-    })
-  }
-
   // A predecessor outside this view draws no arrow, so the row says it is there.
   const elsewhere = task.dependencies
     .filter((id) => !ctx.scope.taskById(id))
@@ -136,10 +144,9 @@ export function renderTaskLabel(
       })
   }
 
+  // Drawn even when empty, so what stands before it lines up.
   const progress = ctx.scope.progressOf(task.id)
-  if (progress > 0) {
-    el.createSpan({ text: `${progress}%`, cls: 'pm-gantt-label-progress' })
-  }
+  el.createSpan({ text: progress > 0 ? `${progress}%` : '', cls: 'pm-gantt-label-progress' })
 
   new IconButton(el)
     .setIcon('plus')

@@ -1,14 +1,11 @@
 import type { Scope } from 'obsidian'
 import type PMPlugin from '#main'
 import {
-  type Task,
   type NonWorkingDays,
   type ViewFields,
   shownFields,
   type GanttGranularity,
   type TaskQuery,
-  type FlatTask,
-  flattenTasks,
   applyTaskFilterPromote,
   Temporal,
   today,
@@ -25,6 +22,11 @@ import {
   nonWorkingDay,
   xToDate,
   HEADER_HEIGHT,
+  type GanttGroup,
+  type GanttRows,
+  drawGroupBar,
+  inOrder,
+  layoutRows,
   ROW_HEIGHT,
   LABEL_WIDTH,
   scaled
@@ -32,6 +34,7 @@ import {
 import { openAddTask } from '../addTask'
 import type { SubView } from '../SubView'
 import { collapsedTaskIds } from '../collapse'
+import { projectGroups } from '../projectGroups'
 import { makeDragState } from './GanttDragHandler'
 import type { DragState } from './GanttDragHandler'
 import { makeLinkState, cancelLink } from './GanttLinkHandler'
@@ -45,13 +48,13 @@ import {
   renderMilestoneLabels
 } from './GanttRenderer'
 import type { RendererContext } from './GanttRenderer'
-import { renderTaskLabel } from './TaskLabelRenderer'
+import { renderProjectLabel, renderTaskLabel } from './TaskLabelRenderer'
 
 export class GanttView implements SubView {
   private scrollEl!: HTMLElement
   private svgEl!: SVGSVGElement
   private headerSvgEl!: SVGSVGElement
-  private flatTasks: FlatTask[] = []
+  private rows: GanttRows = { tasks: [], groups: [], count: 0 }
   /** Read from settings once per render pass. */
   private collapsedIds: ReadonlySet<string> = new Set()
   private cfg!: TimelineCfg
@@ -143,10 +146,11 @@ export class GanttView implements SubView {
     this.container.empty()
     this.container.addClass('pm-gantt-view')
 
-    const activeTasks = this.getVisibleTasks()
+    const groups = this.visibleGroups()
     this.collapsedIds = collapsedTaskIds(this.plugin.settings, this.scope.projects)
-    this.flatTasks = flattenTasks(activeTasks, this.collapsedIds).filter((f) => f.visible || f.depth === 0)
-    this.cfg = buildTimelineConfig(activeTasks, this.granularity, {
+    this.rows = layoutRows(groups, this.collapsedIds)
+    const shown = groups.flatMap((group) => group.tasks)
+    this.cfg = buildTimelineConfig(shown, this.granularity, {
       zoom: this.zoom,
       isHidden: nonWorkingDay(this.nonWorkingDays, this.plugin.settings.holidays),
       minWidth: this.container.clientWidth - this.labelWidth
@@ -217,7 +221,7 @@ export class GanttView implements SubView {
     // Tuck the body's top band (still drawn at y=HEADER_HEIGHT) under the sticky header.
     svgContainer.style.marginTop = `-${HEADER_HEIGHT}px`
 
-    const totalRows = this.flatTasks.filter((f) => f.visible || f.depth === 0).length
+    const totalRows = this.rows.count
     const svgHeight = HEADER_HEIGHT + (totalRows + 1) * ROW_HEIGHT // +1 for add-task row
 
     this.svgEl = svgEl('svg', {
@@ -239,7 +243,7 @@ export class GanttView implements SubView {
     }
     const keyHandlers = [
       this.keyScope.register([], 'Escape', () => {
-        if (this.link.active) cancelLink(this.link)
+        cancelLink(this.link)
       }),
       this.keyScope.register(['Mod'], 'z', undo),
       this.keyScope.register(['Mod', 'Shift'], 'z', redo),
@@ -310,18 +314,17 @@ export class GanttView implements SubView {
       collapsedIds: this.collapsedIds,
       onRefresh: this.onRefresh
     }
-    let rowIndex = 0
-    const renderFlatList = (tasks: Task[], depth: number) => {
-      for (const task of tasks) {
-        renderTaskLabel(leftBody, task, depth, rowIndex, labelCtx)
-        renderTaskBar(barsGroup, task, rowIndex, depth, ctx)
-        rowIndex++
-        if (!this.collapsedIds.has(task.id) && task.subtasks.length) {
-          renderFlatList(task.subtasks, depth + 1)
-        }
+    inOrder(
+      this.rows,
+      (row) => {
+        renderProjectLabel(leftBody, row, labelCtx)
+        drawGroupBar(barsGroup, ctx, row)
+      },
+      ({ task, depth, row }) => {
+        renderTaskLabel(leftBody, task, depth, labelCtx)
+        renderTaskBar(barsGroup, task, row, ctx)
       }
-    }
-    renderFlatList(this.getVisibleTasks(), 0)
+    )
   }
 
   private makeRendererContext(): RendererContext {
@@ -340,7 +343,7 @@ export class GanttView implements SubView {
         customFields: this.scope.customFields(),
         progressOf: (task) => this.scope.progressOf(task.id)
       },
-      flatTasks: this.flatTasks,
+      rows: this.rows,
       drag: this.drag,
       link: this.link,
       onRefresh: this.onRefresh,
@@ -348,12 +351,13 @@ export class GanttView implements SubView {
     }
   }
 
-  private getVisibleTasks(): Task[] {
-    return applyTaskFilterPromote(
-      this.scope.tasks(),
-      this.query,
-      this.scope.filterContext(personKeyer(this.plugin.app))
-    )
+  /** Each project in scope with the tasks the filter leaves it. */
+  private visibleGroups(): GanttGroup[] {
+    const context = this.scope.filterContext(personKeyer(this.plugin.app))
+    return projectGroups(this.plugin, this.scope).map(({ project, ...group }) => ({
+      ...group,
+      tasks: applyTaskFilterPromote(project.tasks, this.query, context)
+    }))
   }
 
   scrollToToday(): void {

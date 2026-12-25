@@ -30,7 +30,6 @@ import {
   DueDateCell,
   ExpandCell,
   PriorityCell,
-  ProjectCell,
   ProgressCell,
   SelectCell,
   StatusCell,
@@ -790,7 +789,7 @@ export class StyleguideView extends ItemView {
     const sec = this.section('Table row and cells', 'table')
     sec.createDiv({
       cls: 'pm-sg-caption',
-      text: 'TaskRow + one of each cell composite, with TitleCell tree connectors. ProjectCell only appears when a view covers several projects. CustomFieldCell takes plain text, or the links a value names.'
+      text: 'TaskRow + one of each cell composite, with TitleCell tree connectors. CustomFieldCell takes plain text, or the links a value names.'
     })
     const table = sec.createEl('table', { cls: 'pm-table' })
     const tbody = table.createEl('tbody')
@@ -857,6 +856,7 @@ export class StyleguideView extends ItemView {
         isDone: props.isDone,
         isArchived: false,
         isSelected: props.isSelected,
+        startsGroup: props.depth === 0,
         onRowClick: noop
       })
       new ExpandCell(tr.el, { hasSubtasks: task.subtasks.length > 0, collapsed: false, onToggle: noop })
@@ -865,12 +865,12 @@ export class StyleguideView extends ItemView {
         task,
         treeGuides: tree.guides,
         isLastChild: tree.isLastChild,
+        nested: props.depth > 0,
         showTagColors: true,
         onTitleClick: noop,
         onTitleSave: noopAsync,
         onAddSubtask: noop
       })
-      new ProjectCell(tr.el, { title: 'Platform', color: '#7a9ec4' })
       new StatusCell(tr.el, { task, statuses: DEFAULT_STATUSES, onChange: noop })
       new PriorityCell(tr.el, { task, priorities: DEFAULT_PRIORITIES, priorityIcons: 'chevrons', onChange: noop })
       new DueDateCell(tr.el, { task, urgency, onSave: noopAsync })

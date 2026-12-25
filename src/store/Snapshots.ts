@@ -1,0 +1,94 @@
+import type { App, TFile } from 'obsidian'
+import {
+  type SnapshotProject,
+  type WeekSnapshot,
+  makeId,
+  sanitizeFileName,
+  serializeSnapshot,
+  today
+} from '@dotpm/core'
+import { keepProjectId } from './Baselines'
+import type { ProjectRef, SnapshotRef, VaultIndex } from './VaultIndex'
+import { ensureFolder, findIgnoringCase, projectSnapshotFolder } from './vaultFs'
+
+/** The project a snapshot is taken of: the one at the top, so that a week is always whole. */
+export function snapshotRoot(index: VaultIndex, ref: ProjectRef): ProjectRef {
+  return index.ancestorRefs(ref.path)[0] ?? ref
+}
+
+/** How a project and everything under it stands today. Nothing is written yet. */
+export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string = today().toString()): WeekSnapshot {
+  const refs = [root, ...index.descendantRefs(root.path, index.isArchived(root.path))]
+  const projects = refs.map((ref): SnapshotProject => {
+    const plan = index.planOf(ref, asOf)
+    const span = index.spanOf(ref, asOf)
+    const rules = index.progressRulesOf(ref)
+    return {
+      id: ref.id,
+      title: ref.title,
+      parentId: ref === root ? '' : (index.parentOf(ref.path)?.id ?? ''),
+      actual: plan.actual,
+      expected: plan.expected,
+      // Work without dates is held to be where it should be, which is no comparison.
+      deviation: plan.state === null ? null : plan.deviation,
+      state: plan.state,
+      lagState: plan.lagState,
+      baseline: plan.baseline?.version ?? null,
+      finish: span?.finish ?? '',
+      forecast: span?.forecast ?? '',
+      rollup: rules.progressRollup,
+      defaultTaskWeight: rules.defaultTaskWeight,
+      progressCeiling: rules.progressCeiling,
+      ...index.thresholdsOf(ref)
+    }
+  })
+  return {
+    id: makeId(),
+    projectId: root.id,
+    date: asOf,
+    createdAt: new Date().toISOString(),
+    note: '',
+    projects,
+    milestones: index.keyMilestonesOf(root, asOf).map(({ task, planned, forecast, done }) => ({
+      id: task.id,
+      title: task.title,
+      projectId: (task.projectPath && index.projectRef(task.projectPath)?.id) || task.projectId,
+      planned,
+      forecast,
+      done
+    }))
+  }
+}
+
+/**
+ * Writes snapshots as confirmed, a new note each, whatever is there already. If one can't be
+ * written, those before it are taken back.
+ */
+export async function saveSnapshots(
+  { app, index }: { app: App; index: VaultIndex },
+  snapshots: WeekSnapshot[],
+  note = ''
+): Promise<SnapshotRef[]> {
+  const written: { file: TFile; snapshot: WeekSnapshot }[] = []
+  try {
+    for (const taken of snapshots) {
+      const ref = index.projectRefs(true).find((project) => project.id === taken.projectId)
+      if (!ref) continue
+      const covered = new Set(taken.projects.map((project) => project.id))
+      for (const project of [ref, ...index.descendantRefs(ref.path, true)]) {
+        if (covered.has(project.id)) await keepProjectId(app, project)
+      }
+      const snapshot = { ...taken, note: note.trim() }
+      const folder = projectSnapshotFolder(app, ref.path)
+      await ensureFolder(app, folder)
+      const base = `${folder}/${sanitizeFileName(ref.title).slice(0, 60).trim()} ${snapshot.date}`
+      let path = `${base}.md`
+      for (let n = 2; findIgnoringCase(app, path); n++) path = `${base} ${n}.md`
+      written.push({ file: await app.vault.create(path, serializeSnapshot(snapshot, ref.title)), snapshot })
+    }
+  } catch (e) {
+    for (const { file } of written) await app.fileManager.trashFile(file)
+    throw e
+  }
+  return written.map(({ file, snapshot }) => ({ ...snapshot, path: file.path }))
+}

@@ -87,8 +87,8 @@ export class PMViewRouter {
     await this.open(PM_PROJECT_EDIT_VIEW_TYPE, { filePath: path }, target)
   }
 
-  async openTask(state: TaskViewState): Promise<void> {
-    await this.open(PM_TASK_VIEW_TYPE, state, 'tab')
+  async openTask(state: TaskViewState, target: OpenTarget = 'tab'): Promise<void> {
+    await this.open(PM_TASK_VIEW_TYPE, state, target)
   }
 
   /** Pass the version an update came from to show every release since it. */

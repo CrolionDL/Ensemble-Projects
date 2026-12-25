@@ -1,31 +1,100 @@
-import { moveBoundary, setShare, shareWeights, t, toPercents, weightedAverage, type ProgressShares } from '@dotpm/core'
-import type { ProgressPart } from '#store'
+import {
+  moveBoundary,
+  moveWeight,
+  setShare,
+  setWeight,
+  shareWeights,
+  t,
+  toPercents,
+  weightedAverage,
+  type ProgressShares
+} from '@dotpm/core'
+
+export interface BarPart {
+  id: string
+  title: string
+  color: string
+  /** 0-100. Null when nothing in it counts, which leaves it out. */
+  value: number | null
+}
 
 export interface ShareBarOpts {
-  parts: ProgressPart[]
+  parts: BarPart[]
   shares: ProgressShares | undefined
   /** Called once a drag, key press or typed number settles. */
   onChange: (shares: ProgressShares) => void
 }
 
-/**
- * One bar standing for a parent project's whole progress, a segment per part. Dragging a
- * boundary trades between its neighbours; typing a number scales the other parts.
- */
+/** A parent project's split. Typing a number scales the other parts to fit. */
 export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void {
   const { parts } = opts
-  const weights = shareWeights(
-    parts.map((part) => part.id),
-    opts.shares
-  )
-  let split = toPercents(weights)
+  const ids = parts.map((part) => part.id)
+  renderSplitBar(container, {
+    parts,
+    split: toPercents(shareWeights(ids, opts.shares)),
+    move: moveBoundary,
+    set: setShare,
+    even: () => toPercents(ids.map(() => 1)),
+    overall: (percent) => t('shares.overall', { percent }),
+    onChange: (split) => opts.onChange(Object.fromEntries(ids.map((id, i) => [id, split[i]])))
+  })
+}
+
+export interface WeightBarOpts {
+  /** Tasks have no color of their own, so the bar hands them out. */
+  parts: Omit<BarPart, 'color'>[]
+  weights: number[]
+  /** Called once a drag, key press or typed number settles, with every weight in order. */
+  onChange: (weights: number[]) => void
+  onEven: () => void
+}
+
+/** The weights of sibling tasks. Every edit changes as few tasks as it can. */
+export function renderWeightBar(container: HTMLElement, opts: WeightBarOpts): void {
+  renderSplitBar(container, {
+    // Steps of the golden angle keep neighbours apart however many there are.
+    parts: opts.parts.map((part, i) => ({ ...part, color: `hsl(${Math.round(210 + i * 137.5) % 360}, 45%, 50%)` })),
+    split: opts.weights,
+    move: moveWeight,
+    set: setWeight,
+    even: () => {
+      opts.onEven()
+      return null
+    },
+    overall: (percent) => t('weights.overall', { percent }),
+    onChange: opts.onChange
+  })
+}
+
+/** Under this many percent a segment is no wider than the handles beside it. */
+const HANDLE_ROOM = 3
+
+interface SplitBarOpts {
+  parts: BarPart[]
+  /** Relative weights. They are shown as percents of their sum. */
+  split: number[]
+  move: (split: number[], index: number, delta: number) => number[]
+  set: (split: number[], index: number, percent: number) => number[]
+  /** Null when the caller sees to it itself. */
+  even: () => number[] | null
+  overall: (percent: number) => string
+  onChange: (split: number[]) => void
+}
+
+/**
+ * One bar standing for a whole progress, a segment per part. Dragging a boundary trades
+ * between its neighbours; the list below takes typed percentages.
+ */
+function renderSplitBar(container: HTMLElement, opts: SplitBarOpts): void {
+  const { parts } = opts
+  let split = opts.split
   const root = container.createDiv('pm-share')
   const bar = root.createDiv('pm-share-bar')
   const segments: { el: HTMLElement; label: HTMLElement }[] = []
   const handles: HTMLElement[] = []
   const inputs: HTMLInputElement[] = []
 
-  const commit = (): void => opts.onChange(Object.fromEntries(parts.map((part, i) => [part.id, split[i]])))
+  const commit = (): void => opts.onChange(split)
 
   parts.forEach((part, i) => {
     const el = bar.createDiv('pm-share-segment')
@@ -50,7 +119,7 @@ export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void
     handle.addEventListener('pointermove', (e) => {
       const width = bar.getBoundingClientRect().width
       if (!drag || !width) return
-      split = moveBoundary(drag.from, i, ((e.clientX - drag.x) / width) * 100)
+      split = opts.move(drag.from, i, ((e.clientX - drag.x) / width) * 100)
       draw()
     })
     handle.addEventListener('pointerup', () => {
@@ -67,7 +136,7 @@ export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void
       const direction = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
       if (!direction) return
       e.preventDefault()
-      split = moveBoundary(split, i, direction * (e.shiftKey ? 10 : 1))
+      split = opts.move(split, i, direction * (e.shiftKey ? 10 : 1))
       draw()
       commit()
     })
@@ -90,7 +159,7 @@ export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void
     input.addEventListener('change', () => {
       const value = Number(input.value)
       if (input.value.trim() !== '' && Number.isFinite(value)) {
-        split = setShare(split, i, value)
+        split = opts.set(split, i, value)
         commit()
       }
       draw()
@@ -103,14 +172,17 @@ export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void
   const overall = footer.createSpan('pm-share-overall')
   const even = footer.createEl('button', { text: t('shares.even') })
   even.addEventListener('click', () => {
-    split = toPercents(parts.map(() => 1))
+    const next = opts.even()
+    if (!next) return
+    split = next
     draw()
     commit()
   })
 
   function draw(): void {
     let start = 0
-    split.forEach((value, i) => {
+    const percents = toPercents(split)
+    percents.forEach((value, i) => {
       segments[i].el.style.width = `${value}%`
       segments[i].el.title = `${parts[i].title} ${value}%`
       // A name needs room; under that the number alone, and under that the list below.
@@ -119,11 +191,14 @@ export function renderShareBar(container: HTMLElement, opts: ShareBarOpts): void
       start += value
       if (i >= handles.length) return
       handles[i].style.left = `${start}%`
+      // One being dragged or moved by keys stays, or it would drop out of the hand holding it.
+      const cramped = Math.min(value, percents[i + 1]) < HANDLE_ROOM && handles[i] !== activeDocument.activeElement
+      handles[i].toggleClass('pm-share-handle--cramped', cramped)
       handles[i].setAttr('aria-valuenow', String(value))
-      handles[i].setAttr('aria-valuemax', String(value + split[i + 1]))
+      handles[i].setAttr('aria-valuemax', String(value + percents[i + 1]))
     })
     const counted = parts.flatMap((part, i) => (part.value === null ? [] : [{ value: part.value, weight: split[i] }]))
-    overall.setText(t('shares.overall', { percent: Math.round(weightedAverage(counted) ?? 0) }))
+    overall.setText(opts.overall(Math.round(weightedAverage(counted) ?? 0)))
   }
   draw()
 }

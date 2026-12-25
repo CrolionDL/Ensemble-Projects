@@ -332,3 +332,16 @@
   font-size: var(--font-ui-small);
   font-weight: 600;
 }
+/* Too narrow to grab: the list below still takes a number. */
+.pm-share-handle--cramped {
+  display: none;
+}
+.pm-edit-weights:empty {
+  display: none;
+}
+.pm-subtask-weights summary {
+  padding: 6px 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  cursor: pointer;
+}

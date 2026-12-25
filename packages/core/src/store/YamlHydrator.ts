@@ -255,6 +255,7 @@ export function mapRawToTask(r: Record<string, unknown>, overrides?: Partial<Tas
     progressCeiling: readCeiling(r.progressCeiling),
     ...readThresholds(r),
     keyMilestone: r.keyMilestone === true ? true : undefined,
+    external: r.external === true ? true : undefined,
     customFields:
       typeof r.customFields === 'object' && r.customFields !== null
         ? { ...(r.customFields as Record<string, unknown>) }

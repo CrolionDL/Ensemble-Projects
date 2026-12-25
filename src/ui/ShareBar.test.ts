@@ -2,7 +2,7 @@
 import '@dotpm/ui/dom-shim'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProgressShares } from '@dotpm/core'
-import { renderShareBar } from './ShareBar'
+import { renderShareBar, renderWeightBar } from './ShareBar'
 
 const PARTS = [
   { id: 'a', path: 'a.md', title: 'A', color: '#111111', value: 80 },
@@ -67,5 +67,39 @@ describe('renderShareBar', () => {
     expect(onChange).toHaveBeenLastCalledWith({ a: 60, b: 15, c: 25 })
     host.querySelector('button')?.click()
     expect(onChange).toHaveBeenLastCalledWith({ a: 34, b: 33, c: 33 })
+  })
+})
+
+describe('renderWeightBar', () => {
+  const draw = (weights: number[]) => {
+    const host = createDiv()
+    const onChange = vi.fn<(weights: number[]) => void>()
+    const onEven = vi.fn<() => void>()
+    renderWeightBar(host, { parts: PARTS, weights, onChange, onEven })
+    return { host, onChange, onEven }
+  }
+
+  it('shows weights as percents and changes only the task typed into', () => {
+    const { host, onChange } = draw([1, 1, 2])
+    const inputs = [...host.querySelectorAll('input')]
+    expect(inputs.map((input) => input.value)).toEqual(['25', '25', '50'])
+    inputs[2].value = '80'
+    inputs[2].dispatchEvent(new Event('change'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([1, 1, 8])
+    expect(inputs.map((input) => input.value)).toEqual(['10', '10', '80'])
+  })
+
+  it('leaves evening out to the caller', () => {
+    const { host, onChange, onEven } = draw([1, 1, 2])
+    host.querySelector('button')?.click()
+    expect(onEven).toHaveBeenCalledOnce()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('takes away the handle beside a segment too narrow to grab', () => {
+    const cramped = [...draw([50, 49, 1]).host.querySelectorAll('.pm-share-handle')].map((el) =>
+      el.classList.contains('pm-share-handle--cramped')
+    )
+    expect(cramped).toEqual([false, true])
   })
 })

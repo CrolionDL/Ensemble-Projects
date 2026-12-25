@@ -7,6 +7,7 @@
 @import './kanban.css';
 @import './overview.css';
 @import './plan.css';
+@import './heatmap.css';
 @import './release-notes.css';
 @import './task-modal.css';
 @import './project-edit.css';

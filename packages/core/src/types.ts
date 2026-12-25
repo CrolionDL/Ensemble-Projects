@@ -87,6 +87,8 @@ export interface Task {
   delayedDays?: number | false
   /** Marks a milestone whose slipping puts its project under attention. */
   keyMilestone?: boolean
+  /** May be named in reports for people outside the team. Off unless set. */
+  external?: boolean
   timeLogs?: TimeLog[]
   customFields: Record<string, unknown>
   createdAt: string

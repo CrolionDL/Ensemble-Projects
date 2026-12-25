@@ -1,6 +1,7 @@
-import { ItemView, Menu, Scope, WorkspaceLeaf } from 'obsidian'
+import { ItemView, Menu, Scope, type ViewStateResult, WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
-import { addTabPageItems } from '#ui/tab'
+import { NativeHeader, homeCrumb, renderPageHeader } from '#ui/pageNav'
+import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import { type Task, flattenTasks, t } from '@dotpm/core'
 import { EmptyState } from '@dotpm/ui'
 import { TaskEditor } from '#modals/TaskEditor'
@@ -22,6 +23,7 @@ export class TaskView extends ItemView {
   private state: TaskViewState = {}
   private taskTitle = t('common.task')
   private keyScope: Scope
+  private native!: NativeHeader
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -48,11 +50,12 @@ export class TaskView extends ItemView {
     addTabPageItems(menu, this.plugin, this.leaf, filePath, ['note'])
   }
 
-  async setState(state: TaskViewState, result: unknown): Promise<void> {
+  async setState(state: TaskViewState, result: ViewStateResult): Promise<void> {
     const same = state.filePath && state.filePath === this.state.filePath && this.editor
+    if (this.state.filePath && !same) result.history = true
     this.state = state
     if (!same) await this.loadTask()
-    await super.setState(state, result as import('obsidian').ViewStateResult)
+    await super.setState(state, result)
   }
 
   getState(): TaskViewState {
@@ -61,6 +64,7 @@ export class TaskView extends ItemView {
 
   onOpen(): Promise<void> {
     this.contentEl.addClass('pm-te-view', 'pm-te-surface')
+    this.native = new NativeHeader(this)
     return Promise.resolve()
   }
 
@@ -102,14 +106,23 @@ export class TaskView extends ItemView {
       task,
       parentId ?? null,
       () => {},
-      { surface: 'tab', close: () => this.leaf.detach(), scope: this.keyScope },
+      {
+        surface: 'tab',
+        close: () => this.leaf.detach(),
+        scope: this.keyScope,
+        leaf: this.leaf,
+        onHeader: (start, end) => this.native.mount(start, end)
+      },
       defaults
     )
     this.editor.mount(this.contentEl)
+    refreshTabTitle(this.leaf)
   }
 
   private showMissing(message: string): void {
     this.taskTitle = t('common.task')
+    const above = [homeCrumb(this.plugin, this.leaf)]
+    renderPageHeader(this.contentEl, this.native, { icon: 'square-check-big', title: this.taskTitle, above })
     new EmptyState(this.contentEl).setIcon('square-check-big').setTitle(t('taskView.missingTitle')).setBody(message)
   }
 }

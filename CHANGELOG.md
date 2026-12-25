@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-26
+
+### Added
+
+- Reports for people outside the team, as PDF or a single HTML file: an overall summary, projects compared, key milestones, what was done and what is next, risks and what you need from them. Made from today's figures or a saved snapshot, each into a new file in the project's `_reports` folder. A task or milestone is named only once marked "Open to others", in its editor or the report dialog; descriptions and notes never go in. Projects judged by thresholds of their own get a footnote.
+- Weekly snapshots. "Save snapshot" on the home page, the weekly update and as a command shows how every project stands and, once confirmed, keeps it as a note in the project's `_snapshots` folder: progress, state, expected finish, key milestones and the rules they were worked out by. Notes are only ever added, and read as plain tables without the plugin.
+- A heat map of the deviation by week on the home page and project overviews, one row per project over the last 12 weeks. It comes from the snapshots alone, so changing thresholds or weights leaves past weeks as they were.
+- One path across every page, task pages and the task editor included: home, parent projects, project, parent tasks, task. Each level opens with a click, and a button goes one level up.
+- Task weights can be shared out on a bar: a project's tasks in its settings, a task's subtasks in its editor. Dragging or typing changes as few notes as it can.
+- Dependencies in the timeline are made by dragging from the dot beside a bar onto another bar or milestone. The line shows whether it can be made and why not. Clicking one dot and then another still works.
+- Milestones have link dots and arrows too, and clicking an arrow offers to remove it. Both steps can be undone, along with the dates a new dependency moved.
+- A milestone shows how many of the tasks it depends on are done, how far they are together and which are still open: in its editor, on the milestone cards and in its timeline tooltip. This is for information; its status alone says whether it is done.
+
+### Changed
+
+- On desktop the plugin's pages have one header instead of two. Back, forward, the bookmark and More options sit in it.
+- Dependency arrows in the timeline are solid and turn at right angles. Where one task starts as another ends, the arrow makes an S instead of dropping straight down.
+- Depends on and Blocks always show in the task editor, and tasks can be added to Blocks there.
+- Horizontal table lines separate top-level tasks only, so a task and its subtasks read as one block and the tree connectors no longer cross them.
+- Tags in the table sit on their own line under the title they belong to. The subtask badge shows only where the parent isn't above the row.
+- Long text and links in a table cell stop after two lines. Hover to read the rest.
+- In a narrower window, sub-project progress rows stay on one line, with the figures named once at the top.
+- The timeline groups tasks under their project when it shows several, sub-projects under their parent. Each heading has the task count, the progress and a bar over the project's dates, folds its tasks and remembers that. Rows no longer repeat the project. Exported timelines are grouped the same way.
+- The table groups tasks the same way, in place of its Project column, and shares what is folded with the timeline. Sorting orders the tasks within each project. Exported tables follow.
+- Milestone names in the timeline header move clear of the month and of each other. One with no room is left out; its row and tooltip still name it.
+
+### Fixed
+
+- A long text or link in a custom field no longer makes the task editor scroll sideways. It wraps instead.
+- The name of a task in another project no longer runs past the edge of the dependency list.
+- The buttons of a project overview move below the title in a narrow window instead of squeezing it.
+- Rows with a delay no longer run past the edge in a narrow pane at a large interface size.
+
 ## [0.1.0-beta.1] - 2026-12-25
 
 ### Added

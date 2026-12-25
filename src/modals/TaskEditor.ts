@@ -12,13 +12,15 @@ import {
   Notice,
   type Scope,
   setIcon,
-  setTooltip
+  setTooltip,
+  type WorkspaceLeaf
 } from 'obsidian'
 import type PMPlugin from '#main'
 import {
   type Project,
   type Task,
   makeTask,
+  findTaskById,
   flattenTasks,
   getDefaultStatusId,
   getDefaultPriorityId,
@@ -26,9 +28,10 @@ import {
   t
 } from '@dotpm/core'
 import { TaskFileNameConflictError } from '#store'
-import { safeAsync, renderGlyph } from '@dotpm/ui'
+import { type CrumbAncestor, renderBreadcrumb, safeAsync } from '@dotpm/ui'
 import { saveShortcutLabel } from '../utils'
 import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
+import { renderUpButton, taskCrumbs } from '#ui/pageNav'
 import { renderTaskFormFields } from './TaskFormFields'
 import { renderTimeTrackingPanel } from './TimeTrackingPanel'
 import { renderSubtasksPanel } from './SubtasksPanel'
@@ -41,6 +44,10 @@ export interface TaskEditorHost {
   close: () => void
   /** Keymap scope the save shortcut is registered on. */
   scope: Scope
+  /** The tab the editor fills, for links that stay in it. */
+  leaf?: WorkspaceLeaf
+  /** Room at both ends of the header for what the host adds, given anew with every render. */
+  onHeader?: (start: HTMLElement, end: HTMLElement) => void
 }
 
 export class TaskEditor implements HoverParent {
@@ -56,6 +63,9 @@ export class TaskEditor implements HoverParent {
   private noteSuggest: NoteLinkSuggest | null = null
   private descResizeObserver: ResizeObserver | null = null
   private shownExtras = new Set<string>()
+  /** Tasks waiting for this one, as they were and as edited. */
+  private readonly originalBlocks: ReadonlySet<string>
+  private readonly blocks: Set<string>
   private saveKeyHandler: KeymapEventHandler | null = null
   private containerEl: HTMLElement | null = null
   private titleInput: HTMLTextAreaElement | null = null
@@ -90,6 +100,8 @@ export class TaskEditor implements HoverParent {
     }
     this.original = JSON.parse(JSON.stringify(this.task)) as Task
     this.originalParentId = this.parentId
+    this.originalBlocks = new Set(plugin.index.dependents(this.task.id).map((ref) => ref.id))
+    this.blocks = new Set(this.originalBlocks)
   }
 
   get title(): string {
@@ -191,12 +203,31 @@ export class TaskEditor implements HoverParent {
     } else {
       const patch = this.changedFields()
       const moved = this.parentId !== this.originalParentId
-      if (Object.keys(patch).length === 0 && !moved) return
-      await this.plugin.store.updateTask(this.project, this.task.id, patch)
+      const relinked =
+        this.blocks.size !== this.originalBlocks.size || [...this.blocks].some((id) => !this.originalBlocks.has(id))
+      if (Object.keys(patch).length === 0 && !moved && !relinked) return
+      if (Object.keys(patch).length > 0) await this.plugin.store.updateTask(this.project, this.task.id, patch)
       if (moved) await this.plugin.store.moveTask(this.project, this.task.id, this.parentId)
     }
     await this.plugin.store.scheduleAfterChange(this.project, this.task.id)
+    await this.saveBlocks()
     await this.onSave(this.task)
+  }
+
+  /** Writes the other side of the dependencies, into the notes of the tasks that wait, in whichever project. */
+  private async saveBlocks(): Promise<void> {
+    const { index, store } = this.plugin
+    for (const id of [...this.blocks, ...this.originalBlocks]) {
+      const added = this.blocks.has(id)
+      if (added === this.originalBlocks.has(id)) continue
+      const path = index.task(id)?.projectPath
+      const owner = this.project.taskIndex.has(id) ? this.project : path ? await store.loadProjectByPath(path) : null
+      const waiting = owner && findTaskById(owner, id)
+      if (!owner || !waiting) continue
+      const others = waiting.dependencies.filter((other) => other !== this.task.id)
+      await store.updateTask(owner, id, { dependencies: added ? [...others, this.task.id] : others })
+      if (added) await store.scheduleAfterChange(owner, id)
+    }
   }
 
   /**
@@ -218,6 +249,22 @@ export class TaskEditor implements HoverParent {
   private openLinkedTask(filePath: string): void {
     this.leave()
     void openTaskByPath(this.plugin, filePath)
+  }
+
+  /** Home, the projects and the tasks above this one. A modal closes on the way, so as not to cover the page. */
+  private levelsAbove(): CrumbAncestor[] {
+    const { leaf } = this.host
+    const openTask = (path: string, newTab: boolean): void => {
+      if (leaf) void this.plugin.router.openTask({ filePath: path }, newTab ? 'tab' : leaf)
+      else void openTaskByPath(this.plugin, path)
+    }
+    return taskCrumbs(this.plugin, this.project, this.parentId, openTask, leaf).map(({ title, onOpen }) => ({
+      title,
+      onOpen: (newTab) => {
+        if (!leaf) this.leave()
+        onOpen(newTab)
+      }
+    }))
   }
 
   private leave(): void {
@@ -318,14 +365,17 @@ export class TaskEditor implements HoverParent {
     const header = contentEl.createDiv('pm-te-header')
     const prio = getPriorityConfig(this.plugin.store.configFor(this.project).priorities, this.task.priority)
     if (prio?.color) header.setCssProps({ '--pm-accent-strip': prio.color })
-    const crumb = header.createDiv('pm-te-crumb')
-    if (this.project.icon) {
-      renderGlyph(crumb.createSpan({ cls: 'pm-te-crumb-icon' }), { icon: this.project.icon })
-    }
-    crumb.createSpan({ cls: 'pm-te-crumb-name', text: this.project.title })
-    const crumbSep = crumb.createSpan({ cls: 'pm-te-crumb-sep' })
-    setIcon(crumbSep, 'chevron-right')
-    const idEl = crumb.createSpan({ cls: 'pm-te-crumb-id pm-te-copyable', text: this.task.id })
+    const above = this.levelsAbove()
+    const start = header.createDiv('pm-te-header-start')
+    renderUpButton(start, above)
+    const crumbs = renderBreadcrumb(header, {
+      icon: this.project.icon,
+      color: this.project.color,
+      ancestors: above,
+      title: this.isNew ? t('taskView.newTask') : this.original.title,
+      foldLabel: t('header.parentProjects')
+    })
+    const idEl = crumbs.createSpan({ cls: 'pm-te-crumb-id pm-te-copyable', text: this.task.id })
     setTooltip(idEl, t('taskEditor.copyId'))
     idEl.addEventListener(
       'click',
@@ -350,6 +400,7 @@ export class TaskEditor implements HoverParent {
       this.cancelled = true
       this.host.close()
     })
+    this.host.onHeader?.(start, header.createDiv('pm-te-header-end'))
 
     const body = contentEl.createDiv('pm-te-body')
 
@@ -399,6 +450,7 @@ export class TaskEditor implements HoverParent {
       },
       rerender: () => this.render(),
       shownExtras: this.shownExtras,
+      blocks: this.blocks,
       openTask: (path) => this.openLinkedTask(path)
     })
 
@@ -596,9 +648,12 @@ export class TaskEditor implements HoverParent {
       window.setTimeout(autoResize, 0)
     }
 
-    renderSubtasksPanel(body, this.task, this.plugin.store.configFor(this.project).statuses, (path) =>
-      this.openLinkedTask(path)
-    )
+    renderSubtasksPanel(body, {
+      task: this.task,
+      config: this.plugin.store.configFor(this.project),
+      openSubtask: (path) => this.openLinkedTask(path),
+      shown: this.shownExtras
+    })
 
     renderTimeTrackingPanel(body, this.task)
 

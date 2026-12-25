@@ -7,6 +7,8 @@ export interface TaskRowProps {
   isDone: boolean
   isArchived: boolean
   isSelected: boolean
+  /** The row heads the display list's top level, so it starts a block its subtasks belong to. */
+  startsGroup: boolean
   onRowClick: () => void
 }
 
@@ -19,6 +21,7 @@ export class TaskRow {
     if (props.isDone) this.el.addClass('pm-table-row--done')
     if (props.isArchived) this.el.addClass('pm-table-row--archived')
     if (props.isSelected) this.el.addClass('pm-table-row--selected')
+    this.el.addClass(props.startsGroup ? 'pm-table-row--group' : 'pm-table-row--nested')
     this.el.style.setProperty('--depth', String(props.depth))
 
     this.el.addEventListener('click', (e) => {

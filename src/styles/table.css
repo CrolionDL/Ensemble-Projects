@@ -184,10 +184,52 @@ button.pm-chip-btn--active:hover {
   font-style: italic;
 }
 
-/* Optional grid, off unless asked for. The header keeps its own bottom rule in every mode. */
-.pm-table-wrapper[data-borders='horizontal'] .pm-table-row,
-.pm-table-wrapper[data-borders='both'] .pm-table-row {
-  border-bottom: 1px solid var(--background-modifier-border);
+/* A project over its tasks, in the table and beside the timeline. */
+.pm-table-heading-row,
+.pm-table-heading-row:hover {
+  background: var(--background-secondary);
+}
+.pm-table-heading-row--foldable {
+  cursor: pointer;
+}
+.pm-project-heading-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.pm-project-heading-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.pm-project-heading-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pm-project-heading-title--link:hover {
+  color: var(--interactive-accent);
+}
+.pm-project-heading-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Optional grid, off unless asked for. The header keeps its own bottom rule in every mode.
+   Rows are ruled off by top-level task, never between a task and its subtasks: those read
+   as one block, and the tree connectors have no rule to cross. */
+.pm-table-wrapper[data-borders='horizontal'] .pm-table-row + .pm-table-row--group,
+.pm-table-wrapper[data-borders='horizontal'] .pm-table-row + .pm-table-add-row,
+.pm-table-wrapper[data-borders='both'] .pm-table-row + .pm-table-row--group,
+.pm-table-wrapper[data-borders='both'] .pm-table-row + .pm-table-add-row {
+  border-top: 1px solid var(--background-modifier-border);
 }
 .pm-table-wrapper[data-borders='vertical'] th,
 .pm-table-wrapper[data-borders='vertical'] td,
@@ -213,12 +255,23 @@ button.pm-chip-btn--active:hover {
   min-width: 180px;
 }
 /* The cell stays a real table cell, so a row made taller by another column still centers
-   the title; the title, its badges and its tags are this flex row inside it. */
+   the title. The title and its badges are this flex row inside it. */
 .pm-table-title-inner {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-height: 28px;
+}
+.pm-table-title-inner > .pm-chip,
+.pm-table-title-inner > .pm-icon-btn {
+  flex-shrink: 0;
+}
+/* With tags below it the title is no longer the middle of the cell, so the cell is laid out
+   from the top and the connector meets the title line: 3px padding and half of its 28px. */
+.pm-table-cell-title--tagged {
+  --pm-tree-elbow: 17px;
+  padding-bottom: 8px;
+  vertical-align: top;
 }
 
 /* One span per indent column; the deepest is the elbow into this row's title. */
@@ -240,12 +293,13 @@ button.pm-chip-btn--active:hover {
   background: var(--background-modifier-border);
 }
 .pm-tree-guide--last::before {
-  bottom: 50%;
+  bottom: auto;
+  height: var(--pm-tree-elbow, 50%);
 }
 .pm-tree-guide--elbow::after {
   content: '';
   position: absolute;
-  top: 50%;
+  top: var(--pm-tree-elbow, 50%);
   left: calc(var(--pm-tree-indent) / 2);
   width: calc(var(--pm-tree-indent) / 2 + 4px);
   height: 1px;
@@ -313,12 +367,37 @@ button.pm-chip-btn--active:hover {
 .pm-task-title-text:hover {
   color: var(--interactive-accent);
 }
+.pm-table-title-inner .pm-task-title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pm-table-row--nested .pm-task-title-text {
+  font-weight: 400;
+}
 
+/* Quieter than the title they belong to: a soft fill rather than an outlined box. */
 .pm-table-tags {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  margin-top: 2px;
+}
+.pm-table-tags .pm-chip--tag {
+  padding: 0 6px;
+  border-color: transparent;
+  background: var(--background-modifier-hover);
+}
+
+/* One long value must not stretch its row away from the others. */
+.pm-table-cell > .pm-cf-value,
+.pm-table-cell > .pm-cf-url {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pm-table-cell > .pm-cf-url {
+  min-width: 120px;
+  overflow-wrap: anywhere;
 }
 
 .pm-cf-link {

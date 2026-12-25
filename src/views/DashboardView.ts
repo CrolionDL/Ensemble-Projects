@@ -57,8 +57,12 @@ import {
   syncSortButton
 } from '@dotpm/ui'
 import { openProjectCreate } from '#ui/ModalFactory'
+import { NativeHeader } from '#ui/pageNav'
 import type { ProjectRef } from '#store'
 import { renderAttention, renderMilestones } from './panels'
+import { openReport } from '#modals/ReportModal'
+import { openSnapshot } from '#modals/SnapshotModal'
+import { renderHeatmap } from './heatmap'
 import { renderPlanRows, renderPlanStrip } from './planPanels'
 import { projectListItems, renderProjectTable, type ProjectListContext } from './ProjectListRenderer'
 
@@ -76,6 +80,7 @@ const groupLabel = (group: ProjectGroupBy): string =>
 export class DashboardView extends ItemView {
   private plugin: PMPlugin
   private headerEl!: HTMLElement
+  private native!: NativeHeader
   private bodyEl!: HTMLElement
   private header: ViewHeader | null = null
   private searchBox: SearchBox | null = null
@@ -141,6 +146,7 @@ export class DashboardView extends ItemView {
     root.empty()
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
+    this.native = new NativeHeader(this)
     this.bodyEl = root.createDiv('pm-content pm-project-list-container')
     // An untouched list opens with the starred view.
     const starred = this.plugin.settings.projectListViews.find((view) => view.isDefault)
@@ -181,6 +187,7 @@ export class DashboardView extends ItemView {
     this.header?.destroy()
     const header = new ViewHeader(this.headerEl)
     this.header = header
+    this.native.mount(header.start, header.end)
     renderBreadcrumb(header.context, {
       icon: 'library',
       ancestors: [],
@@ -201,6 +208,18 @@ export class DashboardView extends ItemView {
       .setTooltip(count ? tn('update.unsaved', count) : t('update.titleHint'))
       .setBadge(count)
       .onClick(safeAsync((event: MouseEvent) => this.plugin.router.openWeeklyUpdate(clickTarget(event, this.leaf))))
+    new ChipButton(header.actions)
+      .setIcon('camera')
+      .setLabel(t('snapshot.save'))
+      .setAriaLabel(t('snapshot.save'))
+      .setTooltip(t('snapshot.hint'))
+      .onClick(() => openSnapshot(this.plugin))
+    new ChipButton(header.actions)
+      .setIcon('file-output')
+      .setLabel(t('report.export'))
+      .setAriaLabel(t('report.export'))
+      .setTooltip(t('report.hint'))
+      .onClick(() => openReport(this.plugin))
     new SplitButton(header.actions)
       .setIcon('plus')
       .setLabel(t('header.newProject'))
@@ -492,6 +511,11 @@ export class DashboardView extends ItemView {
     const main = grid.createDiv('pm-page-main')
     renderAttention(grid.createDiv('pm-page-side'), plugin, refs)
     this.renderProgress(main, roots)
+    const heat = roots.flatMap((root) => [
+      { ref: root, level: 'head' as const },
+      ...plugin.index.childRefs(root.path).map((ref) => ({ ref, level: 'child' as const }))
+    ])
+    renderHeatmap(main, plugin, heat)
     const ctx: ProjectListContext = {
       plugin,
       contentEl: main.createDiv('pm-card pm-card--flush'),

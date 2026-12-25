@@ -50,6 +50,14 @@
 .pm-vh--measuring .pm-vh-context {
   flex-shrink: 0;
 }
+.pm-vh-start,
+.pm-vh-end {
+  gap: 0;
+}
+/* The native header's buttons are in ours by now. */
+.pm-view--own-header > .view-header {
+  display: none;
+}
 .pm-vh-view {
   min-width: 0;
 }
@@ -60,7 +68,8 @@
 .pm-vh-view:not(:empty),
 .pm-vh-options:not(:empty),
 .pm-vh-tune,
-.pm-vh-actions:not(:empty) {
+.pm-vh-actions:not(:empty),
+.pm-vh-end:not(:empty) {
   margin-left: 4px;
   padding-left: 8px;
   border-left: 1px solid var(--background-modifier-border);
