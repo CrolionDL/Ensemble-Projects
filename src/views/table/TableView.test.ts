@@ -15,7 +15,7 @@ import {
   makeTask,
   setLocale
 } from '@dotpm/core'
-import { getVisibleTaskIds } from './TableRenderer'
+import { getVisibleTaskIds, offsetsOf } from './TableRenderer'
 import { TableView } from './TableView'
 
 vi.mock('#ui/ModalFactory', () => ({}))
@@ -42,7 +42,12 @@ describe('TableView', () => {
     for (const entry of tasks) await store.insertTask(created, entry)
     return created
   }
-  const show = (projects: Project[], text = '', sort: SortRule[] = [{ key: 'title', dir: 'asc' }]): void => {
+  const show = (
+    projects: Project[],
+    text = '',
+    sort: SortRule[] = [{ key: 'title', dir: 'asc' }],
+    table?: string
+  ): void => {
     view = new TableView(
       host,
       new ProjectScope({ kind: 'vault' }, projects, store),
@@ -56,7 +61,8 @@ describe('TableView', () => {
       () => {},
       { register: () => ({}), unregister: () => {} } as unknown as Scope,
       {},
-      () => {}
+      () => {},
+      { field: 'status', table }
     )
     view.render()
   }
@@ -144,5 +150,73 @@ describe('TableView', () => {
     settings.collapsedTasks[a.filePath] = [a.id]
     show([a])
     expect(rows()).toEqual(['a'])
+  })
+
+  it('selects all of a heading, the folded ones too, and shows when only some are', async () => {
+    const root = await project('Root', [task('r')])
+    const a = await project('A', [task('a1', { subtasks: [task('a2')] })], root)
+    settings.collapsedTasks[a.filePath] = [a.id]
+    show([root, a])
+    const { state } = view as unknown as { state: Parameters<typeof getVisibleTaskIds>[0] }
+    const box = (at: number) => heading(at).querySelector<HTMLInputElement>('.pm-select-checkbox')
+    box(1)?.click()
+    expect([...state.selectedTaskIds].sort()).toEqual(['a1', 'a2'])
+    expect([box(0)?.checked, box(0)?.indeterminate, box(1)?.checked]).toEqual([false, true, true])
+    box(0)?.click()
+    expect([...state.selectedTaskIds].sort()).toEqual(['a1', 'a2', 'r'])
+    expect(rows()).toEqual(['Root', 'r', 'A'])
+  })
+
+  it('marks milestones before their name, beside the toggle where there is one', async () => {
+    const plain = task('a', { type: 'milestone' })
+    const key = task('b', { type: 'milestone', keyMilestone: true, subtasks: [task('c')] })
+    show([await project('Alpha', [plain, key, task('d')])])
+    const cells = [...host.querySelectorAll('.pm-table-cell-title')]
+    expect(cells.map((cell) => cell.querySelectorAll('.pm-table-milestone').length)).toEqual([1, 1, 0, 0])
+    expect(cells[0].querySelector('.pm-table-fold .pm-table-milestone')).not.toBeNull()
+    expect(cells[1].querySelector('.pm-table-title-inner > .pm-table-milestone--key')).not.toBeNull()
+    expect(host.querySelector('.pm-table-cell-title .pm-chip')).toBeNull()
+  })
+
+  it('groups by a value across projects, subtasks with their parent, and folds it', async () => {
+    const a = await project('A', [task('one', { status: 'done', subtasks: [task('two')] })])
+    const b = await project('B', [task('three'), task('four', { status: 'done' })])
+    show([a, b], '', undefined, 'status')
+    const names = [...host.querySelectorAll('.pm-project-heading-title')].map((el) => el.textContent)
+    expect(rows()).toEqual([names[0], 'three', names[1], 'four', 'one', 'two'])
+    expect(host.querySelector('tr[data-task-id="four"] .pm-chip--sm')?.textContent).toBe('B')
+    heading(1).click()
+    await vi.waitFor(() => expect(rows()).toEqual([names[0], 'three', names[1]]))
+  })
+
+  it('asks for the same rows again at the end of a table whose rows differ in height', async () => {
+    show([
+      await project(
+        'A',
+        Array.from({ length: 90 }, (_, i) => task(`t${String(i).padStart(2, '0')}`))
+      )
+    ])
+    const { state } = view as unknown as { state: Parameters<typeof offsetsOf>[0] }
+    const height = (el: HTMLElement): number => (Number(el.dataset.taskId?.slice(1)) % 3 === 0 ? 96 : 34)
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return { height: height(this) } as DOMRect
+    })
+    const wrapper = host.querySelector<HTMLElement>('.pm-table-wrapper')
+    if (!wrapper) throw new Error('no table')
+    // Down through all of it once, then at the very end twice.
+    for (let top = 0; top < 6000; top += 300) {
+      wrapper.scrollTop = top
+      state.renderWindow?.()
+    }
+    const end = offsetsOf(state)[90]
+    expect(end).toBeCloseTo(30 * 96 + 60 * 34, 0)
+    wrapper.scrollTop = end - 600
+    state.renderWindow?.()
+    const window = [state.windowStart, state.windowEnd]
+    state.renderWindow?.()
+    expect([state.windowStart, state.windowEnd, offsetsOf(state)[90]]).toEqual([...window, end])
+    spy.mockRestore()
   })
 })

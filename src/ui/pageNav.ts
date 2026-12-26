@@ -101,9 +101,13 @@ export class NativeHeader {
   private readonly native: HTMLElement | null
   private readonly nav: HTMLElement | null
   private readonly actions: HTMLElement | null
+  private settings: HTMLElement | null = null
   private readonly places: { el: HTMLElement; before: Comment }[] = []
 
-  constructor(private view: ItemView) {
+  constructor(
+    private view: ItemView,
+    private plugin: PMPlugin
+  ) {
     const { containerEl } = view
     this.native = Platform.isMobile ? null : containerEl.querySelector<HTMLElement>(':scope > .view-header')
     this.nav = this.native?.querySelector<HTMLElement>('.view-header-nav-buttons') ?? null
@@ -113,6 +117,11 @@ export class NativeHeader {
 
   /** Puts the buttons at both ends of a header row. Call again whenever the row is drawn anew. */
   mount(start: HTMLElement, end: HTMLElement): void {
+    this.settings?.remove()
+    this.settings = new IconButton(end)
+      .setIcon('settings')
+      .setTooltip(t('header.pluginSettings'))
+      .onClick(() => this.plugin.openSettings()).el
     if (!this.nav || !this.actions) return
     if (!this.places.length) {
       for (const el of [this.nav, this.actions]) {

@@ -1,4 +1,4 @@
-import { ButtonComponent } from 'obsidian'
+import { ButtonComponent, type WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
 import { type ProjectPlan, type ProjectRef, type ProjectSpan, type TaskRef, personKeyer } from '#store'
 import { openBaseline } from '#modals/BaselineModal'
@@ -34,6 +34,7 @@ import {
 } from '@dotpm/ui'
 import { linkedRefs } from './linkedRefs'
 import { renderCard } from './panels'
+import { openNoteHere } from '#ui/openNote'
 import { openProjectContextMenu } from './ProjectListRenderer'
 
 const MAX_TASKS = 8
@@ -438,7 +439,7 @@ export function baselineSignature(plugin: PMPlugin, ref: ProjectRef): string {
 }
 
 /** The baselines of a project, the way to set one, and the tasks that call for a new one. */
-export function renderBaselineCard(card: HTMLElement, plugin: PMPlugin, ref: ProjectRef): void {
+export function renderBaselineCard(card: HTMLElement, plugin: PMPlugin, ref: ProjectRef, leaf?: WorkspaceLeaf): void {
   const { index } = plugin
   const plan = index.planOf(ref)
   const { baseline } = plan
@@ -466,7 +467,7 @@ export function renderBaselineCard(card: HTMLElement, plugin: PMPlugin, ref: Pro
       setTooltip(link, t('plan.openNote', { version: String(entry.version) }))
       link.addEventListener(
         'click',
-        safeAsync(() => plugin.openAsMarkdown(entry.path))
+        safeAsync((event: MouseEvent) => openNoteHere(plugin, entry.path, event, leaf))
       )
       row.createEl('td', { text: formatDateLong(entry.date) })
       row.createEl('td', { text: entry.reason || (entry.version === 1 ? t('plan.firstBaseline') : '—') })

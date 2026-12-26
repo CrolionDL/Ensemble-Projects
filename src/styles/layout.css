@@ -101,6 +101,27 @@ button.pm-attention-row:focus-visible {
   border-radius: 50%;
   background: var(--pm-glyph-color);
 }
+/* Tasks step back, so that the milestones among them stand out. All take the same width. */
+.pm-attention-dot--task {
+  width: 6px;
+  height: 6px;
+  margin: 0 5px;
+  opacity: 0.55;
+}
+.pm-attention-dot--milestone {
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.pm-attention-dot--key {
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  outline: 1.5px solid var(--pm-glyph-color);
+  outline-offset: 1.5px;
+}
 .pm-attention-text {
   display: flex;
   flex: 1;
@@ -108,6 +129,9 @@ button.pm-attention-row:focus-visible {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+.pm-attention-title--milestone {
+  font-weight: 600;
 }
 .pm-attention-title {
   overflow: hidden;

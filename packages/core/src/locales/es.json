@@ -305,7 +305,6 @@
   "header.sortCount": "{count} de {max}",
   "header.storedInNote": "Se guarda en la nota de \"{name}\".",
   "header.storedInSettings": "Se guarda en los ajustes del complemento de esta bóveda.",
-  "header.switchProject": "Cambiar de proyecto",
   "header.taskCount.many": "{count} tareas",
   "header.taskCount.one": "{count} tarea",
   "header.taskCount.other": "{count} tareas",

@@ -1,5 +1,6 @@
 import { Checkbox } from '#primitives/Checkbox'
 import { Chip } from '#primitives/Chip'
+import { createDateInput } from '#primitives/dateInput'
 import { Popover } from '#primitives/Popover'
 import { type NonWorkingDays, formatDateLong, parsePlainDate, t } from '@dotpm/core'
 import { renderAddButton } from '../addButton'
@@ -56,7 +57,7 @@ export function renderNonWorkingDaysPanel(parent: HTMLElement, props: NonWorking
         .el.addClass('pm-days-chip')
     }
     const add = renderAddButton(list, t('timeline.addHoliday'), () => {
-      const input = list.createEl('input', { type: 'date', cls: 'pm-days-input' })
+      const input = createDateInput(list, 'pm-days-input')
       add.replaceWith(input)
       input.focus()
       input.addEventListener('change', () => {

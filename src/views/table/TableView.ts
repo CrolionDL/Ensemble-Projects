@@ -1,9 +1,19 @@
 import { Notice, type KeymapEventHandler, type Scope } from 'obsidian'
 import { confirmDialog } from '#ui/ModalFactory'
 import type PMPlugin from '#main'
-import { t, tn, type TaskQuery, type Project, type SortRule, type ViewFields, shownFields } from '@dotpm/core'
-import type { ProjectScope } from '#store'
-import { safeAsync } from '@dotpm/ui'
+import {
+  makeDefaultGroup,
+  t,
+  tn,
+  type GroupState,
+  type TaskQuery,
+  type Project,
+  type SortRule,
+  type ViewFields,
+  shownFields
+} from '@dotpm/core'
+import { personKeyer, type ProjectScope } from '#store'
+import { safeAsync, tableGroupField } from '@dotpm/ui'
 import type { SubView } from '../SubView'
 import { collapsedTaskIds } from '../collapse'
 import { renderTable, refreshTableBody, handleTableKeyDown, ROW_HEIGHT_ESTIMATE } from './TableRenderer'
@@ -29,7 +39,8 @@ export class TableView implements SubView {
     private onSortChange: () => void,
     private keyScope: Scope,
     private fields: ViewFields,
-    private onFieldsChange: () => void
+    private onFieldsChange: () => void,
+    private group: GroupState = makeDefaultGroup()
   ) {
     this.state = {
       sort,
@@ -41,6 +52,9 @@ export class TableView implements SubView {
       wrapper: null,
       visibleRows: [],
       rowHeight: ROW_HEIGHT_ESTIMATE,
+      heights: new Map(),
+      offsets: null,
+      width: 0,
       calibrating: false,
       resizeObserver: null,
       windowStart: -1,
@@ -213,6 +227,11 @@ export class TableView implements SubView {
 
   private makeTableContext() {
     const config = this.scope.config
+    const groupSetup = this.scope.filterSetup(this.state.query.filter, personKeyer(this.plugin.app))
+    const groupField = tableGroupField(groupSetup, this.group)
+    const columns = shownFields(this.fields, 'table', this.scope.fieldCatalog())
+    // Without headings to say it, each row names its project.
+    if (this.scope.isMulti && groupField !== 'project') columns.splice(1, 0, 'project')
     return {
       container: this.container,
       scope: this.scope,
@@ -223,7 +242,9 @@ export class TableView implements SubView {
       showSubtreeConnections: config.showSubtreeConnections,
       lineBorders: config.lineBorders,
       collapsedIds: collapsedTaskIds(this.plugin.settings, this.scope.projects),
-      columns: shownFields(this.fields, 'table', this.scope.fieldCatalog()),
+      columns,
+      groupField,
+      groupSetup,
       fields: this.fields,
       state: this.state,
       onRefresh: this.onRefresh,

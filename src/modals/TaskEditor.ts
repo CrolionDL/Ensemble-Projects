@@ -7,7 +7,6 @@ import {
   type HoverPopover,
   Keymap,
   type KeymapEventHandler,
-  Menu,
   MarkdownRenderer,
   Notice,
   type Scope,
@@ -25,7 +24,8 @@ import {
   getDefaultStatusId,
   getDefaultPriorityId,
   getPriorityConfig,
-  t
+  t,
+  today
 } from '@dotpm/core'
 import { TaskFileNameConflictError } from '#store'
 import { type CrumbAncestor, renderBreadcrumb, safeAsync } from '@dotpm/ui'
@@ -37,6 +37,7 @@ import { renderTimeTrackingPanel } from './TimeTrackingPanel'
 import { renderSubtasksPanel } from './SubtasksPanel'
 import { NoteLinkSuggest } from './NoteLinkSuggest'
 import { handleMarkdownLinks } from '#ui/markdownLinks'
+import { PluginMenu } from '#ui/PluginMenu'
 
 /** What the editor needs from whatever surface hosts it: a modal, a tab. */
 export interface TaskEditorHost {
@@ -56,6 +57,8 @@ export class TaskEditor implements HoverParent {
   /** The task as it was when the editor opened, to diff against on save. */
   private original: Task
   private isNew: boolean
+  /** A subtask goes where the task above it is, and a task already written is moved from its menu. */
+  private choosesProject = false
   private originalParentId: string | null
   private cancelled = false
   private saved = false
@@ -76,7 +79,7 @@ export class TaskEditor implements HoverParent {
     private project: Project,
     task: Task | null,
     private parentId: string | null,
-    private onSave: (task: Task) => void | Promise<void>,
+    private onSave: (task: Task, project: Project) => void | Promise<void>,
     private host: TaskEditorHost,
     defaults?: Partial<Task>
   ) {
@@ -94,14 +97,32 @@ export class TaskEditor implements HoverParent {
         status: getDefaultStatusId(config.statuses),
         priority: getDefaultPriorityId(config.priorities),
         type: parentId ? 'subtask' : 'task',
+        // A subtask without a finish date goes by the one of the task above it.
+        due: parentId ? '' : today().toString(),
         ...defaults
       })
       this.isNew = true
+      this.choosesProject = !parentId
     }
     this.original = JSON.parse(JSON.stringify(this.task)) as Task
     this.originalParentId = this.parentId
     this.originalBlocks = new Set(plugin.index.dependents(this.task.id).map((ref) => ref.id))
     this.blocks = new Set(this.originalBlocks)
+  }
+
+  /** Another project for a new task, which keeps all that was filled in but what only the old one knows. */
+  private async setProject(path: string): Promise<void> {
+    const project = await this.plugin.store.loadProjectByPath(path)
+    if (!project || project === this.project || !this.containerEl) return
+    this.project = project
+    this.parentId = null
+    if (this.task.type === 'subtask') this.task.type = 'task'
+    const { statuses, priorities, customFields } = this.plugin.store.configFor(project)
+    if (!statuses.some(({ id }) => id === this.task.status)) this.task.status = getDefaultStatusId(statuses)
+    if (!priorities.some(({ id }) => id === this.task.priority)) this.task.priority = getDefaultPriorityId(priorities)
+    const known = new Set(customFields.map(({ id }) => id))
+    this.task.customFields = Object.fromEntries(Object.entries(this.task.customFields).filter(([id]) => known.has(id)))
+    this.render()
   }
 
   get title(): string {
@@ -200,6 +221,7 @@ export class TaskEditor implements HoverParent {
   private async runPersist(): Promise<void> {
     if (this.isNew) {
       await this.plugin.store.insertTask(this.project, this.task, this.parentId)
+      this.plugin.lastTaskProject = this.project.filePath
     } else {
       const patch = this.changedFields()
       const moved = this.parentId !== this.originalParentId
@@ -211,7 +233,7 @@ export class TaskEditor implements HoverParent {
     }
     await this.plugin.store.scheduleAfterChange(this.project, this.task.id)
     await this.saveBlocks()
-    await this.onSave(this.task)
+    await this.onSave(this.task, this.project)
   }
 
   /** Writes the other side of the dependencies, into the notes of the tasks that wait, in whichever project. */
@@ -274,7 +296,7 @@ export class TaskEditor implements HoverParent {
   }
 
   private openOverflowMenu(anchorEl: HTMLElement): void {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     if (this.task.filePath) {
       const filePath = this.task.filePath
       if (this.host.surface === 'modal') {
@@ -315,7 +337,7 @@ export class TaskEditor implements HoverParent {
             safeAsync(async () => {
               await this.plugin.store.unarchiveTask(this.project, this.task.id)
               new Notice(t('task.unarchived'))
-              await this.onSave(this.task)
+              await this.onSave(this.task, this.project)
               this.cancelled = true
               this.host.close()
             })
@@ -330,7 +352,7 @@ export class TaskEditor implements HoverParent {
             safeAsync(async () => {
               await this.plugin.store.archiveTask(this.project, this.task.id)
               new Notice(t('task.archived'))
-              await this.onSave(this.task)
+              await this.onSave(this.task, this.project)
               this.cancelled = true
               this.host.close()
             })
@@ -346,7 +368,7 @@ export class TaskEditor implements HoverParent {
           safeAsync(async () => {
             if (await confirmDialog(this.app, t('task.deleteConfirm', { title: this.task.title }))) {
               await this.plugin.store.deleteTask(this.project, this.task.id)
-              await this.onSave(this.task)
+              await this.onSave(this.task, this.project)
               this.cancelled = true
               this.host.close()
             }
@@ -445,7 +467,10 @@ export class TaskEditor implements HoverParent {
       project: this.project,
       plugin: this.plugin,
       parentId: this.parentId,
+      setProject: this.choosesProject ? safeAsync((path: string) => this.setProject(path)) : undefined,
       setParentId: (id) => {
+        // The day a new task starts out with would stand in the way of its parent's.
+        if (this.isNew && id && !this.parentId && this.task.due === today().toString()) this.task.due = ''
         this.parentId = id
       },
       rerender: () => this.render(),

@@ -1,3 +1,4 @@
+import { createDateInput } from '#primitives/dateInput'
 import { safeAsync } from '#dom'
 
 export interface InlineEditOpts {
@@ -10,7 +11,11 @@ export interface InlineEditOpts {
 
 export function makeInlineEdit(opts: InlineEditOpts): void {
   const { container, display, inputType, value, onSave } = opts
-  const input = container.createEl('input', { type: inputType, cls: 'pm-inline-edit', value })
+  const input =
+    inputType === 'date'
+      ? createDateInput(container, 'pm-inline-edit')
+      : container.createEl('input', { type: inputType, cls: 'pm-inline-edit' })
+  input.value = value
   display.replaceWith(input)
   input.focus()
   if (inputType !== 'date') input.select()

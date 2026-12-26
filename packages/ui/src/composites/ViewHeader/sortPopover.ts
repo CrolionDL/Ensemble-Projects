@@ -22,6 +22,8 @@ export interface SortPopoverProps<K extends string = SortKey> {
   onChange: () => void
   /** Puts back the sort of the active view, or the default one. */
   onReset: () => void
+  /** What settles the order where every rule leaves it open. */
+  tieNote?: string
 }
 
 /**
@@ -135,6 +137,7 @@ export function renderSortPanel<K extends string>(parent: HTMLElement, props: So
       cls: 'pm-sort-pop-count',
       text: t('header.sortCount', { count: sort.length, max: MAX_SORT_RULES })
     })
+    if (props.tieNote && sort.length) body.createDiv({ cls: 'pm-pop-empty pm-sort-tie', text: props.tieNote })
   }
 
   render()
@@ -159,13 +162,17 @@ export function summarizeSort<K extends string>(
   return { label: field.label, dir: first.dir, more: sort.length > 1 ? `+${sort.length - 1}` : '' }
 }
 
-/** Shows the sort on the header's Sort button: the first key's name, its direction as the icon, and "+N". */
-export function syncSortButton(button: ChipButton, summary: SortSummary | undefined): void {
+/**
+ * Shows the sort on the header's Sort button: the first key's name, its direction as the icon,
+ * and "+N". The default sort is named after the button's own label, and doesn't light it up.
+ */
+export function syncSortButton(button: ChipButton, summary: SortSummary | undefined, isDefault = false): void {
   button
-    .setLabel(summary?.label ?? t('header.sort'))
+    .setLabel(summary && !isDefault ? summary.label : t('header.sort'))
+    .setDetail(summary && isDefault ? summary.label : '')
     .setIcon(!summary ? 'arrow-down-up' : summary.dir === 'asc' ? 'arrow-up-narrow-wide' : 'arrow-down-wide-narrow')
     .setBadge(summary?.more ?? '')
-    .setActive(!!summary)
+    .setActive(!!summary && !isDefault)
 }
 
 /** The sort panel in a popover under `anchor`. */

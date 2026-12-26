@@ -5,6 +5,7 @@ import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import { type Task, flattenTasks, t } from '@dotpm/core'
 import { EmptyState } from '@dotpm/ui'
 import { TaskEditor } from '#modals/TaskEditor'
+import { dressMenu } from '#ui/PluginMenu'
 
 export const PM_TASK_VIEW_TYPE = 'ensemble-task'
 
@@ -45,6 +46,7 @@ export class TaskView extends ItemView {
 
   onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
     const { filePath } = this.state
     if (!filePath || !this.editor) return
     addTabPageItems(menu, this.plugin, this.leaf, filePath, ['note'])
@@ -64,7 +66,7 @@ export class TaskView extends ItemView {
 
   onOpen(): Promise<void> {
     this.contentEl.addClass('pm-te-view', 'pm-te-surface')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     return Promise.resolve()
   }
 

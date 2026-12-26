@@ -194,6 +194,8 @@ export interface GroupColumns {
  */
 export interface GroupState {
   field: string
+  /** What the table's headings stand for, a field or `none`. Left out, its projects. */
+  table?: string
   hideEmpty?: boolean
   columns?: Record<string, GroupColumns>
 }
@@ -201,6 +203,8 @@ export interface GroupState {
 /** Which fields one presentation shows, in order, and the widths in px the table's columns were dragged to. */
 export interface FieldList {
   visible: string[]
+  /** Written since tags have a column of their own, so a list without them hides them on purpose. */
+  knowsTags?: true
   widths?: Record<string, number>
 }
 
@@ -344,6 +348,7 @@ export interface ProjectConfig extends Partial<ProgressRules>, Partial<StateThre
   defaultView?: ViewMode
   autoSchedule?: boolean
   pullForwardOnEarlyFinish?: boolean
+  sameDayDependencies?: boolean
   autoArchiveDays?: number
   showSubtreeConnections?: boolean
   lineBorders?: LineBorders
@@ -361,6 +366,7 @@ export interface ResolvedProjectConfig extends ProgressRules {
   defaultView: ViewMode
   autoSchedule: boolean
   pullForwardOnEarlyFinish: boolean
+  sameDayDependencies: boolean
   autoArchiveDays: number
   showSubtreeConnections: boolean
   lineBorders: LineBorders
@@ -420,6 +426,8 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   lastAutoArchiveDate: string
   autoSchedule: boolean
   pullForwardOnEarlyFinish: boolean
+  /** Whether a dependent may start, or a milestone fall, on the day its predecessor ends. */
+  sameDayDependencies: boolean
   showSubtreeConnections: boolean
   lineBorders: LineBorders
   showTagColors: boolean
@@ -536,6 +544,7 @@ export const DEFAULT_SETTINGS: PMSettings = {
   lastAutoArchiveDate: '',
   autoSchedule: true,
   pullForwardOnEarlyFinish: false,
+  sameDayDependencies: true,
   saveTaskOnClose: true,
   taskEditorSurface: 'modal',
   editorSaveModifier: 'Shift',

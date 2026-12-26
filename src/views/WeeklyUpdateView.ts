@@ -1,6 +1,8 @@
-import { ItemView, Notice, Scope, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
+import { ItemView, type Menu, Notice, Scope, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
+import { KEY_MILESTONE_ICON, MILESTONE_ICON } from '#ui/icons'
 import type PMPlugin from '#main'
 import {
+  isKeyMilestone,
   type FlatTask,
   type Project,
   type ResolvedProjectConfig,
@@ -48,6 +50,7 @@ import {
 } from '../update/evaluate'
 import { planUpdate, saveUpdate } from '../update/save'
 import { clickTarget } from './PMViewRouter'
+import { dressMenu } from '#ui/PluginMenu'
 
 export const PM_UPDATE_VIEW_TYPE = 'ensemble-weekly-update'
 
@@ -130,13 +133,18 @@ export class WeeklyUpdateView extends ItemView {
     if (typeof scroll === 'number') this.bodyEl.scrollTop = scroll
   }
 
+  onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
+  }
+
   onOpen(): Promise<void> {
     this.containerEl.addClass('pm-view')
     const root = this.contentEl
     root.empty()
     root.addClasses(['pm-root', 'pm-update-page'])
     this.headerEl = root.createDiv('pm-vh-mount')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     this.bodyEl = root.createDiv('pm-update')
     this.renderHeader()
     this.register(this.plugin.index.onChange(() => this.scheduleReload()))
@@ -466,7 +474,9 @@ export class WeeklyUpdateView extends ItemView {
 
     const name = row.createDiv('pm-update-name')
     name.style.setProperty('--pm-update-depth', String(depth))
-    if (live.type === 'milestone') renderGlyph(name, { icon: 'diamond' })
+    if (live.type === 'milestone') {
+      renderGlyph(name, { icon: isKeyMilestone(live) ? KEY_MILESTONE_ICON : MILESTONE_ICON })
+    }
     const title = name.createEl('button', { cls: 'pm-update-link pm-update-title', text: live.title })
     title.addEventListener(
       'click',

@@ -32,13 +32,28 @@ describe('view fields', () => {
   })
 
   it('keeps the title first and drops fields that no longer exist', () => {
-    const fields: ViewFields = { table: { visible: ['due', 'cf:gone', 'title', 'status'] } }
+    const fields: ViewFields = { table: { visible: ['due', 'cf:gone', 'title', 'status'], knowsTags: true } }
     expect(shownFields(fields, 'table', one)).toEqual(['title', 'due', 'status'])
-    expect(hiddenFields(fields, 'table', one)).toEqual(['priority', 'assignees', 'progress', 'time', 'cf:client'])
+    expect(hiddenFields(fields, 'table', one)).toEqual([
+      'priority',
+      'tags',
+      'assignees',
+      'progress',
+      'time',
+      'cf:client'
+    ])
+  })
+
+  it('shows tags in a table whose columns were chosen before tags had one', () => {
+    const fields: ViewFields = { table: { visible: ['status', 'due'] } }
+    expect(shownFields(fields, 'table', one)).toEqual(['title', 'status', 'tags', 'due'])
+    fields.table = { visible: ['status', 'due'], widths: { due: 70 } }
+    tidyFields(fields, one)
+    expect(shownFields(fields, 'table', one)).toEqual(['title', 'status', 'due'])
   })
 
   it('keeps the title in a table even when every field is hidden', () => {
-    expect(shownFields({ table: { visible: [] } }, 'table', one)).toEqual(['title'])
+    expect(shownFields({ table: { visible: [], knowsTags: true } }, 'table', one)).toEqual(['title'])
     expect(shownFields({ kanban: { visible: [] } }, 'kanban', one)).toEqual([])
   })
 

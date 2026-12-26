@@ -43,6 +43,7 @@ import { renderAttention, renderCard, renderMilestones } from './panels'
 import { openReport } from '#modals/ReportModal'
 import { heatmapSignature, renderHeatmap } from './heatmap'
 import { planSignature, renderPlanRows, renderPlanStrip } from './planPanels'
+import { dressMenu } from '#ui/PluginMenu'
 
 export const PM_PROJECT_OVERVIEW_VIEW_TYPE = 'ensemble-project-overview'
 
@@ -86,6 +87,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
 
   onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
     const project = this.project
     if (!project) return
     addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['tasks', 'edit', 'note'])
@@ -126,7 +128,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.contentEl.empty()
     this.contentEl.addClass('pm-root')
     this.headerEl = this.contentEl.createDiv('pm-vh-mount')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     this.container = this.contentEl.createDiv('pm-overview')
     this.register(
       this.plugin.store.onProjectChanged((path) => {
@@ -194,7 +196,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.renderProgress(main, project)
     if (ref) {
       const children = this.children(project).map((child) => ({ ref: child, level: 'child' as const }))
-      renderHeatmap(main, this.plugin, [{ ref, level: 'head' as const }, ...children], ref.path)
+      renderHeatmap(main, this.plugin, [{ ref, level: 'head' as const }, ...children], this.leaf, ref.path)
     }
     renderMilestones(main, this.plugin, refs)
     this.renderDescription(main, project)

@@ -23,6 +23,8 @@ export const Keymap = {
 
 export function setIcon(): void {}
 
+export function addIcon(): void {}
+
 export function getIcon(): SVGSVGElement | null {
   return null
 }
@@ -55,3 +57,9 @@ export class TFolder extends TAbstractFile {
   }
 }
 export const getLanguage = (): string => 'en'
+
+export class Menu {
+  setUseNativeMenu(): this {
+    return this
+  }
+}

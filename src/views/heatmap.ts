@@ -1,3 +1,4 @@
+import type { WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
 import type { ProjectRef } from '#store'
 import { openSnapshot } from '#modals/SnapshotModal'
@@ -12,7 +13,8 @@ import {
   today,
   weeksUpTo
 } from '@dotpm/core'
-import { safeAsync, setTooltip } from '@dotpm/ui'
+import { setTooltip } from '@dotpm/ui'
+import { openSnapshotView } from '#modals/SnapshotViewModal'
 import { type Reading, signedPoints, weeklyReadings } from './heatReadings'
 import { renderCard } from './panels'
 
@@ -32,7 +34,13 @@ export function heatmapSignature(plugin: PMPlugin, refs: ProjectRef[]): string {
  * Projects by weeks, from saved snapshots alone: figures, states and colors are those of the
  * day, by the rules of the day. Draws nothing until there is a snapshot.
  */
-export function renderHeatmap(parent: HTMLElement, plugin: PMPlugin, rows: HeatRow[], scopePath?: string): void {
+export function renderHeatmap(
+  parent: HTMLElement,
+  plugin: PMPlugin,
+  rows: HeatRow[],
+  leaf: WorkspaceLeaf,
+  scopePath?: string
+): void {
   const entries = rows.map((row) => ({
     ...row,
     weeks: weeklyReadings(plugin.index.snapshotsOf(row.ref), row.ref.id)
@@ -61,13 +69,19 @@ export function renderHeatmap(parent: HTMLElement, plugin: PMPlugin, rows: HeatR
     const name = row.createEl('th', { attr: { scope: 'row' } }).createDiv('pm-heat-name')
     name.createSpan({ cls: 'pm-attention-dot' }).style.setProperty('--pm-glyph-color', ref.color)
     name.createSpan({ cls: 'pm-heat-title', text: ref.title })
-    for (const week of columns) renderReading(row.createEl('td'), plugin, weeks.get(week))
+    for (const week of columns) renderReading(row.createEl('td'), plugin, ref, weeks.get(week), leaf)
   }
   // Short of room, the latest weeks are the ones to see.
   scroll.scrollLeft = scroll.scrollWidth
 }
 
-function renderReading(cell: HTMLElement, plugin: PMPlugin, reading: Reading | undefined): void {
+function renderReading(
+  cell: HTMLElement,
+  plugin: PMPlugin,
+  ref: ProjectRef,
+  reading: Reading | undefined,
+  leaf: WorkspaceLeaf
+): void {
   if (!reading) {
     cell.createDiv({ cls: 'pm-heat-cell pm-heat-cell--empty', attr: { 'aria-label': t('heatmap.empty') } })
     return
@@ -86,8 +100,5 @@ function renderReading(cell: HTMLElement, plugin: PMPlugin, reading: Reading | u
   if (project.state !== project.lagState) lines.push(t('heatmap.keyLate'))
   lines.push(`${t('plan.thresholds')}: ${thresholdsText(project)}`)
   setTooltip(button, lines.join('\n'))
-  button.addEventListener(
-    'click',
-    safeAsync(() => plugin.openAsMarkdown(snapshot.path))
-  )
+  button.addEventListener('click', () => openSnapshotView(plugin, { ref, snapshotId: snapshot.id, leaf }))
 }

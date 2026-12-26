@@ -321,7 +321,6 @@
   "header.sortCount": "{count} из {max}",
   "header.storedInNote": "Хранится в заметке «{name}».",
   "header.storedInSettings": "Сохраняется в настройках плагина для этого хранилища.",
-  "header.switchProject": "Сменить проект",
   "header.taskCount.few": "{count} задачи",
   "header.taskCount.many": "{count} задач",
   "header.taskCount.one": "{count} задача",

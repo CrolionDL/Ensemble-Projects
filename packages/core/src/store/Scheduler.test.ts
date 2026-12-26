@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_STATUSES, makeTask, type StatusConfig, type Task } from '../types'
-import { addDays, computeSchedule, daysBetween, wouldCreateCycle } from './Scheduler'
+import { type SchedulePatch, addDays, computeSchedule, daysBetween, wouldCreateCycle } from './Scheduler'
 
 function task(overrides: Partial<Task> & { id: string }): Task {
   return makeTask({
@@ -286,5 +286,21 @@ describe('computeSchedule with predecessors in other projects', () => {
   it('ignores a dependency that resolves nowhere at all', () => {
     const tasks = [task({ id: 'b', start: '2026-07-08', due: '2026-07-10', dependencies: ['gone'] })]
     expect(computeSchedule(tasks, undefined, statuses).patches).toEqual([])
+  })
+})
+
+describe('computeSchedule with a shared day allowed', () => {
+  const a = task({ id: 'a', start: '2026-04-06', due: '2026-04-10' })
+  const patchesOf = (next: Task): SchedulePatch[] => computeSchedule([a, next], undefined, [], false, [], 0).patches
+
+  it('leaves a milestone or task on the day its predecessor ends', () => {
+    expect(patchesOf(task({ id: 'm', type: 'milestone', due: '2026-04-10', dependencies: ['a'] }))).toEqual([])
+    expect(patchesOf(task({ id: 'b', start: '2026-04-10', due: '2026-04-12', dependencies: ['a'] }))).toEqual([])
+  })
+
+  it('moves an earlier one no further than that day', () => {
+    expect(patchesOf(task({ id: 'b', start: '2026-04-08', due: '2026-04-09', dependencies: ['a'] }))).toEqual([
+      { taskId: 'b', start: '2026-04-10', due: '2026-04-11' }
+    ])
   })
 })

@@ -123,6 +123,8 @@ button.pm-crumb:hover {
 .pm-vh--icons .pm-vh-count {
   display: none;
 }
+.pm-vh--tight .pm-vh-scope .pm-chip-btn-label,
+.pm-vh--tight .pm-vh-scope .pm-chip-btn-chevron,
 .pm-vh--terse .pm-vh-saved-view .pm-chip-btn-label,
 .pm-vh--terse .pm-vh-saved-view .pm-chip-btn-chevron,
 .pm-vh--terse .pm-crumb-mode-label,
@@ -494,6 +496,18 @@ button.pm-filter-chip-remove {
   flex: 1;
   min-width: 0;
   padding-left: 4px;
+}
+.pm-switcher-line button.pm-switcher-only {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--font-ui-smaller);
+  font-weight: normal;
+  opacity: 0;
+}
+.pm-switcher-line:hover button.pm-switcher-only,
+.pm-switcher-line:focus-within button.pm-switcher-only {
+  opacity: 1;
 }
 .pm-switcher-foot {
   display: flex;

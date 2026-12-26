@@ -99,6 +99,8 @@ export function renderStatusDot(
 ): HTMLElement {
   const config = getStatusConfig(statuses, status)
   const dot = container.createSpan({ cls })
-  dot.style.background = config?.color ?? 'var(--text-muted)'
+  const color = config?.color ?? 'var(--text-muted)'
+  dot.style.background = color
+  dot.style.setProperty('--pm-dot-color', color)
   return dot
 }

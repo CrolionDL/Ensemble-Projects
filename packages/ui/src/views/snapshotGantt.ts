@@ -10,6 +10,7 @@ import {
   drawMilestoneLabels,
   drawRowHover,
   drawTaskBar,
+  labelDotClass,
   type GanttRow
 } from '../gantt/bars'
 import {
@@ -60,7 +61,7 @@ function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth
   el.setCssStyles({ height: `${ROW_HEIGHT}px`, paddingLeft: `${scaled(depth * 18 + 8)}px` })
   el.dataset.taskId = task.id
   el.createSpan({ cls: 'pm-gantt-label-spacer' })
-  renderStatusDot(el, task.status, mergedConfig(model).statuses, 'pm-gantt-label-dot')
+  renderStatusDot(el, task.status, mergedConfig(model).statuses, labelDotClass(task))
   el.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
   el.createSpan({ text: task.progress > 0 ? `${task.progress}%` : '', cls: 'pm-gantt-label-progress' })
 }

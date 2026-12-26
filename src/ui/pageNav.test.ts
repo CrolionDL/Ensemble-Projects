@@ -19,6 +19,9 @@ const HEADER =
   '<div class="view-header"><div class="view-header-nav-buttons"></div><i></i><div class="view-actions"></div></div>'
 
 describe('NativeHeader', () => {
+  const openSettings = vi.fn<() => void>()
+  const plugin = { openSettings } as unknown as PMPlugin
+
   afterEach(() => {
     Object.assign(Platform, { isMobile: false })
     activeDocument.body.empty()
@@ -26,7 +29,7 @@ describe('NativeHeader', () => {
 
   it('moves the native buttons, again after a redraw, and puts them back on close', () => {
     const { view, close } = page(HEADER)
-    const native = new NativeHeader(view)
+    const native = new NativeHeader(view, plugin)
     const before = view.containerEl.innerHTML
     for (let i = 0; i < 2; i++) {
       const row = activeDocument.body.createDiv()
@@ -34,6 +37,11 @@ describe('NativeHeader', () => {
       native.mount(start, end)
       expect(start.querySelector('.view-header-nav-buttons')).not.toBeNull()
       expect(end.querySelector('.view-actions')).not.toBeNull()
+      const settings = end.querySelectorAll<HTMLElement>('.pm-icon-btn')
+      expect(settings).toHaveLength(1)
+      expect(settings[0].nextElementSibling?.classList.contains('view-actions')).toBe(true)
+      settings[0].click()
+      expect(openSettings).toHaveBeenCalledTimes(i + 1)
       expect(view.containerEl.classList.contains('pm-view--own-header')).toBe(true)
       row.remove()
     }
@@ -45,7 +53,7 @@ describe('NativeHeader', () => {
   it('leaves the native header alone on mobile and when it is not the one it knows', () => {
     const mount = (html: string): HTMLElement => {
       const { view } = page(html)
-      new NativeHeader(view).mount(activeDocument.body.createDiv(), activeDocument.body.createDiv())
+      new NativeHeader(view, plugin).mount(activeDocument.body.createDiv(), activeDocument.body.createDiv())
       return view.containerEl
     }
     expect(mount('<div class="view-header"></div>').classList.contains('pm-view--own-header')).toBe(false)

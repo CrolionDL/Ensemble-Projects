@@ -1,4 +1,5 @@
 import { setIcon } from '#platform'
+import { createDateInput } from '#primitives/dateInput'
 import { Popover } from '#primitives/Popover'
 import { formatDate, today, type DueTone, t } from '@dotpm/core'
 
@@ -42,7 +43,7 @@ export function renderDateControl(opts: DateControlOpts): void {
         if (value !== opts.value) opts.onChange(value)
       }
     })
-    const field = pop.contentEl.createEl('input', { type: 'date', cls: 'pm-pop-field' })
+    const field = createDateInput(pop.contentEl, 'pm-pop-field')
     field.value = opts.value
     field.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {

@@ -211,7 +211,8 @@ export interface OpenTaskModalOpts {
   task?: Task | null
   parentId?: string | null
   defaults?: Partial<Task>
-  onSave: (task: Task) => void | Promise<void>
+  /** `project` is where a new task went, which the editor lets the reader change. */
+  onSave: (task: Task, project: Project) => void | Promise<void>
 }
 
 export function openTaskModal(plugin: PMPlugin, project: Project, opts: OpenTaskModalOpts): void {

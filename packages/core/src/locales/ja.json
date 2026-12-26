@@ -273,7 +273,6 @@
   "header.sortCount": "{count} / {max}",
   "header.storedInNote": "「{name}」のノートに保存されます。",
   "header.storedInSettings": "この保管庫のプラグイン設定に保存されます。",
-  "header.switchProject": "プロジェクトを切り替え",
   "header.taskCount.other": "{count} 件のタスク",
   "header.unsaved": "未保存の変更：{changes}",
   "header.updateView": "ビューを更新",

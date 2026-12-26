@@ -1,6 +1,7 @@
 import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import type PMPlugin from '#main'
 import {
+  isKeyMilestone,
   type Project,
   type Task,
   type TaskType,
@@ -20,7 +21,10 @@ import {
   stringToColor,
   completionOutcome,
   relativeDue,
-  t
+  t,
+  findParentId,
+  findTaskById,
+  formatDateShort
 } from '@dotpm/core'
 import {
   renderPropRow,
@@ -34,8 +38,20 @@ import {
 } from '@dotpm/ui'
 import { renderCustomFieldInput } from './CustomFieldInputs'
 import { RULE_TEXT, progressFixedReason, renderRuleInput, ruleSource } from '#ui/ProgressRuleFields'
+import { KEY_MILESTONE_ICON, MILESTONE_ICON } from '#ui/icons'
 import { renderPersonPicker } from '#ui/PersonPicker'
 import { renderThresholdFields } from '#ui/ThresholdFields'
+
+/** The finish date a task without its own goes by: the nearest one above it. */
+function inheritedDue(project: Project, parentId: string | null): string | undefined {
+  const seen = new Set<string>()
+  for (let id = parentId; id && !seen.has(id); id = findParentId(project, id)) {
+    seen.add(id)
+    const due = findTaskById(project, id)?.due
+    if (due) return t('taskForm.inheritedDue', { date: formatDateShort(due) })
+  }
+  return undefined
+}
 
 export interface TaskFormFieldsContext {
   task: Task
@@ -44,6 +60,8 @@ export interface TaskFormFieldsContext {
   parentId: string | null
   setParentId: (id: string | null) => void
   rerender: () => void
+  /** Set while the task can still go to another project. */
+  setProject?: (path: string) => void
   shownExtras: Set<string>
   /** Tasks waiting for this one, edited in place. They hold the dependency, so saving writes their notes. */
   blocks: Set<string>
@@ -51,10 +69,14 @@ export interface TaskFormFieldsContext {
   openTask: (path: string) => void
 }
 
+/** A choice of its own in the list of types. The note still says milestone, with the mark beside it. */
+const KEY_MILESTONE = 'key-milestone'
+
 const typeOptions = (): SelectItem[] => [
   { id: 'task', label: t('taskForm.typeTask'), icon: 'square-check-big' },
   { id: 'subtask', label: t('taskForm.typeSubtask'), icon: 'git-branch' },
-  { id: 'milestone', label: t('taskForm.typeMilestone'), icon: 'diamond' }
+  { id: 'milestone', label: t('taskForm.typeMilestone'), icon: MILESTONE_ICON },
+  { id: KEY_MILESTONE, label: t('plan.keyMilestone'), icon: KEY_MILESTONE_ICON }
 ]
 
 const repeatOptions = (): SelectItem[] => [
@@ -65,6 +87,9 @@ const repeatOptions = (): SelectItem[] => [
   { id: 'yearly', label: t('taskForm.repeatYearly'), icon: 'repeat' }
 ]
 
+/** Text too long to read in half the width. The short fields around it close up over the gap. */
+const needsWholeRow = (value: unknown): boolean => typeof value === 'string' && value.length > 24
+
 /**
  * The property grid. Core properties always show; the rest hide when empty behind "Add
  * property". Single-selects and dates re-render the form on change; multi-selects mutate
@@ -74,21 +99,51 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
   const { task, project, plugin, rerender, shownExtras, blocks } = ctx
   const config = plugin.store.configFor(project)
   const { statuses, priorities, priorityIcons, customFields } = config
-  const grid = container.createDiv('pm-prop-grid')
+  // Two columns that each fill from the top, so that a row missing on one side leaves no hole on
+  // the other: what the task is and when, next to how it stands and who does it.
+  const core = container.createDiv('pm-prop-grid pm-prop-grid--columns')
+  const planned = core.createDiv('pm-prop-column')
+  const standing = core.createDiv('pm-prop-column')
   const hasThresholds = STATE_THRESHOLDS.some((key) => task[key] !== undefined)
 
+  const { setProject } = ctx
+  if (setProject) {
+    renderPropRow(
+      planned,
+      t('common.project'),
+      () => {
+        const cell = createDiv('pm-prop-value')
+        const options = plugin.index.projectRefs().map((ref) => ({ id: ref.path, label: ref.title, color: ref.color }))
+        renderSelectControl({
+          container: cell,
+          value: project.filePath,
+          options,
+          placeholder: project.title,
+          search: options.length > 8,
+          searchPlaceholder: t('picker.pickProject'),
+          width: 230,
+          onChange: setProject
+        })
+        return cell
+      },
+      'folder'
+    )
+  }
+
   renderPropRow(
-    grid,
+    planned,
     t('taskForm.type'),
     () => {
       const cell = createDiv('pm-prop-value')
       renderSelectControl({
         container: cell,
-        value: task.type,
+        value: isKeyMilestone(task) ? KEY_MILESTONE : task.type,
         options: typeOptions(),
         onChange: (id) => {
-          task.type = id as TaskType
-          if (id === 'milestone') {
+          const wasMilestone = task.type === 'milestone'
+          task.type = id === KEY_MILESTONE ? 'milestone' : (id as TaskType)
+          task.keyMilestone = id === KEY_MILESTONE || undefined
+          if (task.type === 'milestone' && !wasMilestone) {
             task.start = ''
             task.progress = 0
           }
@@ -96,16 +151,15 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
           rerender()
         }
       })
+      if (isKeyMilestone(task)) cell.createSpan({ cls: 'pm-modal-hint', text: t('plan.keyMilestoneHint') })
       return cell
     },
     'shapes'
   )
 
-  // The parent picker shares the type row and shows only for subtasks; an empty cell holds
-  // the column otherwise, so switching type never reflows the grid.
   if (task.type === 'subtask') {
     renderPropRow(
-      grid,
+      planned,
       t('taskForm.parentTask'),
       () => {
         const cell = createDiv('pm-prop-value')
@@ -132,12 +186,97 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
       },
       'corner-up-right'
     )
-  } else {
-    grid.createDiv()
+  }
+
+  // A milestone has no start.
+  if (task.type !== 'milestone') {
+    renderPropRow(
+      planned,
+      t('taskForm.start'),
+      () => {
+        const cell = createDiv('pm-prop-value')
+        renderDateControl({
+          container: cell,
+          value: task.start,
+          emptyLabel: t('taskForm.setStart'),
+          onChange: (v) => {
+            task.start = v
+            rerender()
+          }
+        })
+        return cell
+      },
+      'play'
+    )
   }
 
   renderPropRow(
-    grid,
+    planned,
+    task.type === 'milestone' ? t('taskForm.date') : t('taskForm.due'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderDateControl({
+        container: cell,
+        value: task.due,
+        emptyLabel: inheritedDue(project, ctx.parentId) ?? t('taskForm.setDueDate'),
+        hint: isTerminalStatus(task.status, statuses) ? null : relativeDue(task.due),
+        onChange: (v) => {
+          task.due = v
+          rerender()
+        }
+      })
+      return cell
+    },
+    'calendar-clock'
+  )
+
+  if (task.completed || isTerminalStatus(task.status, statuses)) {
+    renderPropRow(
+      planned,
+      t('taskForm.completed'),
+      () => {
+        const cell = createDiv('pm-prop-value')
+        renderDateControl({
+          container: cell,
+          value: task.completed,
+          emptyLabel: t('taskForm.setDate'),
+          hint: completionOutcome(task.due, task.completed),
+          onChange: (v) => {
+            task.completed = v
+            rerender()
+          }
+        })
+        return cell
+      },
+      'circle-check-big'
+    )
+  }
+
+  renderPropRow(
+    planned,
+    t('task.external'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderSelectControl({
+        container: cell,
+        value: task.external ? 'yes' : 'no',
+        options: [
+          { id: 'no', label: t('common.no') },
+          { id: 'yes', label: t('common.yes') }
+        ],
+        onChange: (id) => {
+          task.external = id === 'yes' || undefined
+          rerender()
+        }
+      })
+      setTooltip(cell, t('task.externalHint'))
+      return cell
+    },
+    'share-2'
+  )
+
+  renderPropRow(
+    standing,
     t('taskForm.status'),
     () => {
       const cell = createDiv('pm-prop-value')
@@ -156,7 +295,7 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
   )
 
   renderPropRow(
-    grid,
+    standing,
     t('taskForm.priority'),
     () => {
       const cell = createDiv('pm-prop-value')
@@ -180,96 +319,7 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
   )
 
   renderPropRow(
-    grid,
-    task.type === 'milestone' ? t('taskForm.date') : t('taskForm.due'),
-    () => {
-      const cell = createDiv('pm-prop-value')
-      renderDateControl({
-        container: cell,
-        value: task.due,
-        emptyLabel: t('taskForm.setDueDate'),
-        hint: isTerminalStatus(task.status, statuses) ? null : relativeDue(task.due),
-        onChange: (v) => {
-          task.due = v
-          rerender()
-        }
-      })
-      return cell
-    },
-    'calendar-clock'
-  )
-
-  // Start shares the dates row with Due. Milestones have no start, so an empty cell holds
-  // the slot and Assignees still leads the next row.
-  if (task.type !== 'milestone') {
-    renderPropRow(
-      grid,
-      t('taskForm.start'),
-      () => {
-        const cell = createDiv('pm-prop-value')
-        renderDateControl({
-          container: cell,
-          value: task.start,
-          emptyLabel: t('taskForm.setStart'),
-          onChange: (v) => {
-            task.start = v
-            rerender()
-          }
-        })
-        return cell
-      },
-      'play'
-    )
-  } else {
-    renderPropRow(
-      grid,
-      t('plan.keyMilestone'),
-      () => {
-        const cell = createDiv('pm-prop-value')
-        renderSelectControl({
-          container: cell,
-          value: task.keyMilestone ? 'yes' : 'no',
-          options: [
-            { id: 'no', label: t('common.no') },
-            { id: 'yes', label: t('common.yes') }
-          ],
-          onChange: (id) => {
-            task.keyMilestone = id === 'yes' || undefined
-            rerender()
-          }
-        })
-        if (task.keyMilestone) cell.createSpan({ cls: 'pm-modal-hint', text: t('plan.keyMilestoneHint') })
-        return cell
-      },
-      'milestone'
-    )
-  }
-
-  renderPropRow(
-    grid,
-    t('task.external'),
-    () => {
-      const cell = createDiv('pm-prop-value')
-      renderSelectControl({
-        container: cell,
-        value: task.external ? 'yes' : 'no',
-        options: [
-          { id: 'no', label: t('common.no') },
-          { id: 'yes', label: t('common.yes') }
-        ],
-        onChange: (id) => {
-          task.external = id === 'yes' || undefined
-          rerender()
-        }
-      })
-      setTooltip(cell, t('task.externalHint'))
-      return cell
-    },
-    'share-2'
-  )
-
-  renderPropRow(
-    grid,
+    standing,
     t('taskForm.assignees'),
     () => {
       const cell = createDiv('pm-prop-value')
@@ -292,31 +342,9 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
     'users'
   )
 
-  if (task.completed || isTerminalStatus(task.status, statuses)) {
-    renderPropRow(
-      grid,
-      t('taskForm.completed'),
-      () => {
-        const cell = createDiv('pm-prop-value')
-        renderDateControl({
-          container: cell,
-          value: task.completed,
-          emptyLabel: t('taskForm.setDate'),
-          hint: completionOutcome(task.due, task.completed),
-          onChange: (v) => {
-            task.completed = v
-            rerender()
-          }
-        })
-        return cell
-      },
-      'circle-check-big'
-    )
-  }
-
   if (task.type !== 'milestone') {
     renderPropRow(
-      grid,
+      standing,
       t('taskForm.progress'),
       () => {
         const cell = createDiv('pm-prop-value')
@@ -345,6 +373,144 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
     )
   }
 
+  renderPropRow(
+    standing,
+    t('taskForm.tags'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      const projectTags = collectAllTags(project.tasks)
+      renderMultiSelect({
+        container: cell,
+        search: true,
+        addLabel: t('taskForm.addTags'),
+        placeholder: t('taskForm.findOrCreate'),
+        tag: true,
+        colorFor: plugin.settings.showTagColors ? (tag) => stringToColor(tag) : undefined,
+        selected: () => task.tags,
+        options: () => projectTags.map((tag) => ({ id: tag, label: tag })),
+        add: (id) => {
+          if (!task.tags.includes(id)) task.tags.push(id)
+        },
+        remove: (id) => {
+          task.tags = task.tags.filter((tag) => tag !== id)
+        },
+        create: (label) => {
+          if (!task.tags.includes(label)) task.tags.push(label)
+        }
+      })
+      return cell
+    },
+    'tag'
+  )
+
+  const ownTasks = flattenTasks(project.tasks)
+    .map((f) => f.task)
+    .filter((other) => other.id !== task.id)
+  const ownIds = new Set(ownTasks.map((other) => other.id))
+  // Tasks in other projects can be depended on too, so the picker offers the whole
+  // vault, this project first and everything else labelled with its project.
+  const foreign = plugin.index
+    .allTaskRefs()
+    .filter((ref) => ref.id !== task.id && !ownIds.has(ref.id))
+    .map((ref) => ({
+      id: ref.id,
+      label: ref.projectPath
+        ? `${ref.title}  ·  ${plugin.index.projectRef(ref.projectPath)?.title ?? ''}`.trimEnd()
+        : ref.title
+    }))
+  const allTasks: { id: string; label: string }[] = [
+    ...ownTasks.map((other) => ({ id: other.id, label: other.title })),
+    ...foreign
+  ]
+  const titleOf = (id: string) => allTasks.find((entry) => entry.id === id)?.label ?? id
+  const known = (id: string) => allTasks.some((entry) => entry.id === id)
+  const linkFor = (id: string) => {
+    const path = plugin.index.task(id)?.path
+    return path ? { path, open: () => ctx.openTask(path) } : null
+  }
+  /** Who waits on whom as this form has it, so neither list offers a task that would close a cycle. */
+  const draftEdges = (): Map<string, string[]> => {
+    const edges = new Map(
+      [...plugin.index.dependentsMap()].map(([id, waiting]) => [id, waiting.filter((other) => other !== task.id)])
+    )
+    edges.set(task.id, [...blocks])
+    for (const id of task.dependencies) edges.set(id, [...(edges.get(id) ?? []), task.id])
+    return edges
+  }
+  const dependencyList = {
+    search: true,
+    addLabelMore: t('common.addAnother'),
+    placeholder: t('taskForm.searchTasks'),
+    depsList: true,
+    labelFor: titleOf,
+    linkFor
+  }
+  const depRow = renderPropRow(
+    planned,
+    t('taskForm.dependsOn'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderMultiSelect({
+        ...dependencyList,
+        container: cell,
+        addLabel: t('taskForm.addDependency'),
+        selected: () => task.dependencies.filter(known),
+        options: () => {
+          // Built once per open, not once per candidate. A predecessor chain can leave
+          // this project and come back, so every candidate is checked against the vault.
+          const edges = draftEdges()
+          return allTasks.filter((entry) => task.dependencies.includes(entry.id) || !reaches(edges, task.id, entry.id))
+        },
+        add: (id) => {
+          if (!task.dependencies.includes(id)) task.dependencies.push(id)
+          drawSummary()
+        },
+        remove: (id) => {
+          task.dependencies = task.dependencies.filter((d) => d !== id)
+          drawSummary()
+        }
+      })
+      const summaryEl = cell.createDiv('pm-prop-predecessors')
+      // For information only: a milestone is done when its status says so.
+      function drawSummary(): void {
+        summaryEl.empty()
+        const summary = task.type === 'milestone' ? plugin.index.predecessorSummary(task.dependencies) : null
+        if (!summary) return
+        summaryEl.createDiv({ text: predecessorText(summary) })
+        if (summary.open.length) summaryEl.createDiv({ text: openPredecessorsText(summary) })
+      }
+      drawSummary()
+      return cell
+    },
+    'link-2'
+  )
+  depRow.addClass('pm-prop-row--link')
+
+  const blocksRow = renderPropRow(
+    standing,
+    t('taskForm.blocks'),
+    () => {
+      const cell = createDiv('pm-prop-value')
+      renderMultiSelect({
+        ...dependencyList,
+        container: cell,
+        addLabel: t('taskForm.addBlocked'),
+        selected: () => [...blocks].filter(known),
+        options: () => {
+          const edges = draftEdges()
+          return allTasks.filter((entry) => blocks.has(entry.id) || !reaches(edges, entry.id, task.id))
+        },
+        add: (id) => blocks.add(id),
+        remove: (id) => blocks.delete(id)
+      })
+      return cell
+    },
+    'link-2'
+  )
+  blocksRow.addClass('pm-prop-row--link')
+
+  // Whatever was added on top, two to a row.
+  const grid = container.createDiv('pm-prop-grid')
   const inherited = (key: keyof ProgressRules, value: string): string =>
     t('progress.inherited', { value, source: ruleSource(plugin, project.filePath, key, true) })
   if (task.progressWeight !== undefined || shownExtras.has('weight')) {
@@ -459,143 +625,6 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
     )
   }
 
-  const tagsRow = renderPropRow(
-    grid,
-    t('taskForm.tags'),
-    () => {
-      const cell = createDiv('pm-prop-value')
-      const projectTags = collectAllTags(project.tasks)
-      renderMultiSelect({
-        container: cell,
-        search: true,
-        addLabel: t('taskForm.addTags'),
-        placeholder: t('taskForm.findOrCreate'),
-        tag: true,
-        colorFor: plugin.settings.showTagColors ? (tag) => stringToColor(tag) : undefined,
-        selected: () => task.tags,
-        options: () => projectTags.map((tag) => ({ id: tag, label: tag })),
-        add: (id) => {
-          if (!task.tags.includes(id)) task.tags.push(id)
-        },
-        remove: (id) => {
-          task.tags = task.tags.filter((tag) => tag !== id)
-        },
-        create: (label) => {
-          if (!task.tags.includes(label)) task.tags.push(label)
-        }
-      })
-      return cell
-    },
-    'tag'
-  )
-  tagsRow.addClass('pm-prop-row--wide')
-
-  const ownTasks = flattenTasks(project.tasks)
-    .map((f) => f.task)
-    .filter((other) => other.id !== task.id)
-  const ownIds = new Set(ownTasks.map((other) => other.id))
-  // Tasks in other projects can be depended on too, so the picker offers the whole
-  // vault, this project first and everything else labelled with its project.
-  const foreign = plugin.index
-    .allTaskRefs()
-    .filter((ref) => ref.id !== task.id && !ownIds.has(ref.id))
-    .map((ref) => ({
-      id: ref.id,
-      label: ref.projectPath
-        ? `${ref.title}  ·  ${plugin.index.projectRef(ref.projectPath)?.title ?? ''}`.trimEnd()
-        : ref.title
-    }))
-  const allTasks: { id: string; label: string }[] = [
-    ...ownTasks.map((other) => ({ id: other.id, label: other.title })),
-    ...foreign
-  ]
-  const titleOf = (id: string) => allTasks.find((entry) => entry.id === id)?.label ?? id
-  const known = (id: string) => allTasks.some((entry) => entry.id === id)
-  const linkFor = (id: string) => {
-    const path = plugin.index.task(id)?.path
-    return path ? { path, open: () => ctx.openTask(path) } : null
-  }
-  /** Who waits on whom as this form has it, so neither list offers a task that would close a cycle. */
-  const draftEdges = (): Map<string, string[]> => {
-    const edges = new Map(
-      [...plugin.index.dependentsMap()].map(([id, waiting]) => [id, waiting.filter((other) => other !== task.id)])
-    )
-    edges.set(task.id, [...blocks])
-    for (const id of task.dependencies) edges.set(id, [...(edges.get(id) ?? []), task.id])
-    return edges
-  }
-  const dependencyList = {
-    search: true,
-    addLabelMore: t('common.addAnother'),
-    placeholder: t('taskForm.searchTasks'),
-    depsList: true,
-    labelFor: titleOf,
-    linkFor
-  }
-  const depRow = renderPropRow(
-    grid,
-    t('taskForm.dependsOn'),
-    () => {
-      const cell = createDiv('pm-prop-value')
-      renderMultiSelect({
-        ...dependencyList,
-        container: cell,
-        addLabel: t('taskForm.addDependency'),
-        selected: () => task.dependencies.filter(known),
-        options: () => {
-          // Built once per open, not once per candidate. A predecessor chain can leave
-          // this project and come back, so every candidate is checked against the vault.
-          const edges = draftEdges()
-          return allTasks.filter((entry) => task.dependencies.includes(entry.id) || !reaches(edges, task.id, entry.id))
-        },
-        add: (id) => {
-          if (!task.dependencies.includes(id)) task.dependencies.push(id)
-          drawSummary()
-        },
-        remove: (id) => {
-          task.dependencies = task.dependencies.filter((d) => d !== id)
-          drawSummary()
-        }
-      })
-      const summaryEl = cell.createDiv('pm-prop-predecessors')
-      // For information only: a milestone is done when its status says so.
-      function drawSummary(): void {
-        summaryEl.empty()
-        const summary = task.type === 'milestone' ? plugin.index.predecessorSummary(task.dependencies) : null
-        if (!summary) return
-        summaryEl.createDiv({ text: predecessorText(summary) })
-        if (summary.open.length) summaryEl.createDiv({ text: openPredecessorsText(summary) })
-      }
-      drawSummary()
-      return cell
-    },
-    'link-2'
-  )
-  depRow.addClass('pm-prop-row--wide')
-
-  const blocksRow = renderPropRow(
-    grid,
-    t('taskForm.blocks'),
-    () => {
-      const cell = createDiv('pm-prop-value')
-      renderMultiSelect({
-        ...dependencyList,
-        container: cell,
-        addLabel: t('taskForm.addBlocked'),
-        selected: () => [...blocks].filter(known),
-        options: () => {
-          const edges = draftEdges()
-          return allTasks.filter((entry) => blocks.has(entry.id) || !reaches(edges, entry.id, task.id))
-        },
-        add: (id) => blocks.add(id),
-        remove: (id) => blocks.delete(id)
-      })
-      return cell
-    },
-    'link-2'
-  )
-  blocksRow.addClass('pm-prop-row--wide')
-
   const hidden: HiddenProperty[] = []
   if (!task.recurrence && !shownExtras.has('repeat')) {
     hidden.push({ id: 'repeat', label: t('taskForm.repeat'), icon: 'repeat' })
@@ -625,7 +654,8 @@ export function renderTaskFormFields(container: HTMLElement, ctx: TaskFormFields
     cfSection.createEl('h4', { text: t('settings.customFields.name'), cls: 'pm-modal-section-title' })
     const cfGrid = cfSection.createDiv('pm-prop-grid')
     for (const cf of customFields) {
-      renderPropRow(cfGrid, cf.name, () => renderCustomFieldInput(cf, task, project, plugin, rerender))
+      const row = renderPropRow(cfGrid, cf.name, () => renderCustomFieldInput(cf, task, project, plugin, rerender))
+      if (needsWholeRow(task.customFields[cf.id])) row.addClass('pm-prop-row--wide')
     }
   }
 }

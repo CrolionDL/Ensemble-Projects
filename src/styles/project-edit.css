@@ -214,10 +214,16 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 .pm-rule-input input {
-  width: 220px;
-  max-width: 100%;
+  flex: 0 1 220px;
+  width: 0;
+  min-width: 48px;
+}
+.pm-rule-input .pm-icon-btn {
+  flex-shrink: 0;
 }
 .pm-rule-error:empty {
   display: none;

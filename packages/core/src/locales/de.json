@@ -289,7 +289,6 @@
   "header.sortCount": "{count} von {max}",
   "header.storedInNote": "Wird in der Notiz „{name}“ gespeichert.",
   "header.storedInSettings": "Wird in den Einstellungen der Erweiterung in diesem Vault gespeichert.",
-  "header.switchProject": "Projekt wechseln",
   "header.taskCount.one": "{count} Aufgabe",
   "header.taskCount.other": "{count} Aufgaben",
   "header.unsaved": "Ungespeicherte Änderungen: {changes}",

@@ -6,8 +6,10 @@
 
 .pm-bulk-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 6px 12px;
   margin: 0 16px 6px;
   background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-secondary));
@@ -28,6 +30,7 @@
 }
 .pm-bulk-bar-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -40,6 +43,7 @@
   font-weight: 600;
   color: var(--interactive-accent);
   padding-right: 4px;
+  white-space: nowrap;
 }
 
 /* Core paints the box itself; this only keeps it aligned in a flex row. */
@@ -47,11 +51,13 @@
   margin: 0;
   flex-shrink: 0;
 }
-input.pm-checkbox:indeterminate {
+input.pm-checkbox:indeterminate,
+.pm-table input[type='checkbox']:indeterminate {
   background-color: var(--interactive-accent);
   border-color: var(--interactive-accent);
 }
-input.pm-checkbox:indeterminate::after {
+input.pm-checkbox:indeterminate::after,
+.pm-table input[type='checkbox']:indeterminate::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -120,6 +126,8 @@ button.pm-chip-btn--active:hover {
 .pm-table-wrapper {
   flex: 1;
   overflow: auto;
+  /* The rows above are swapped for a spacer while scrolling; the table keeps its own place. */
+  overflow-anchor: none;
 }
 
 .pm-table {
@@ -254,24 +262,63 @@ button.pm-chip-btn--active:hover {
   vertical-align: middle;
   min-width: 180px;
 }
+.pm-table-cell-title--fold {
+  --pm-tree-start: 4px;
+  padding-left: calc((var(--depth, 0) + 1) * var(--pm-tree-indent) + var(--pm-tree-start) + 4px);
+  min-width: calc(240px + var(--depth, 0) * var(--pm-tree-indent));
+}
+/* The toggle has the last indent to itself, right over the line down to the subtasks. */
+.pm-table-fold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--depth, 0) * var(--pm-tree-indent) + var(--pm-tree-start));
+  width: var(--pm-tree-indent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pm-table-fold .pm-collapse-toggle {
+  width: 20px;
+}
+.pm-table-cell-title--fold > .pm-icon-btn {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  background: var(--background-primary);
+}
+/* The same diamonds as in the timeline and on the overview. */
+.pm-table-milestone {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--color-purple);
+  transform: rotate(45deg);
+}
+.pm-table-milestone--key {
+  width: 6px;
+  height: 6px;
+  outline: 1px solid var(--color-purple);
+  outline-offset: 1.5px;
+}
 /* The cell stays a real table cell, so a row made taller by another column still centers
    the title. The title and its badges are this flex row inside it. */
 .pm-table-title-inner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  align-content: center;
+  gap: 2px 8px;
   min-height: 28px;
 }
-.pm-table-title-inner > .pm-chip,
-.pm-table-title-inner > .pm-icon-btn {
-  flex-shrink: 0;
+.pm-table-cell-title--leaf .pm-table-title-inner,
+.pm-table-row--group:not(.pm-table-heading-row) .pm-table-title-inner,
+.pm-table-row--nested .pm-table-title-inner {
+  flex-wrap: wrap;
 }
-/* With tags below it the title is no longer the middle of the cell, so the cell is laid out
-   from the top and the connector meets the title line: 3px padding and half of its 28px. */
-.pm-table-cell-title--tagged {
-  --pm-tree-elbow: 17px;
-  padding-bottom: 8px;
-  vertical-align: top;
+.pm-table-title-inner > .pm-chip {
+  flex-shrink: 0;
 }
 
 /* One span per indent column; the deepest is the elbow into this row's title. */
@@ -279,7 +326,7 @@ button.pm-chip-btn--active:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--level) * var(--pm-tree-indent));
+  left: calc(var(--level) * var(--pm-tree-indent) + var(--pm-tree-start, 0px));
   width: var(--pm-tree-indent);
   pointer-events: none;
 }
@@ -305,6 +352,14 @@ button.pm-chip-btn--active:hover {
   height: 1px;
   background: var(--background-modifier-border);
 }
+/* No toggle in between, so the line reaches the name. */
+.pm-table-cell-title--leaf .pm-tree-guide--elbow::after {
+  width: calc(var(--pm-tree-indent) * 1.5);
+}
+/* Up to the diamond, not through it. */
+.pm-table-cell-title--leaf.pm-table-cell-title--milestone .pm-tree-guide--elbow::after {
+  width: calc(var(--pm-tree-indent) / 2);
+}
 .pm-table-cell-select {
   width: 32px;
   text-align: center;
@@ -321,7 +376,8 @@ button.pm-chip-btn--active:hover {
   pointer-events: none;
 }
 .pm-table-row:hover .pm-table-cell-select input[type='checkbox'],
-.pm-table-row .pm-table-cell-select input[type='checkbox']:checked {
+.pm-table-row .pm-table-cell-select input[type='checkbox']:checked,
+.pm-table-row .pm-table-cell-select input[type='checkbox']:indeterminate {
   opacity: 1;
   pointer-events: auto;
 }
@@ -375,7 +431,7 @@ button.pm-chip-btn--active:hover {
   font-weight: 400;
 }
 
-/* Quieter than the title they belong to: a soft fill rather than an outlined box. */
+/* Quieter than the status beside them: a soft fill rather than an outlined box. */
 .pm-table-tags {
   display: flex;
   gap: 4px;
@@ -384,7 +440,13 @@ button.pm-chip-btn--active:hover {
 .pm-table-tags .pm-chip--tag {
   padding: 0 6px;
   border-color: transparent;
+  max-width: 100%;
   background: var(--background-modifier-hover);
+}
+/* Sideways only: the label's box is trimmed to its letters, which would lose their edges. */
+.pm-table-tags .pm-chip--tag > :last-child {
+  overflow-x: clip;
+  text-overflow: ellipsis;
 }
 
 /* One long value must not stretch its row away from the others. */

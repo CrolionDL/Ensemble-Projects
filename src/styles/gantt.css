@@ -81,10 +81,27 @@
 }
 
 .pm-gantt-label-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+.pm-gantt-label-dot--milestone {
+  width: 10px;
+  height: 10px;
+  margin: 0 1px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+/* The groove the key ones have among the bars. */
+.pm-gantt-label-dot--key {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  box-shadow:
+    inset 0 0 0 1.5px var(--pm-dot-color, currentColor),
+    inset 0 0 0 3px var(--background-primary);
 }
 
 .pm-gantt-label-title {
@@ -103,6 +120,9 @@
 .pm-gantt-group-row {
   background: var(--background-secondary);
   cursor: pointer;
+}
+.pm-gantt-group-row .pm-project-heading-count {
+  margin-left: auto;
 }
 .pm-gantt-group-band {
   fill: var(--background-secondary);

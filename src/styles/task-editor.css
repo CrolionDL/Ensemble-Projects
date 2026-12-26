@@ -242,6 +242,10 @@ button.pm-prop-add {
   font-size: 11.5px;
   color: var(--text-faint);
 }
+/* No room for one next to the title. It is on the page of the task itself. */
+.pm-prop-column .pm-dep-id {
+  display: none;
+}
 .pm-dep-title {
   flex: 1 0 60%;
   min-width: 0;
@@ -620,6 +624,12 @@ button.pm-icon-trigger {
   .pm-te-view .pm-te-props .pm-prop-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .pm-te-view .pm-prop-column {
+    display: contents;
+  }
+  .pm-te-view .pm-prop-column > .pm-prop-row--link {
+    order: 1;
+  }
 }
 .pm-te-title-wrap {
   margin-bottom: 10px;
@@ -700,6 +710,18 @@ button.pm-icon-trigger {
 .pm-prop-grid .pm-prop-value {
   min-height: 28px;
 }
+.pm-prop-column {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pm-prop-grid:not(.pm-prop-grid--columns) {
+  grid-auto-flow: row dense;
+}
+.pm-prop-grid + .pm-prop-grid {
+  margin-top: 2px;
+}
 .pm-prop-row--wide {
   grid-column: 1 / -1;
 }
@@ -716,6 +738,13 @@ button.pm-icon-trigger {
   .pm-prop-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .pm-prop-column {
+    display: contents;
+  }
+  /* One column: what a task is tied to comes after what it is. */
+  .pm-prop-column > .pm-prop-row--link {
+    order: 1;
+  }
 }
 
 .pm-prop-inline:focus-visible,
@@ -723,4 +752,47 @@ button.pm-icon-trigger {
 .pm-pop-item:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: -1px;
+}
+
+/* Obsidian's menus, wearing the popover's looks. */
+.menu.pm-menu {
+  min-width: 180px;
+  padding: 5px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+}
+.menu.pm-menu .menu-scroll {
+  padding: 0;
+}
+.menu.pm-menu .menu-item {
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: var(--radius-s);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+}
+.menu.pm-menu .menu-item-icon {
+  color: var(--text-muted);
+  --icon-size: 14px;
+}
+.menu.pm-menu .menu-item.selected:not(.is-label, .is-disabled) {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.menu.pm-menu .menu-item.is-warning,
+.menu.pm-menu .menu-item.is-warning .menu-item-icon,
+.menu.pm-menu .menu-item.is-warning.selected:not(.is-label, .is-disabled) {
+  color: var(--color-red);
+}
+.menu.pm-menu .menu-item.is-disabled {
+  color: var(--text-faint);
+}
+.menu.pm-menu .menu-item-icon.mod-checked {
+  color: var(--interactive-accent);
+}
+.menu.pm-menu .menu-separator {
+  margin: 4px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
 }

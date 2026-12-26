@@ -305,7 +305,6 @@
   "header.sortCount": "{count} din {max}",
   "header.storedInNote": "Se păstrează în nota „{name}”.",
   "header.storedInSettings": "Se păstrează în setările modulului din acest seif.",
-  "header.switchProject": "Schimbă proiectul",
   "header.taskCount.few": "{count} sarcini",
   "header.taskCount.one": "{count} sarcină",
   "header.taskCount.other": "{count} de sarcini",

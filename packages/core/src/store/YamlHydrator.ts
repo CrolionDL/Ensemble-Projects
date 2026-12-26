@@ -153,6 +153,7 @@ export function hydrateSort(record: Record<string, unknown>): SortRule[] {
 export function hydrateGroup(raw: unknown): GroupState {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const group: GroupState = typeof r.field === 'string' && r.field ? { field: r.field } : makeDefaultGroup()
+  if (typeof r.table === 'string' && r.table) group.table = r.table
   if (r.hideEmpty === true) group.hideEmpty = true
   if (r.columns && typeof r.columns === 'object') {
     const columns: Record<string, GroupColumns> = {}
@@ -180,6 +181,7 @@ export function hydrateFields(raw: unknown): ViewFields {
     const e = entry as Record<string, unknown>
     if (!Array.isArray(e.visible)) continue
     const list: FieldList = { visible: e.visible.filter((id): id is string => typeof id === 'string') }
+    if (e.knowsTags === true) list.knowsTags = true
     if (e.widths && typeof e.widths === 'object') {
       const widths = Object.entries(e.widths as Record<string, unknown>).filter(
         (pair): pair is [string, number] => typeof pair[1] === 'number' && Number.isFinite(pair[1]) && pair[1] > 0
@@ -343,6 +345,7 @@ export function hydrateProjectConfig(raw: unknown): ProjectConfig | undefined {
   }
   if (typeof r.autoSchedule === 'boolean') config.autoSchedule = r.autoSchedule
   if (typeof r.pullForwardOnEarlyFinish === 'boolean') config.pullForwardOnEarlyFinish = r.pullForwardOnEarlyFinish
+  if (typeof r.sameDayDependencies === 'boolean') config.sameDayDependencies = r.sameDayDependencies
   if (typeof r.autoArchiveDays === 'number' && Number.isFinite(r.autoArchiveDays) && r.autoArchiveDays >= 0) {
     config.autoArchiveDays = Math.floor(r.autoArchiveDays)
   }

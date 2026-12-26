@@ -177,6 +177,12 @@
     transform 0.15s,
     filter 0.15s;
 }
+.pm-gantt-milestone-groove {
+  fill: none;
+  stroke: var(--background-primary);
+  stroke-width: 1.5px;
+  pointer-events: none;
+}
 .pm-gantt-milestone:hover {
   filter: brightness(1.2);
 }

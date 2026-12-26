@@ -14,15 +14,15 @@ import {
   totalLoggedHours,
   viewFieldLabel
 } from '@dotpm/core'
-import { ProjectHeadingRow, groupTableRows } from '../composites/ProjectHeadingRow'
+import { ProjectHeadingRow } from '../composites/ProjectHeadingRow'
 import { TaskRow } from '../composites/TaskRow'
 import { AssigneesCell } from '../composites/cells/AssigneesCell'
 import { CustomFieldCell, type CustomFieldValue } from '../composites/cells/CustomFieldCell'
 import { DueDateCell } from '../composites/cells/DueDateCell'
-import { ExpandCell } from '../composites/cells/ExpandCell'
 import { PriorityCell } from '../composites/cells/PriorityCell'
 import { ProgressCell } from '../composites/cells/ProgressCell'
 import { StatusCell } from '../composites/cells/StatusCell'
+import { TagsCell } from '../composites/cells/TagsCell'
 import { TimeCell } from '../composites/cells/TimeCell'
 import { TitleCell } from '../composites/cells/TitleCell'
 import { childTreeGuides } from '../composites/treeGuides'
@@ -32,6 +32,7 @@ import {
   customFieldColumns,
   fieldCatalogOf,
   filterContextOf,
+  filterSetupOf,
   mergedConfig,
   personOf,
   projectOf,
@@ -39,6 +40,7 @@ import {
   type ViewModel
 } from './model'
 import { compareTasks } from './tableSort'
+import { headTableRows, tableGroupField } from './tableGroups'
 
 interface TreeRow extends FlatTask {
   guides: boolean[]
@@ -110,7 +112,6 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
   const table = wrapper.createEl('table', { cls: 'pm-table' })
   const hrow = table.createEl('thead').createEl('tr')
 
-  hrow.createEl('th', { cls: 'pm-table-cell-expand' })
   for (const id of columns) {
     const th = hrow.createEl('th', { text: viewFieldLabel(id, customFields) })
     const width = columnWidth(model.fields, id)
@@ -136,9 +137,11 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
     progress: project.progress ?? null
   }))
   const projectIdOf = (taskId: string): string | undefined => projectOf(model, taskId)?.id
-  for (const flat of groupTableRows(tableRows(model), groups, projectIdOf, new Set())) {
+  const setup = filterSetupOf(model)
+  const by = tableGroupField(setup, model.group)
+  for (const flat of headTableRows(tableRows(model), by, setup, groups, projectIdOf, new Set())) {
     if ('group' in flat) {
-      new ProjectHeadingRow(tbody, { heading: flat, columns, selectable: false })
+      new ProjectHeadingRow(tbody, { heading: flat, columns })
       continue
     }
     const { task, depth } = flat
@@ -155,7 +158,6 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
       startsGroup: flat.startsGroup,
       onRowClick: noop
     })
-    new ExpandCell(row, { hasSubtasks: task.subtasks.length > 0, collapsed: false, onToggle: noop })
     for (const id of columns) {
       switch (id) {
         case 'title':
@@ -164,7 +166,7 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
             treeGuides: model.settings.showSubtreeConnections ? flat.guides : null,
             isLastChild: flat.isLastChild,
             nested: !flat.startsGroup,
-            showTagColors: model.settings.showTagColors,
+            fold: task.subtasks.length ? { collapsed: false, onToggle: noop } : undefined,
             onTitleClick: noop,
             onTitleSave: noSave,
             onAddSubtask: noop
@@ -180,6 +182,9 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
             priorityIcons: model.settings.priorityIcons,
             onChange: noop
           })
+          break
+        case 'tags':
+          new TagsCell(row, task.tags, model.settings.showTagColors)
           break
         case 'assignees':
           new AssigneesCell(

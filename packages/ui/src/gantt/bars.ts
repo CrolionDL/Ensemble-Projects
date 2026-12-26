@@ -1,4 +1,5 @@
 import {
+  isKeyMilestone,
   type CustomFieldDef,
   type PriorityConfig,
   type StatusConfig,
@@ -185,6 +186,13 @@ export function drawTaskBar(
 
 const MILESTONE_SIZE = (): number => scaled(12)
 
+/** The mark before a name in the list: the status color, in the shape the task has among the bars. */
+export function labelDotClass(task: Task): string {
+  if (task.type !== 'milestone') return 'pm-gantt-label-dot'
+  const key = isKeyMilestone(task) ? ' pm-gantt-label-dot--key' : ''
+  return `pm-gantt-label-dot pm-gantt-label-dot--milestone${key}`
+}
+
 /** Where a task's bar or diamond begins and ends, null without dates. Arrows and link dots sit on these edges. */
 export function barSpan(canvas: GanttCanvas, task: Task): { left: number; right: number } | null {
   const start = parsePlainDate(task.start)
@@ -212,15 +220,24 @@ export function drawMilestoneDiamond(
   if (!span) return null
   const cx = (span.left + span.right) / 2
   const cy = HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2
+  const points = (size: number): string => `${cx},${cy - size} ${cx + size},${cy} ${cx},${cy + size} ${cx - size},${cy}`
   const size = MILESTONE_SIZE()
   const diamond = svgEl('polygon', {
-    points: `${cx},${cy - size} ${cx + size},${cy} ${cx},${cy + size} ${cx - size},${cy}`,
+    points: points(size),
     fill: color,
-    opacity: 0.8,
     class: 'pm-gantt-milestone',
     cursor: 'pointer'
   })
   g.appendChild(diamond)
+  // A groove rather than a ring around it, so that both kinds are one size to see and to click.
+  if (isKeyMilestone(task)) {
+    g.appendChild(
+      svgEl('polygon', {
+        points: points(size - scaled(4)),
+        class: 'pm-gantt-milestone-groove'
+      })
+    )
+  }
   const tooltip = svgEl('title', {})
   tooltip.textContent = [
     t('gantt.milestoneTitle', { title: task.title }),

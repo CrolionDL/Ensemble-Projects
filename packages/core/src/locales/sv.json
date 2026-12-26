@@ -289,7 +289,6 @@
   "header.sortCount": "{count} av {max}",
   "header.storedInNote": "Sparas i anteckningen för {name}.",
   "header.storedInSettings": "Sparas i tilläggets inställningar i det här valvet.",
-  "header.switchProject": "Byt projekt",
   "header.taskCount.one": "{count} uppgift",
   "header.taskCount.other": "{count} uppgifter",
   "header.unsaved": "Osparade ändringar: {changes}",

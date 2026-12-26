@@ -522,20 +522,21 @@ describe('ProjectStore pull-forward on early finish', () => {
   it('keeps a project-level override across a reload', async () => {
     const { store, vault, app } = newStore()
     const project = await store.createProject('Override', 'Projects')
-    project.config = { pullForwardOnEarlyFinish: true }
+    project.config = { pullForwardOnEarlyFinish: true, sameDayDependencies: false }
     await store.saveProject(project)
 
     const file = vault.getAbstractFileByPath(project.filePath)
     if (!(file instanceof TFile)) throw new Error('project file missing')
     const reloaded = expectDefined(await new ProjectStore(app, () => SETTINGS).loadProject(file))
     expect(reloaded.config?.pullForwardOnEarlyFinish).toBe(true)
+    expect(reloaded.config?.sameDayDependencies).toBe(false)
   })
 
   it('pushes the dependent back out when the blocker is reopened', async () => {
     const { store, project, blocked } = await chain(true)
     const blocker = expectDefined(flattenTasks(project.tasks).find((f) => f.task.title === 'Blocker')).task
     await store.updateTask(project, blocker.id, { status: 'todo' })
-    expect(blocked.start).toBe(addDays(BLOCKER_DUE, 1))
+    expect(blocked.start).toBe(BLOCKER_DUE)
   })
 })
 
@@ -1550,9 +1551,27 @@ describe('ProjectStore cross-project scheduling', () => {
     await store.updateTask(upstream, a.id, { start: '2026-07-08', due: '2026-07-10' })
     expect(await store.scheduleAfterChange(upstream, a.id)).toBe(2)
 
-    expect(expectDefined(findTask(middle.tasks, b.id)).start).toBe('2026-07-11')
-    expect(expectDefined(findTask(middle.tasks, b.id)).due).toBe('2026-07-12')
-    expect(expectDefined(findTask(downstream.tasks, c.id)).start).toBe('2026-07-13')
+    expect(expectDefined(findTask(middle.tasks, b.id)).start).toBe('2026-07-10')
+    expect(expectDefined(findTask(middle.tasks, b.id)).due).toBe('2026-07-11')
+    expect(expectDefined(findTask(downstream.tasks, c.id)).start).toBe('2026-07-11')
+  })
+
+  it("lets a milestone share its predecessor's day unless the project says the next one", async () => {
+    const { store, index } = newIndexedStore()
+    const project = await store.createProject('Gate', 'Projects')
+    const a = await addNamed(store, project, 'Review')
+    const m = await addNamed(store, project, 'Approved')
+    await store.updateTask(project, a.id, { start: '2026-07-01', due: '2026-07-10' })
+    await store.updateTask(project, m.id, { type: 'milestone', start: '', due: '2026-07-10', dependencies: [a.id] })
+    index.build()
+    const dueOf = (): string => expectDefined(findTask(project.tasks, m.id)).due
+
+    await store.scheduleAfterChange(project, a.id)
+    expect(dueOf()).toBe('2026-07-10')
+
+    project.config = { sameDayDependencies: false }
+    await store.scheduleAfterChange(project, a.id)
+    expect(dueOf()).toBe('2026-07-11')
   })
 
   it('leaves a project that turns auto-scheduling off alone but keeps following the chain', async () => {
@@ -1574,7 +1593,7 @@ describe('ProjectStore cross-project scheduling', () => {
     await store.scheduleAfterChange(upstream, a.id)
 
     expect(expectDefined(findTask(frozen.tasks, b.id)).start).toBe('2026-07-04')
-    expect(expectDefined(findTask(downstream.tasks, c.id)).start).toBe('2026-07-11')
+    expect(expectDefined(findTask(downstream.tasks, c.id)).start).toBe('2026-07-10')
   })
 
   it('pulls a dependent forward when the blocker finished early under another palette', async () => {

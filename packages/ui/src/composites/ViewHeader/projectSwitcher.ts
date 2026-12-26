@@ -1,4 +1,4 @@
-import { createButton } from '#platform'
+import { createButton, setTooltip } from '#platform'
 import { Checkbox } from '#primitives/Checkbox'
 import { ChipButton } from '#primitives/ChipButton'
 import { CollapseToggle } from '#primitives/CollapseToggle'
@@ -156,6 +156,10 @@ export function renderProjectSwitcherPanel(
     } else {
       line.createSpan('pm-switcher-gap')
     }
+    const only = (): void => {
+      if (project.path !== props.current) props.onPick(project.path)
+      end()
+    }
     const row = renderOptionRow(line, {
       label: project.title,
       icon: project.icon,
@@ -163,15 +167,20 @@ export function renderProjectSwitcherPanel(
       note: kids.length && !isOpen ? `+${branch(project.path).length - 1}` : String(project.taskCount),
       selected: project.path === props.current,
       onPick: (e) => {
-        if (e.ctrlKey || e.metaKey) {
-          toggle(project.path)
-          return
-        }
-        if (project.path !== props.current) props.onPick(project.path)
-        end()
+        if (e.ctrlKey || e.metaKey) toggle(project.path)
+        else only()
       }
     })
     row.addClass('pm-switcher-row')
+    const onlyLabel = t('header.onlyProject', { title: project.title })
+    setTooltip(row, onlyLabel)
+    // The row does the same, which the button is there to say.
+    new ChipButton(line)
+      .setVariant('outline')
+      .setLabel(t('header.only'))
+      .setAriaLabel(onlyLabel)
+      .onClick(only)
+      .el.addClass('pm-switcher-only')
     if (!isOpen) return
     for (const child of kids) renderRow(child, depth + 1, true)
   }

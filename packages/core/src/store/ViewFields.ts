@@ -8,7 +8,7 @@ import { t } from '../i18n'
  * `subtasks` puts each subtask on a card of its own. A table heads each project's rows instead.
  */
 const BUILT_IN: Record<ViewMode, string[]> = {
-  table: ['title', 'status', 'priority', 'assignees', 'due', 'progress', 'time'],
+  table: ['title', 'status', 'priority', 'tags', 'assignees', 'due', 'progress', 'time'],
   kanban: ['priority', 'description', 'time', 'tags', 'progress', 'project', 'assignees', 'due', 'subtasks'],
   gantt: ['title', 'assignees', 'progress', 'dates', 'status', 'priority']
 }
@@ -25,6 +25,7 @@ const CUSTOM_SHOWN_BY_DEFAULT: Record<ViewMode, boolean> = { table: true, kanban
 export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
   status: 130,
   priority: 110,
+  tags: 140,
   assignees: 140,
   due: 110,
   progress: 120,
@@ -61,7 +62,11 @@ export function isLockedField(mode: ViewMode, id: string): boolean {
 export function shownFields(fields: ViewFields, mode: ViewMode, catalog: FieldCatalog): string[] {
   const available = availableFields(mode, catalog)
   const stored = fields[mode]?.visible
-  const list = stored ? stored.filter((id) => available.includes(id)) : defaultFields(mode, catalog)
+  let list = stored ? stored.filter((id) => available.includes(id)) : defaultFields(mode, catalog)
+  // Tags used to sit under the title whatever the list said, so an older one still shows them.
+  if (stored && mode === 'table' && !fields.table?.knowsTags && !list.includes('tags')) {
+    list = withFieldShown(list, 'tags', available)
+  }
   const locked = available.filter((id) => isLockedField(mode, id))
   return [...locked, ...list.filter((id) => !locked.includes(id))]
 }
@@ -92,6 +97,7 @@ export function tidyFields(fields: ViewFields, catalog: FieldCatalog): void {
   for (const mode of Object.keys(fields) as ViewMode[]) {
     const list = fields[mode] as FieldList
     if (list.widths && !Object.keys(list.widths).length) delete list.widths
+    if (mode === 'table') list.knowsTags = true
     const shown = shownFields(fields, mode, catalog)
     const defaults = shownFields({}, mode, catalog)
     const isDefault = shown.length === defaults.length && shown.every((id, i) => id === defaults[i])

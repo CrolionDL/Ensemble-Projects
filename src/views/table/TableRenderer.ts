@@ -21,11 +21,24 @@ import {
   t
 } from '@dotpm/core'
 import { personKeyer, type ProjectScope } from '#store'
-import { type ProjectHeading, renderAddButton, childTreeGuides, compareTasks, groupTableRows } from '@dotpm/ui'
+import {
+  type FilterSetup,
+  type TableHeading,
+  renderAddButton,
+  childTreeGuides,
+  compareTasks,
+  headTableRows
+} from '@dotpm/ui'
 import { openTaskModal } from '#ui/ModalFactory'
 import { openAddTask } from '../addTask'
 import { projectGroups } from '../projectGroups'
-import { renderHeadingRow, renderTaskRow, updateSelectedRow, updateSelectAllCheckbox } from './TableRow'
+import {
+  renderHeadingRow,
+  renderTaskRow,
+  updateSelectedRow,
+  updateHeadingCheckboxes,
+  updateSelectAllCheckbox
+} from './TableRow'
 
 /** A display row plus what the tree connectors need to know about its siblings. */
 export interface TableTreeRow extends FlatTask {
@@ -45,9 +58,15 @@ export interface TableState {
   tableBody: HTMLElement | null
   wrapper: HTMLElement | null
   /** Display list after filter/sort/collapse, project headings included. Drives the virtual window and selection. */
-  visibleRows: (TableTreeRow | ProjectHeading)[]
-  /** An estimate until the painted rows are measured. */
+  visibleRows: (TableTreeRow | TableHeading)[]
+  /** What a row not painted yet is taken for: a guess, then the mean of the first ones painted. */
   rowHeight: number
+  /** Each row as tall as it was painted, by task or group. Titles and tags wrap, so no two need be alike. */
+  heights: Map<string, number>
+  /** Where each visible row starts, and the end of the last. Null once a height or a row changed. */
+  offsets: number[] | null
+  /** The width the heights were measured at. */
+  width: number
   calibrating: boolean
   resizeObserver: ResizeObserver | null
   /** Bounds of the rendered window into visibleRows. -1 forces a repaint. */
@@ -70,6 +89,9 @@ export interface TableContext {
   /** The field ids the table shows, in order, and the view's fields their widths come from. */
   columns: string[]
   fields: ViewFields
+  /** What the headings stand for: a field, or `none`. */
+  groupField: string
+  groupSetup: FilterSetup
   state: TableState
   onRefresh: () => Promise<void>
   onSelectionChange: () => void
@@ -82,7 +104,7 @@ export interface TableContext {
 /** A column dragged narrower than this hides instead. */
 const HIDE_BELOW = 24
 /** Matches the title cell's `min-width` in table.css. */
-const TITLE_MIN_WIDTH = 180
+const TITLE_MIN_WIDTH = 240
 
 export function renderTable(ctx: TableContext): void {
   const wrapper = ctx.container.createDiv('pm-table-wrapper')
@@ -108,7 +130,7 @@ export function renderTable(ctx: TableContext): void {
   const selectAllTh = hrow.createEl('th', { cls: 'pm-table-cell-select' })
   const selectAllCb = selectAllTh.createEl('input', { type: 'checkbox', cls: 'pm-select-all-checkbox' })
   selectAllCb.addEventListener('change', () => {
-    const ids = getVisibleTaskIds(ctx.state)
+    const ids = getSelectableIds(ctx.state)
     if (selectAllCb.checked) {
       for (const id of ids) ctx.state.selectedTaskIds.add(id)
     } else {
@@ -118,7 +140,6 @@ export function renderTable(ctx: TableContext): void {
     ctx.onSelectionChange()
   })
 
-  hrow.createEl('th', { cls: 'pm-table-cell-expand' })
   const sortableHeaders: { key: SortKey; th: HTMLElement }[] = []
   const paintSortIndicators = () => {
     for (const { key, th } of sortableHeaders) {
@@ -181,9 +202,10 @@ export function renderTable(ctx: TableContext): void {
 
   ctx.state.resizeObserver?.disconnect()
   ctx.state.resizeObserver = new ResizeObserver(() => {
-    const before = ctx.state.rowHeight
-    calibrateRowHeight(ctx)
-    if (ctx.state.rowHeight !== before) return
+    if (wrapper.clientWidth !== ctx.state.width) {
+      remeasure(ctx)
+      return
+    }
     const { start, end } = computeWindow(ctx.state)
     if (start === ctx.state.windowStart && end === ctx.state.windowEnd) return
     ctx.state.renderWindow?.()
@@ -303,8 +325,10 @@ function fillTableBody(ctx: TableContext): void {
   }
   addWithChildren(null, [])
 
-  const rows = groupTableRows(
+  const rows = headTableRows(
     sorted,
+    ctx.groupField,
+    ctx.groupSetup,
     projectGroups(ctx.plugin, ctx.scope),
     (id) => ctx.scope.projectOf(id)?.id,
     ctx.collapsedIds
@@ -312,6 +336,7 @@ function fillTableBody(ctx: TableContext): void {
   // When filtering, show all matches regardless of collapsed parent. A folded project
   // stays folded: its heading still counts them.
   ctx.state.visibleRows = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
+  ctx.state.offsets = null
   ctx.state.renderWindow = () => renderWindowRows(ctx)
   // The data changed, so repaint even if the window bounds happen to match.
   ctx.state.windowStart = -1
@@ -332,6 +357,31 @@ function padGuides(trail: boolean[], depth: number): boolean[] {
 const ROW_OVERSCAN = 8
 export const ROW_HEIGHT_ESTIMATE = 36
 
+const rowKey = (row: TableTreeRow | TableHeading): string => ('group' in row ? row.group.id : row.task.id)
+
+export function offsetsOf(state: TableState): number[] {
+  if (state.offsets) return state.offsets
+  const offsets = [0]
+  for (const row of state.visibleRows) {
+    offsets.push(offsets[offsets.length - 1] + (state.heights.get(rowKey(row)) ?? state.rowHeight))
+  }
+  state.offsets = offsets
+  return offsets
+}
+
+/** The row at `y` pixels below the header. */
+function rowAt(state: TableState, y: number): number {
+  const offsets = offsetsOf(state)
+  let low = 0
+  let high = Math.max(0, state.visibleRows.length - 1)
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (offsets[middle] <= y) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
 /** The [start, end) slice of visibleRows to render at the current scroll position. */
 function computeWindow(state: TableState): { start: number; end: number } {
   const wrapper = state.wrapper
@@ -341,10 +391,8 @@ function computeWindow(state: TableState): { start: number; end: number } {
   const scrollTop = Math.max(0, wrapper.scrollTop - headerHeight)
   const viewHeight = wrapper.clientHeight || 600
 
-  let start = Math.floor(scrollTop / state.rowHeight) - ROW_OVERSCAN
-  if (start < 0) start = 0
-  let end = Math.ceil((scrollTop + viewHeight) / state.rowHeight) + ROW_OVERSCAN
-  if (end > state.visibleRows.length) end = state.visibleRows.length
+  const start = Math.max(0, rowAt(state, scrollTop) - ROW_OVERSCAN)
+  const end = Math.min(state.visibleRows.length, rowAt(state, scrollTop + viewHeight) + 1 + ROW_OVERSCAN)
   return { start, end }
 }
 
@@ -355,53 +403,95 @@ function renderWindowRows(ctx: TableContext): void {
   if (!tbody) return
 
   const rows = state.visibleRows
-  const colCount = ctx.columns.length + 3
+  const colCount = ctx.columns.length + 2
   const { start, end } = computeWindow(state)
   state.windowStart = start
   state.windowEnd = end
 
   tbody.empty()
-  if (start > 0) spacerRow(tbody, colCount, start * state.rowHeight)
+  const offsets = offsetsOf(state)
+  spacerRow(tbody, colCount, offsets[start])
   for (let i = start; i < end; i++) {
     const row = rows[i]
     if ('group' in row) renderHeadingRow(tbody, row, ctx)
     else renderTaskRow(tbody, row, ctx)
   }
-  if (end < rows.length) spacerRow(tbody, colCount, (rows.length - end) * state.rowHeight)
+  spacerRow(tbody, colCount, offsets[rows.length] - offsets[end])
 
   const addRow = tbody.createEl('tr', { cls: 'pm-table-add-row' })
   const addCell = addRow.createEl('td', { attr: { colspan: String(colCount) } })
   renderAddButton(addCell, t('task.add'), (e) => {
-    openAddTask(ctx.plugin, ctx.scope, { event: e, onSave: () => ctx.onRefresh() })
+    openAddTask(ctx.plugin, ctx.scope, { onSave: () => ctx.onRefresh() })
   })
 
-  calibrateRowHeight(ctx)
+  measureRows(ctx)
 }
 
 /** Fallback font metrics wrap the tags, so rows paint taller until the real font loads. */
 async function remeasureOnceFontsLoad(ctx: TableContext): Promise<void> {
   await activeDocument.fonts.ready
-  if (ctx.state.tableBody?.isConnected) calibrateRowHeight(ctx)
+  if (ctx.state.tableBody?.isConnected) remeasure(ctx)
 }
 
-function calibrateRowHeight(ctx: TableContext): void {
+function remeasure(ctx: TableContext): void {
+  ctx.state.heights.clear()
+  ctx.state.offsets = null
+  renderWindowRows(ctx)
+}
+
+/**
+ * Takes the painted rows' real heights and sizes the spacers by them. The rows above the
+ * window keep the room they had when painted, so scrolling back and forth, or against the
+ * end, asks for the same rows each time instead of trading one guess for another.
+ */
+function measureRows(ctx: TableContext): void {
   const { state } = ctx
-  const tbody = state.tableBody
-  if (state.calibrating || !tbody) return
+  const { tableBody: tbody, wrapper } = state
+  if (!tbody || !wrapper) return
+  state.width = wrapper.clientWidth
 
-  const rows = Array.from(tbody.querySelectorAll<HTMLElement>('tr.pm-table-row'))
-  if (!rows.length) return
-  const measured = rows.reduce((total, row) => total + row.offsetHeight, 0) / rows.length
-  if (measured <= 0 || Math.abs(measured - state.rowHeight) <= 1) return
+  const painted = Array.from(tbody.querySelectorAll<HTMLElement>('tr.pm-table-row'), (row) => ({
+    height: row.getBoundingClientRect().height
+  }))
+  if (!painted.length || painted[0].height <= 0) return
+  const before = offsetsOf(state)
+  const thead = wrapper.querySelector('thead')
+  const top = rowAt(state, wrapper.scrollTop - (thead?.offsetHeight ?? 0))
+  if (!state.heights.size) {
+    state.rowHeight = painted.reduce((total, { height }) => total + height, 0) / painted.length
+    state.offsets = null
+  }
+  for (const [i, { height }] of painted.entries()) {
+    const row = state.visibleRows[state.windowStart + i]
+    // Less than a rule's width is where the window starts, not another height.
+    if (Math.abs((state.heights.get(rowKey(row)) ?? 0) - height) <= 1) continue
+    state.heights.set(rowKey(row), height)
+    state.offsets = null
+  }
+  if (state.offsets) return
 
-  state.rowHeight = measured
+  const after = offsetsOf(state)
+  const spacers = tbody.querySelectorAll<HTMLElement>('.pm-table-spacer')
+  const sizes = [after[state.windowStart], after[after.length - 1] - after[state.windowEnd]]
+  spacers.forEach((spacer, i) => {
+    spacer.toggleClass('pm-hidden', sizes[i] <= 0)
+    spacer.querySelector('td')?.setCssStyles({ height: `${sizes[i]}px` })
+  })
+  // The rows being read stay where they are.
+  const shift = after[top] - before[top]
+  if (Math.abs(shift) >= 1) wrapper.scrollTop += shift
+
+  const { start, end } = computeWindow(state)
+  if (state.calibrating || (start >= state.windowStart && end <= state.windowEnd)) return
   state.calibrating = true
   renderWindowRows(ctx)
   state.calibrating = false
 }
 
+/** Always there, if empty, so that the same rows are ruled off wherever the window starts. */
 function spacerRow(tbody: HTMLElement, colCount: number, height: number): void {
   const tr = tbody.createEl('tr', { cls: 'pm-table-spacer' })
+  tr.toggleClass('pm-hidden', height <= 0)
   const td = tr.createEl('td', { attr: { colspan: String(colCount) } })
   td.setCssStyles({ height: `${height}px` })
 }
@@ -415,6 +505,7 @@ export function updateSelectCheckboxes(state: TableState): void {
     const cb = row.querySelector('.pm-select-checkbox')
     if (cb) (cb as HTMLInputElement).checked = state.selectedTaskIds.has(id)
   }
+  updateHeadingCheckboxes(state)
   updateSelectAllCheckbox(state)
 }
 
@@ -501,6 +592,11 @@ export function handleTableKeyDown(e: KeyboardEvent, ctx: TableContext): void {
 
 export function getVisibleTaskIds(state: TableState): string[] {
   return state.visibleRows.flatMap((row) => ('task' in row ? [row.task.id] : []))
+}
+
+/** What "select all" takes: the listed tasks and those a folded heading stands for. */
+export function getSelectableIds(state: TableState): string[] {
+  return [...new Set(state.visibleRows.flatMap((row) => ('task' in row ? [row.task.id] : row.taskIds)))]
 }
 
 async function deleteTask(id: string, ctx: TableContext): Promise<void> {

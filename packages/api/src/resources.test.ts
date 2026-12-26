@@ -11,6 +11,7 @@ const CONFIG: ResolvedProjectConfig = {
   defaultView: 'table',
   autoSchedule: false,
   pullForwardOnEarlyFinish: false,
+  sameDayDependencies: true,
   autoArchiveDays: 0,
   showSubtreeConnections: true,
   lineBorders: 'none',

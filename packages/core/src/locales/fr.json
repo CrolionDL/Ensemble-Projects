@@ -305,7 +305,6 @@
   "header.sortCount": "{count} sur {max}",
   "header.storedInNote": "Enregistrée dans la note de « {name} ».",
   "header.storedInSettings": "Enregistrée dans les paramètres du module pour ce coffre.",
-  "header.switchProject": "Changer de projet",
   "header.taskCount.many": "{count} tâches",
   "header.taskCount.one": "{count} tâche",
   "header.taskCount.other": "{count} tâches",

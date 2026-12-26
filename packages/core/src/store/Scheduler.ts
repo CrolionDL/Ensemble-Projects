@@ -67,7 +67,7 @@ export function wouldCreateCycle(tasks: Task[], fromId: string, toId: string): b
  *
  * With `pullForward`, a predecessor that finished early counts as ending on its
  * completion date and its dependents move up by the days saved, keeping their existing
- * slack and never starting before the day after a predecessor ends.
+ * slack and never starting before `gap` days after a predecessor ends.
  */
 export function computeSchedule(
   tasks: Task[],
@@ -76,7 +76,9 @@ export function computeSchedule(
   statuses: StatusConfig[] = [],
   pullForward = false,
   /** Predecessors in other projects. They constrain dates here but are never moved. */
-  externals: Task[] = []
+  externals: Task[] = [],
+  /** Days from a predecessor's finish to the first day a dependent may take. 0 lets them share it. */
+  gap = 1
 ): ScheduleResult {
   const externalIds = new Set(externals.map((t) => t.id))
   const flat = [...flattenTasks(tasks).map((ft) => ft.task), ...externals]
@@ -193,7 +195,7 @@ export function computeSchedule(
     }
     if (!latestDue) continue
 
-    const earliestStart = addDays(latestDue, 1)
+    const earliestStart = addDays(latestDue, gap)
     const daysSaved = daysBetween(latestDue, latestPlannedDue)
     const currentStart = startOf.get(id) ?? ''
     const currentDue = dueOf.get(id) ?? ''

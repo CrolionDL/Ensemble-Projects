@@ -291,7 +291,7 @@ describe('plan panels', () => {
     expect(texts('tbody tr').map((text) => text.slice(0, 2))).toEqual(['v2', 'v1'])
     expect(texts('tbody td:last-child')).toEqual(['客户变更', '首次定基线'])
     button('v1', host).click()
-    expect(plugin.openAsMarkdown).toHaveBeenCalledWith(first.path)
+    expect(plugin.openAsMarkdown).toHaveBeenCalledWith(first.path, undefined)
   })
 
   it('names the tasks the baseline lacks', async () => {

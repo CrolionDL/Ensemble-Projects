@@ -1,8 +1,10 @@
 import type { ViewStateResult } from 'obsidian'
 import { ItemView, Menu, Platform, Scope, WorkspaceLeaf } from 'obsidian'
+import { MILESTONE_ICON } from '#ui/icons'
 import type PMPlugin from '#main'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import {
+  type Task,
   type GanttGranularity,
   type NonWorkingDays,
   type Project,
@@ -17,6 +19,7 @@ import {
   shownFields,
   withDefault,
   tidyFields,
+  type CustomFieldDef,
   GANTT_GRANULARITIES,
   bestConditionToDrop,
   countActiveFilters,
@@ -69,7 +72,10 @@ import {
   renderFilterPanel,
   renderGroupPanel,
   renderSortPanel,
+  NO_GROUPS,
   renderBreadcrumb,
+  tableGroupField,
+  tableGroupFields,
   safeAsync,
   SearchBox,
   showMenuBelow,
@@ -97,10 +103,11 @@ import { TableView } from './table/TableView'
 import type { ExportViewState } from '../export/snapshot'
 import { GanttView } from './gantt/GanttView'
 import { KanbanView } from './KanbanView'
-import { openTaskModal } from '#ui/ModalFactory'
 import { NativeHeader, homeCrumb, renderPageHeader, renderUpButton } from '#ui/pageNav'
 import { exportViewAsHtml } from '../export/exportView'
 import { anyCollapsed, setAllCollapsed } from './collapse'
+import { dressMenu, PluginMenu } from '#ui/PluginMenu'
+import { openAddTask } from './addTask'
 
 export const PM_PROJECT_VIEW_TYPE = 'ensemble-project'
 
@@ -235,6 +242,7 @@ export class ProjectView extends ItemView {
 
   onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
     const scope = this.projectScope
     const primary = scope?.primary
     if (!scope || !primary) return
@@ -303,7 +311,7 @@ export class ProjectView extends ItemView {
     root.empty()
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     this.bodyEl = root.createDiv('pm-content')
     this.emptyEl = root.createDiv('pm-filter-empty pm-hidden')
 
@@ -520,6 +528,7 @@ export class ProjectView extends ItemView {
     this.native.mount(header.start, header.end)
     renderUpButton(header.start, this.above(scope))
     this.renderContextSlot(header.context, scope, primary)
+    this.renderScopeButton(header.view, scope, primary)
     this.renderViewSlot(header.view)
     this.renderQuerySlot(header.query)
     this.renderOptionsSlot(header.options, scope)
@@ -548,7 +557,13 @@ export class ProjectView extends ItemView {
     this.filterButton?.setBadge(filters).setActive(filters > 0)
     this.searchBox?.setValue(this.query.text)
     this.header?.tune.setBadge(filters).setActive(isQueryActive(this.query))
-    if (this.groupButton) {
+    if (this.groupButton && this.currentView === 'table') {
+      const { field, label, isDefault } = this.tableGrouping()
+      this.groupButton
+        .setLabel(isDefault ? t('header.group') : label)
+        .setDetail(isDefault && field !== NO_GROUPS ? label : '')
+        .setActive(!isDefault)
+    } else if (this.groupButton) {
       const label = this.groupSummary()
       const hidden = this.boardColumnsNow().filter((column) => column.hidden).length
       this.groupButton
@@ -564,7 +579,7 @@ export class ProjectView extends ItemView {
     }
     this.zoomStepper?.setValue(`${this.zoom}%`, this.zoom <= MIN_ZOOM, this.zoom >= MAX_ZOOM)
     this.daysButton?.setActive(!!this.nonWorkingDays.weekends || !!this.nonWorkingDays.holidays)
-    if (this.sortButton) syncSortButton(this.sortButton, this.sortSummary())
+    if (this.sortButton) syncSortButton(this.sortButton, this.sortSummary(), this.sortsByDefault())
     this.header?.fit()
   }
 
@@ -628,11 +643,9 @@ export class ProjectView extends ItemView {
   }
 
   private renderContextSlot(parent: HTMLElement, scope: ProjectScope, primary: Project): void {
-    const kind = scope.spec.kind
+    const { kind } = scope.spec
     const count = scope.projects.length
     const common = {
-      onSwitch: (anchor: HTMLElement) => this.openSwitcher(anchor, scope, primary),
-      switchLabel: t('header.switchProject'),
       foldLabel: t('header.parentProjects'),
       mode: {
         icon: MODE_ICONS[this.currentView],
@@ -646,9 +659,10 @@ export class ProjectView extends ItemView {
         ...common,
         icon: primary.icon,
         color: primary.color,
-        ancestors: this.above(scope),
+        ancestors: this.above(scope).slice(0, -1),
         title: primary.title,
-        badge: count > 1 ? `+${count - 1}` : undefined
+        onOpen: this.above(scope).at(-1)?.onOpen,
+        openLabel: t('projectChip.open', { title: primary.title })
       })
       return
     }
@@ -666,22 +680,31 @@ export class ProjectView extends ItemView {
     })
   }
 
-  /** The home page, then the parent projects' tasks. A scope of several projects has only the home page above it. */
+  /**
+   * The home page, then the overviews down to the project's own, which these tasks belong to.
+   * A scope of several projects has only the home page above it.
+   */
   private above(scope: ProjectScope): CrumbAncestor[] {
     const { index, router } = this.plugin
     const { spec } = scope
-    const parents = spec.kind === 'project' || spec.kind === 'subtree' ? index.ancestorRefs(spec.path) : []
+    const home = homeCrumb(this.plugin, this.leaf)
+    const own = spec.kind === 'project' || spec.kind === 'subtree' ? scope.primary : null
+    if (!own) return [home]
+    const levels = [
+      ...index.ancestorRefs(own.filePath).map(({ title, path }) => ({ title, path })),
+      { title: own.title, path: own.filePath }
+    ]
     return [
-      homeCrumb(this.plugin, this.leaf),
-      ...parents.map((ref) => ({
-        title: ref.title,
-        onOpen: safeAsync((newTab: boolean) => this.goTo(router.tasksScope(ref.path), newTab))
+      home,
+      ...levels.map(({ title, path }) => ({
+        title,
+        onOpen: safeAsync((newTab: boolean) => router.openProjectOverview(path, newTab ? 'tab' : this.leaf))
       }))
     ]
   }
 
   private showModeMenu(anchor: HTMLElement, scope: ProjectScope, primary: Project): void {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     this.addModeItems(menu, scope, primary)
     showMenuBelow(menu, anchor)
   }
@@ -774,6 +797,26 @@ export class ProjectView extends ItemView {
     return folderOf(projectFolderOf(this.app, projectPath) ?? projectPath)
   }
 
+  /** Whose tasks are listed. It stands before the saved view and the filter, which narrow down what it lets in. */
+  private renderScopeButton(parent: HTMLElement, scope: ProjectScope, primary: Project): void {
+    const { spec } = scope
+    const label = {
+      project: () => t('scope.this'),
+      subtree: () => t('scope.subtree'),
+      picked: () => tn('scope.projectCount', scope.projects.length),
+      folder: () => (spec.kind === 'folder' && spec.path) || t('scope.vault'),
+      vault: () => t('scope.all')
+    }[spec.kind]()
+    const button = new ChipButton(parent)
+      .setIcon(spec.kind === 'project' || spec.kind === 'subtree' ? 'folder-tree' : SCOPE_ICONS[spec.kind])
+      .setLabel(label)
+      .setChevron(true)
+      .setAriaLabel(t('header.scope'))
+      .setTooltip(t('header.scopeTooltip'))
+    button.el.addClass('pm-vh-scope')
+    button.onClick(() => this.openSwitcher(button.el, scope, primary))
+  }
+
   private renderViewSlot(parent: HTMLElement): void {
     this.viewSlot = new SavedViewSlot(parent, {
       onOpen: (anchor) => this.openSavedViews(anchor),
@@ -832,7 +875,7 @@ export class ProjectView extends ItemView {
       sortButton.onClick(() => this.openSort(sortButton.el))
       this.sortButton = sortButton
     }
-    if (this.currentView === 'kanban') {
+    if (this.currentView !== 'gantt') {
       const groupButton = new ChipButton(parent).setIcon('group').setAriaLabel(t('header.group'))
       groupButton.onClick(() => this.openGroup(groupButton.el))
       this.groupButton = groupButton
@@ -884,7 +927,8 @@ export class ProjectView extends ItemView {
       onReset: () => {
         this.sort.splice(0, this.sort.length, ...structuredClone(this.activeView()?.sort ?? makeDefaultSort()))
         sorted()
-      }
+      },
+      tieNote: t('sort.tieNote')
     }
   }
 
@@ -907,9 +951,13 @@ export class ProjectView extends ItemView {
     }
   }
 
-  /** The sort as the header names it, or nothing at the default. */
+  /** The sort as the header names it. */
   private sortSummary(): SortSummary | undefined {
-    return sameValue(this.sort, makeDefaultSort()) ? undefined : summarizeSort(sortFields(), this.sort)
+    return summarizeSort(sortFields(), this.sort)
+  }
+
+  private sortsByDefault(): boolean {
+    return sameValue(this.sort, makeDefaultSort())
   }
 
   /** How many of the mode's default fields are hidden, counted only once the mode's fields were changed. */
@@ -958,11 +1006,11 @@ export class ProjectView extends ItemView {
         onOpen: (anchor) => this.openSort(anchor)
       })
     }
-    if (this.currentView === 'kanban') {
+    if (this.currentView !== 'gantt') {
       query.push({
         icon: 'group',
         label: t('header.group'),
-        state: this.groupSummary(),
+        state: this.currentView === 'table' ? this.tableGrouping().label : this.groupSummary(),
         onOpen: (anchor) => this.openGroup(anchor)
       })
     }
@@ -1025,7 +1073,53 @@ export class ProjectView extends ItemView {
     return boardColumns(setup, this.group, shown)
   }
 
+  /** What the table's headings stand for, as the Group button names it. */
+  private tableGrouping(): { field: string; label: string; isDefault: boolean } {
+    const setup = this.groupSetup()
+    if (!setup) return { field: NO_GROUPS, label: '', isDefault: true }
+    const field = tableGroupField(setup, this.group)
+    return {
+      field,
+      label: this.groupLabel(field, setup.ctx.customFields),
+      isDefault: field === tableGroupField(setup, { field: this.group.field })
+    }
+  }
+
+  private groupLabel(field: string, customFields: CustomFieldDef[]): string {
+    return field === NO_GROUPS ? t('header.groupNone') : filterFieldLabel(field, customFields)
+  }
+
+  private openTableGroup(anchor: HTMLElement): void {
+    const setup = this.groupSetup()
+    if (!setup) return
+    const current = tableGroupField(setup, this.group)
+    const menu = new PluginMenu()
+    const add = (field: string): void => {
+      menu.addItem((item) =>
+        item
+          .setTitle(this.groupLabel(field, setup.ctx.customFields))
+          .setChecked(field === current)
+          .onClick(() => {
+            this.group.table = field
+            // Back at what the view starts with, there is nothing to remember.
+            if (field === tableGroupField(setup, { field: this.group.field })) delete this.group.table
+            this.renderHeader()
+            this.renderCurrentView()
+            void this.persistFilter()
+          })
+      )
+    }
+    add(NO_GROUPS)
+    menu.addSeparator()
+    tableGroupFields(setup).forEach(add)
+    showMenuBelow(menu, anchor)
+  }
+
   private openGroup(anchor: HTMLElement): void {
+    if (this.currentView === 'table') {
+      this.openTableGroup(anchor)
+      return
+    }
     const props = this.groupProps()
     if (props) openGroupPopover(anchor, props)
   }
@@ -1148,8 +1242,8 @@ export class ProjectView extends ItemView {
       menu.addItem((item) =>
         item
           .setTitle(t('projectView.addMilestone'))
-          .setIcon('diamond')
-          .onClick(() => this.addTask(anchor, { type: 'milestone' }))
+          .setIcon(MILESTONE_ICON)
+          .onClick(() => this.addTask({ type: 'milestone' }))
       )
     }
   }
@@ -1206,7 +1300,8 @@ export class ProjectView extends ItemView {
       )
     }
     if (this.currentView !== 'kanban') {
-      const folded = anyCollapsed(this.plugin.settings, scope.projects, this.projectsFold(scope))
+      const field = this.currentView === 'table' ? this.tableGrouping().field : undefined
+      const folded = anyCollapsed(this.plugin.settings, scope.projects, this.projectsFold(scope), field)
       options.push({
         id: 'collapse',
         icon: folded ? 'chevrons-up-down' : 'chevrons-down-up',
@@ -1223,7 +1318,7 @@ export class ProjectView extends ItemView {
   }
 
   private openScaleMenu(anchor: HTMLElement): void {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     for (const granularity of GANTT_GRANULARITIES) {
       menu.addItem((item) =>
         item
@@ -1266,6 +1361,7 @@ export class ProjectView extends ItemView {
 
   /** The table and the timeline head each project's tasks with a row that folds them. */
   private projectsFold(scope: ProjectScope): boolean {
+    if (this.currentView === 'table') return this.tableGrouping().field === 'project'
     return this.currentView !== 'kanban' && scope.isMulti
   }
 
@@ -1341,15 +1437,15 @@ export class ProjectView extends ItemView {
 
   private renderActionsSlot(parent: HTMLElement): void {
     const add = new SplitButton(parent).setIcon('plus').setLabel(t('projectView.addTask'))
-    add.onClick(() => this.addTask(add.el))
+    add.onClick(() => this.addTask())
     if (this.currentView === 'gantt') {
       add.onMenu(t('header.moreToAdd'), (anchor) => {
-        const menu = new Menu()
+        const menu = new PluginMenu()
         menu.addItem((item) =>
           item
             .setTitle(t('projectView.addMilestone'))
-            .setIcon('diamond')
-            .onClick(() => this.addTask(add.el, { type: 'milestone' }))
+            .setIcon(MILESTONE_ICON)
+            .onClick(() => this.addTask({ type: 'milestone' }))
         )
         showMenuBelow(menu, anchor, 'right')
       })
@@ -1483,31 +1579,10 @@ export class ProjectView extends ItemView {
   }
 
   /** With several projects in view, a new task has to say which one it belongs to. */
-  private addTask(anchor: HTMLElement, defaults?: Parameters<typeof openTaskModal>[2]['defaults']): void {
+  private addTask(defaults?: Partial<Task>): void {
     const scope = this.projectScope
-    if (!scope?.primary) return
-    const open = (project: Project): void => {
-      openTaskModal(this.plugin, project, {
-        defaults,
-        onSave: async () => {
-          await this.refreshProject()
-        }
-      })
-    }
-    if (!scope.isMulti) {
-      open(scope.primary)
-      return
-    }
-    const menu = new Menu()
-    for (const project of scope.projects) {
-      menu.addItem((item) =>
-        item
-          .setTitle(project.title)
-          .setIcon('plus')
-          .onClick(() => open(project))
-      )
-    }
-    showMenuBelow(menu, anchor)
+    if (!scope) return
+    openAddTask(this.plugin, scope, { defaults, onSave: () => this.refreshProject() })
   }
 
   private renderCurrentView(): void {
@@ -1547,7 +1622,8 @@ export class ProjectView extends ItemView {
           }),
           this.keyScope,
           fields,
-          () => (phone ? this.handlePhoneTableFields(fields) : this.handleFieldsChange())
+          () => (phone ? this.handlePhoneTableFields(fields) : this.handleFieldsChange()),
+          this.group
         )
         if (savedTableScrollTop !== null) table.setPendingScrollTop(savedTableScrollTop)
         this.subview = table

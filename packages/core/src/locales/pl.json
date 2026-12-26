@@ -321,7 +321,6 @@
   "header.sortCount": "{count} z {max}",
   "header.storedInNote": "Przechowywany w notatce „{name}”.",
   "header.storedInSettings": "Przechowywany w ustawieniach wtyczki w tym sejfie.",
-  "header.switchProject": "Zmień projekt",
   "header.taskCount.few": "{count} zadania",
   "header.taskCount.many": "{count} zadań",
   "header.taskCount.one": "{count} zadanie",

@@ -1,10 +1,10 @@
 import { clickTarget } from '../PMViewRouter'
-import { Menu } from 'obsidian'
 import {
   Chip,
   CollapseToggle,
   IconButton,
   type GanttGroupRow,
+  labelDotClass,
   renderGroupLabel,
   renderStatusDot,
   safeAsync,
@@ -15,7 +15,9 @@ import type PMPlugin from '#main'
 import { type StatusConfig, type Task, t, tn } from '@dotpm/core'
 import type { ProjectScope, TaskRef } from '#store'
 import { openTaskByPath, openTaskModal } from '#ui/ModalFactory'
+import { attachTaskMenu } from '#ui/TaskContextMenu'
 import { toggleCollapsed } from '../collapse'
+import { PluginMenu } from '#ui/PluginMenu'
 
 export interface LabelContext {
   plugin: PMPlugin
@@ -55,6 +57,7 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
   el.style.height = `${ROW_HEIGHT}px`
   el.style.paddingLeft = `${scaled(depth * 18 + 8)}px`
   el.dataset.taskId = task.id
+  attachTaskMenu(el, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 
   el.draggable = true
   el.addEventListener('dragstart', (e: DragEvent) => {
@@ -101,7 +104,7 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
     el.createSpan({ cls: 'pm-gantt-label-spacer' })
   }
 
-  renderStatusDot(el, task.status, ctx.statuses, 'pm-gantt-label-dot')
+  renderStatusDot(el, task.status, ctx.statuses, labelDotClass(task))
 
   const titleEl = el.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
   titleEl.addEventListener('click', () => {
@@ -125,7 +128,7 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
       .setTooltip(elsewhere.map(nameOf).join('\n'))
       .onClick((e) => {
         e.stopPropagation()
-        const menu = new Menu()
+        const menu = new PluginMenu()
         for (const ref of elsewhere) {
           menu.addItem((item) =>
             item

@@ -1,7 +1,8 @@
 import type PMPlugin from '#main'
-import type { ProjectRef } from '#store'
+import type { ProjectRef, TaskRef } from '#store'
 import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import { openTaskByPath } from '#ui/ModalFactory'
+import { attachTaskRefMenu } from '#ui/TaskContextMenu'
 import {
   Temporal,
   dateUrgency,
@@ -13,7 +14,7 @@ import {
   tn,
   today
 } from '@dotpm/core'
-import { type MilestonePoint, renderDueChip, renderMilestoneTimeline, safeAsync } from '@dotpm/ui'
+import { type MilestonePoint, renderDueChip, renderMilestoneTimeline, safeAsync, setTooltip } from '@dotpm/ui'
 
 /** How far ahead "coming up" looks, in days. */
 const LOOKAHEAD_DAYS = 14
@@ -28,6 +29,21 @@ export function renderCard(parent: HTMLElement, title: string, note = '', cls = 
   return card
 }
 
+/** A small, faint dot for a task, a solid diamond for a milestone and a ringed one for a key milestone. */
+function renderTaskMark(parent: HTMLElement, task: TaskRef, color: string): void {
+  const mark = parent.createSpan('pm-attention-dot')
+  mark.style.setProperty('--pm-glyph-color', color)
+  if (task.type !== 'milestone') {
+    mark.addClass('pm-attention-dot--task')
+    return
+  }
+  const key = isKeyMilestone(task)
+  mark.addClass('pm-attention-dot--milestone')
+  mark.toggleClass('pm-attention-dot--key', key)
+  mark.setAttr('role', 'img')
+  setTooltip(mark, t(key ? 'plan.keyMilestone' : 'chip.milestone'))
+}
+
 /** What is late and what is next, each row opening its task. */
 export function renderAttention(parent: HTMLElement, plugin: PMPlugin, refs: ProjectRef[]): void {
   const due = plugin.index.openTasksDue(refs, LOOKAHEAD_DAYS)
@@ -39,9 +55,11 @@ export function renderAttention(parent: HTMLElement, plugin: PMPlugin, refs: Pro
   const now = today().toString()
   for (const { task, project } of due.slice(0, MAX_ROWS)) {
     const row = card.createEl('button', { cls: 'pm-attention-row' })
-    row.createSpan({ cls: 'pm-attention-dot' }).style.setProperty('--pm-glyph-color', project.color)
+    renderTaskMark(row, task, project.color)
+    attachTaskRefMenu(row, plugin, { taskId: task.id, projectPath: project.path })
     const text = row.createSpan('pm-attention-text')
-    text.createSpan({ cls: 'pm-attention-title', text: task.title })
+    const title = text.createSpan({ cls: 'pm-attention-title', text: task.title })
+    title.toggleClass('pm-attention-title--milestone', task.type === 'milestone')
     if (refs.length > 1) text.createSpan({ cls: 'pm-attention-project', text: project.title })
     renderDueChip(row, formatDateShort(task.due), dateUrgency(task.due, task.due < now), 'sm')
     row.addEventListener(
@@ -108,6 +126,7 @@ export function renderMilestones(parent: HTMLElement, plugin: PMPlugin, refs: Pr
       pos: posOf(entry.date),
       state,
       key: isKeyMilestone(entry.task),
+      onOpen: safeAsync(() => openTaskByPath(plugin, entry.task.path)),
       late: entry.days ? tn('plan.daysLate', entry.days) : undefined,
       before: before
         ? t('milestone.predecessorsShort', { done: before.done, total: before.total, percent: before.percent })
@@ -115,5 +134,5 @@ export function renderMilestones(parent: HTMLElement, plugin: PMPlugin, refs: Pr
       tooltip: before ? [predecessorText(before), openPredecessorsText(before)].filter(Boolean).join('\n') : undefined
     }
   })
-  renderMilestoneTimeline(section, points, posOf(now))
+  renderMilestoneTimeline(section, points, posOf(now), formatDateShort(now.toString()))
 }

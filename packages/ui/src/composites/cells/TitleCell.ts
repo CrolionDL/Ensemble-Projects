@@ -1,7 +1,8 @@
-import { type Task, t } from '@dotpm/core'
+import { type Task, isKeyMilestone, t } from '@dotpm/core'
+import { setTooltip } from '#platform'
 import { Chip } from '#primitives/Chip'
+import { CollapseToggle } from '#primitives/CollapseToggle'
 import { IconButton } from '#primitives/IconButton'
-import { renderTagChip } from '../tagChip'
 import { renderTreeGuides } from '../treeGuides'
 import { makeInlineEdit } from './inlineEdit'
 
@@ -12,10 +13,31 @@ export interface TitleCellProps {
   isLastChild: boolean
   /** Shown under its parent, which already says it is a subtask. */
   nested: boolean
-  showTagColors: boolean
+  /** Folds the subtasks. Left out for a task without any. */
+  fold?: { collapsed: boolean; onToggle: () => unknown }
   onTitleClick: () => void
   onTitleSave: (newTitle: string) => Promise<void>
   onAddSubtask: () => void
+}
+
+/** The toggle left of a name, or as much room without one, so that names line up. */
+export function renderFoldSlot(
+  cell: HTMLElement,
+  fold?: { collapsed: boolean; onToggle: () => unknown },
+  subject?: string
+): void {
+  cell.addClass('pm-table-cell-title--fold')
+  const slot = cell.createSpan('pm-table-fold')
+  if (fold) new CollapseToggle(slot, { ...fold, subject })
+}
+
+/** The diamond a milestone has everywhere else, ringed for a key one. */
+function renderMilestoneMark(parent: HTMLElement, task: Task): void {
+  const key = isKeyMilestone(task)
+  const mark = parent.createSpan('pm-table-milestone')
+  mark.toggleClass('pm-table-milestone--key', key)
+  mark.setAttr('role', 'img')
+  setTooltip(mark, t(key ? 'plan.keyMilestone' : 'taskForm.typeMilestone'))
 }
 
 export class TitleCell {
@@ -25,10 +47,17 @@ export class TitleCell {
     const { task } = props
     this.el = parentRow.createEl('td', { cls: 'pm-table-cell-title' })
     renderTreeGuides(this.el, props.treeGuides, props.isLastChild)
-    // The title and its badges are one line; the tags sit on their own line under it, so
-    // they start where the title starts whatever its length.
+    this.el.toggleClass('pm-table-cell-title--leaf', !props.fold)
+    renderFoldSlot(this.el, props.fold)
+    // A badge that doesn't fit beside the title goes under it: the title never gives way.
     const inner = this.el.createDiv('pm-table-title-inner')
 
+    if (task.type === 'milestone') {
+      // In the empty toggle slot, so names stay in line; beside the name when the toggle has it.
+      const slot = this.el.querySelector<HTMLElement>('.pm-table-fold')
+      renderMilestoneMark(props.fold || !slot ? inner : slot, task)
+      this.el.addClass('pm-table-cell-title--milestone')
+    }
     const titleSpan = inner.createSpan({ text: task.title, cls: 'pm-task-title-text' })
     titleSpan.addEventListener('click', () => props.onTitleClick())
     titleSpan.addEventListener('dblclick', (e) => {
@@ -42,7 +71,7 @@ export class TitleCell {
       })
     })
 
-    new IconButton(inner)
+    new IconButton(this.el)
       .setIcon('plus')
       .setTooltip(t('taskMenu.addSubtask'))
       .setRevealOnHover(true)
@@ -51,14 +80,6 @@ export class TitleCell {
         props.onAddSubtask()
       })
 
-    if (task.type === 'milestone') {
-      new Chip(inner)
-        .setLabel(t('chip.milestone'))
-        .setVariant('solid')
-        .setSize('sm')
-        .setColor('var(--color-purple)')
-        .setTooltip(t('taskForm.typeMilestone'))
-    }
     if (task.type === 'subtask' && !props.nested) {
       new Chip(inner)
         .setLabel(t('chip.subtask'))
@@ -82,14 +103,6 @@ export class TitleCell {
         .setSize('sm')
         .setColor('var(--text-muted)')
         .setTooltip(t('common.archived'))
-    }
-
-    if (task.tags.length) {
-      this.el.addClass('pm-table-cell-title--tagged')
-      const tagRow = this.el.createDiv('pm-table-tags')
-      for (const tag of task.tags) {
-        renderTagChip(tagRow, tag, props.showTagColors)
-      }
     }
   }
 }

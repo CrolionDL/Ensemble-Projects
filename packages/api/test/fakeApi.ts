@@ -27,6 +27,7 @@ const CONFIG = {
   defaultView: 'table' as const,
   autoSchedule: false,
   pullForwardOnEarlyFinish: false,
+  sameDayDependencies: true,
   autoArchiveDays: 0,
   showSubtreeConnections: true,
   lineBorders: 'none' as const,

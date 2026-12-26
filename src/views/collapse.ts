@@ -1,4 +1,5 @@
 import { type PMSettings, type Project, flattenTasks } from '@dotpm/core'
+import { VALUE_GROUP } from '@dotpm/ui'
 
 /**
  * Which parents are collapsed is the reader's own state, so it is read from settings at
@@ -22,10 +23,15 @@ export function toggleCollapsed(settings: PMSettings, project: Project, taskId: 
   settings.collapsedTasks[project.filePath] = ids
 }
 
-/** Whether anything is folded. Projects fold only where they head their tasks, so `grouped` says to count them. */
-export function anyCollapsed(settings: PMSettings, projects: Project[], grouped: boolean): boolean {
+/**
+ * Whether anything is folded. Projects fold only where they head their tasks, so `grouped`
+ * says to count them, and `field` names the one whose values do instead.
+ */
+export function anyCollapsed(settings: PMSettings, projects: Project[], grouped: boolean, field?: string): boolean {
   return projects.some((project) =>
-    (settings.collapsedTasks[project.filePath] ?? []).some((id) => grouped || id !== project.id)
+    (settings.collapsedTasks[project.filePath] ?? []).some((id) =>
+      id.startsWith(VALUE_GROUP) ? !!field && id.startsWith(`${VALUE_GROUP}${field}:`) : grouped || id !== project.id
+    )
   )
 }
 

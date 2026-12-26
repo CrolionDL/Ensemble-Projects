@@ -1,5 +1,6 @@
 import { ChipButton } from '#primitives/ChipButton'
 import { IconButton } from '#primitives/IconButton'
+import { createDateInput } from '#primitives/dateInput'
 import { Popover } from '#primitives/Popover'
 import {
   type DateBucket,
@@ -406,11 +407,13 @@ export function renderFilterPanel(
           const row = valueEl.createDiv('pm-filter-pop-range')
           const inputs: HTMLInputElement[] = []
           for (let i = 0; i < count; i++) {
-            const input = row.createEl('input', {
-              type: isDate ? 'date' : 'number',
-              cls: 'pm-pop-field',
-              attr: { placeholder: t('filter.valuePlaceholder') }
-            })
+            const input = isDate
+              ? createDateInput(row, 'pm-pop-field')
+              : row.createEl('input', {
+                  type: 'number',
+                  cls: 'pm-pop-field',
+                  attr: { placeholder: t('filter.valuePlaceholder') }
+                })
             input.value = current[i] === undefined || current[i] === null ? '' : String(current[i])
             inputs.push(input)
             input.addEventListener('change', () => {

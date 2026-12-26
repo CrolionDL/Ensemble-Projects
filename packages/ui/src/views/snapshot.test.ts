@@ -22,6 +22,7 @@ const CONFIG: ResolvedProjectConfig = {
   defaultView: 'table',
   autoSchedule: false,
   pullForwardOnEarlyFinish: false,
+  sameDayDependencies: true,
   autoArchiveDays: 0,
   showSubtreeConnections: true,
   lineBorders: 'none',
@@ -95,7 +96,7 @@ describe('snapshot table', () => {
     const host = document.body.createDiv()
     renderSnapshotTable(host, model())
     const headers = Array.from(host.querySelectorAll('thead th')).map((th) => th.textContent?.trim())
-    expect(headers).toEqual(['', 'Task ↑', 'Status', 'Priority', 'Assignees', 'Due', 'Progress', 'Time', 'Sprint'])
+    expect(headers).toEqual(['Task ↑', 'Status', 'Priority', 'Tags', 'Assignees', 'Due', 'Progress', 'Time', 'Sprint'])
     const rows = Array.from(host.querySelectorAll('tbody tr')).map((tr) => (tr as HTMLElement).dataset.taskId)
     expect(rows).toEqual([undefined, 'm', 'a', 'c', undefined, 'b'])
     const headings = Array.from(host.querySelectorAll('.pm-project-heading-title')).map((el) => el.textContent)
@@ -120,26 +121,39 @@ describe('snapshot table', () => {
     expect(tableRows(view).map((row) => [row.task.id, row.startsGroup])).toEqual([['c', true]])
   })
 
-  it('puts tags on a line of their own below the title', () => {
+  it('gives tags a column of their own', () => {
     const view = model()
     view.projects[0].tasks[0].tags = ['docs']
     const host = document.body.createDiv()
     renderSnapshotTable(host, view)
-    const cell = host.querySelector('tr[data-task-id="a"] .pm-table-cell-title--tagged')
-    expect(cell?.querySelector(':scope > .pm-table-tags')?.textContent).toBe('docs')
-    expect(host.querySelector('tr[data-task-id="b"] .pm-table-cell-title--tagged')).toBeNull()
+    const tagsOf = (id: string) => host.querySelector(`tr[data-task-id="${id}"]`)?.children[3].textContent
+    expect(tagsOf('a')).toBe('docs')
+    expect(tagsOf('b')).toBe('')
+  })
+
+  it('heads the tasks by a value instead, several together and none last', () => {
+    const view = model({ group: { field: 'status', table: 'tag' } })
+    view.projects[0].tasks[0].tags = ['web', 'docs']
+    view.projects[1].tasks[0].tags = ['web']
+    const host = document.body.createDiv()
+    renderSnapshotTable(host, view)
+    const headings = Array.from(host.querySelectorAll('.pm-project-heading-title')).map((el) => el.textContent)
+    expect(headings).toEqual(['web', 'docs, web', 'No Tag'])
+    const plain = document.body.createDiv()
+    renderSnapshotTable(plain, { ...view, group: { field: 'status', table: 'none' } })
+    expect(plain.querySelector('.pm-project-heading-title')).toBeNull()
   })
 
   it('shows the columns the view chose, in its order and at its widths', () => {
     const host = document.body.createDiv()
     renderSnapshotTable(
       host,
-      model({ fields: { table: { visible: ['due', 'cf:sprint', 'title'], widths: { due: 75 } } } })
+      model({ fields: { table: { visible: ['due', 'cf:sprint', 'title'], knowsTags: true, widths: { due: 75 } } } })
     )
     const headers = Array.from(host.querySelectorAll<HTMLElement>('thead th'))
-    expect(headers.map((th) => th.textContent?.trim())).toEqual(['', 'Task ↑', 'Due', 'Sprint'])
-    expect(headers[2].style.width).toBe('75px')
-    expect(host.querySelectorAll('tr[data-task-id="a"] td').length).toBe(4)
+    expect(headers.map((th) => th.textContent?.trim())).toEqual(['Task ↑', 'Due', 'Sprint'])
+    expect(headers[1].style.width).toBe('75px')
+    expect(host.querySelectorAll('tr[data-task-id="a"] td').length).toBe(3)
   })
 
   it('writes date fields the way the due column does', () => {

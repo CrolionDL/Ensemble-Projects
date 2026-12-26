@@ -556,7 +556,7 @@ describe('fields popover', () => {
 
   it('lists the table columns with their widths, the title locked', () => {
     open({})
-    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
+    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Tags', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
     const first = document.body.find('.pm-vis-row')
     expect(first?.find('.pm-vis-lock')).not.toBeNull()
     expect(first?.find('.pm-vis-detail')?.textContent).toBe('fill')
@@ -571,7 +571,7 @@ describe('fields popover', () => {
     expect(document.body.find('.pm-fields-pop .pm-pop-head.pm-pop-section')).not.toBeNull()
     document.body.find('.pm-vis-row.is-hidden')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
     expect(fields.table).toBeUndefined()
-    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
+    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Tags', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
     expect(onChange).toHaveBeenCalledTimes(2)
   })
 
@@ -584,7 +584,7 @@ describe('fields popover', () => {
   })
 
   it('reorders by dragging, hides all and resets widths', () => {
-    const fields: ViewFields = { table: { visible: ['title', 'status', 'due'], widths: { due: 70 } } }
+    const fields: ViewFields = { table: { visible: ['title', 'status', 'due'], knowsTags: true, widths: { due: 70 } } }
     open(fields)
     const rows = document.body.findAll('.pm-vis-row')
     rows[2].dispatchEvent(new Event('dragstart'))
@@ -699,12 +699,12 @@ describe('project fields popover', () => {
 describe('breadcrumb', () => {
   it('opens an ancestor, the switcher and the mode menu', () => {
     const onOpen = vi.fn<(newTab: boolean) => void>()
-    const onSwitch = vi.fn<(anchor: HTMLElement) => void>()
+    const onCurrent = vi.fn<(newTab: boolean) => void>()
     const onMode = vi.fn<(anchor: HTMLElement) => void>()
     const nav = renderBreadcrumb(document.body, {
       ancestors: [{ title: 'Acme', onOpen }],
       title: 'Website',
-      onSwitch,
+      onOpen: onCurrent,
       foldLabel: 'Parent projects',
       mode: { icon: 'table', label: 'Table', tooltip: 'View mode: Table', onOpen: onMode }
     })
@@ -713,7 +713,7 @@ describe('breadcrumb', () => {
       ?.dispatchEvent(new MouseEvent('click', { ctrlKey: true }))
     expect(onOpen).toHaveBeenCalledWith(true)
     nav.querySelector<HTMLButtonElement>('.pm-crumb--current')?.click()
-    expect(onSwitch).toHaveBeenCalled()
+    expect(onCurrent).toHaveBeenCalledWith(false)
     nav.querySelector<HTMLButtonElement>('.pm-crumb--mode')?.click()
     expect(onMode).toHaveBeenCalled()
   })
@@ -747,7 +747,7 @@ describe('breadcrumb', () => {
     expect(current?.find('.pm-crumb-badge')?.textContent).toBe('+1')
   })
 
-  it('leaves a title without a switcher inert', () => {
+  it('leaves a title that leads nowhere inert', () => {
     const nav = renderBreadcrumb(document.body, { ancestors: [], title: 'All projects', foldLabel: '' })
     expect(nav.querySelector<HTMLButtonElement>('.pm-crumb--current')?.disabled).toBe(true)
     expect(nav.find('.pm-crumb-fold')).toBeNull()

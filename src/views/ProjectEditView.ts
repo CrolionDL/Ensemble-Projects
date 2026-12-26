@@ -53,6 +53,7 @@ import { renderPersonPicker } from '#ui/PersonPicker'
 import { renderPriorityListEditor, renderStatusListEditor } from '#ui/PaletteListEditor'
 import { askReplacements } from '#modals/ReplaceOptionModal'
 import { type PaletteKey, type PaletteOption, replaceBeforeRemoving } from '../components/OptionReplacement'
+import { dressMenu } from '#ui/PluginMenu'
 
 export const PM_PROJECT_EDIT_VIEW_TYPE = 'ensemble-project-edit'
 
@@ -96,6 +97,7 @@ export class ProjectEditView extends ItemView {
 
   onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
     const project = this.project
     if (!project) return
     addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['overview', 'tasks', 'note'])
@@ -121,7 +123,7 @@ export class ProjectEditView extends ItemView {
     this.contentEl.empty()
     this.contentEl.addClass('pm-root')
     this.headerEl = this.contentEl.createDiv('pm-vh-mount')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     this.container = this.contentEl.createDiv('pm-edit')
     this.register(
       this.plugin.index.onChange(() => {
@@ -684,7 +686,7 @@ export class ProjectEditView extends ItemView {
     if (this.baselineEl.childElementCount && signature === this.baselineSignature) return
     this.baselineSignature = signature
     this.baselineEl.empty()
-    renderBaselineCard(this.baselineEl, this.plugin, ref)
+    renderBaselineCard(this.baselineEl, this.plugin, ref, this.leaf)
   }
 
   private renderBehavior(project: Project): void {
@@ -725,6 +727,10 @@ export class ProjectEditView extends ItemView {
       Object.entries(priorityIconSetLabels()).map(([value, label]) => ({ value: value as PriorityIconSet, label }))
     )
     row(t('settings.autoSchedule.name'), 'autoSchedule', [
+      { value: true, label: t('common.on') },
+      { value: false, label: t('common.off') }
+    ])
+    row(t('settings.sameDay.name'), 'sameDayDependencies', [
       { value: true, label: t('common.on') },
       { value: false, label: t('common.off') }
     ])

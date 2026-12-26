@@ -289,7 +289,6 @@
   "header.sortCount": "{max}-এর মধ্যে {count}",
   "header.storedInNote": "{name}-এর নোটে রাখা হয়।",
   "header.storedInSettings": "এই ভল্টের প্লাগইন সেটিংসে রাখা হয়।",
-  "header.switchProject": "প্রজেক্ট বদলান",
   "header.taskCount.one": "{count}টি টাস্ক",
   "header.taskCount.other": "{count}টি টাস্ক",
   "header.unsaved": "অসংরক্ষিত পরিবর্তন: {changes}",

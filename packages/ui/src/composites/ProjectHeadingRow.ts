@@ -1,19 +1,24 @@
-import type { FlatTask } from '@dotpm/core'
-import { CollapseToggle } from '#primitives/CollapseToggle'
+import { type FlatTask, t } from '@dotpm/core'
 import { ProgressBar } from '#primitives/ProgressBar'
+import { SelectCell } from './cells/SelectCell'
+import { renderFoldSlot } from './cells/TitleCell'
 import { type ProjectGroup, type ProjectHeading, renderHeadingName, walkGroups } from './projectHeading'
 
+/** A heading and the ids of the tasks it counts. */
+export interface TableHeading extends ProjectHeading {
+  taskIds: string[]
+}
+
 /**
- * Table rows under a heading per project once there are several. Within a project the rows
- * keep the order they came in, and all of them count, the ones a folded parent hides too.
+ * Table rows under their headings, a project's or a value's. Within a group the rows keep the
+ * order they came in, and all of them count, the ones a folded parent hides too.
  */
 export function groupTableRows<R extends FlatTask & { guides: boolean[] }>(
   rows: R[],
   groups: ProjectGroup[],
   projectIdOf: (taskId: string) => string | undefined,
   collapsedIds: ReadonlySet<string>
-): (R | ProjectHeading)[] {
-  if (groups.length < 2) return rows
+): (R | TableHeading)[] {
   const byProject = new Map<string | undefined, R[]>()
   for (const row of rows) {
     const id = projectIdOf(row.task.id)
@@ -21,10 +26,10 @@ export function groupTableRows<R extends FlatTask & { guides: boolean[] }>(
     if (list) list.push(row)
     else byProject.set(id, [row])
   }
-  const out: (R | ProjectHeading)[] = []
+  const out: (R | TableHeading)[] = []
   const tasksOf = (group: ProjectGroup): R[] => byProject.get(group.id) ?? []
-  walkGroups(groups, collapsedIds, tasksOf, (heading) => {
-    out.push(heading)
+  walkGroups(groups, collapsedIds, tasksOf, (heading, under) => {
+    out.push({ ...heading, taskIds: under.map((row) => row.task.id) })
     if (heading.collapsed) return
     const indent = heading.depth + 1
     for (const row of tasksOf(heading.group)) {
@@ -40,32 +45,40 @@ export interface ProjectHeadingRowProps {
   heading: ProjectHeading
   /** The table's columns, in order, title included. */
   columns: string[]
-  /** The table has a checkbox column to leave blank. */
-  selectable: boolean
-  /** Without actions the row only names the project. */
-  actions?: { onToggle: () => unknown; onOpen: (event: MouseEvent) => unknown }
+  /** The checkbox for all of its tasks. Left out in a table without that column. */
+  select?: { checked: boolean; mixed: boolean; onSelect: (checked: boolean) => void }
+  /** Without actions the row only names the group; without `onOpen` there is nothing behind the name. */
+  actions?: { onToggle: () => unknown; onOpen?: (event: MouseEvent) => unknown }
 }
 
-/** A project's heading in the table: the row folds its tasks, its name opens it. */
+/** A heading in the table: the row folds its tasks, a project's name opens it. */
 export class ProjectHeadingRow {
   el: HTMLTableRowElement
 
-  constructor(tbody: HTMLElement, { heading, columns, selectable, actions }: ProjectHeadingRowProps) {
+  constructor(tbody: HTMLElement, { heading, columns, select, actions }: ProjectHeadingRowProps) {
     const { group, depth, collapsed } = heading
     this.el = tbody.createEl('tr', { cls: 'pm-table-row pm-table-row--group pm-table-heading-row' })
-    this.el.dataset.projectId = group.id
+    this.el.dataset.groupId = group.id
     this.el.style.setProperty('--depth', String(depth))
-    if (selectable) this.el.createEl('td', { cls: 'pm-table-cell-select' })
-    const expand = this.el.createEl('td', { cls: 'pm-table-cell-expand' })
+    if (select) {
+      new SelectCell(this.el, {
+        checked: select.checked,
+        mixed: select.mixed,
+        label: t('table.selectGroup', { title: group.title }),
+        onClick: (e) => select.onSelect((e.target as HTMLInputElement).checked)
+      })
+    }
     if (actions) {
       this.el.addClass('pm-table-heading-row--foldable')
-      new CollapseToggle(expand, { collapsed, onToggle: () => {}, subject: group.title })
-      this.el.addEventListener('click', () => actions.onToggle())
+      this.el.addEventListener('click', (e) => {
+        if (!(e.target as HTMLElement).closest('.pm-table-cell-select')) actions.onToggle()
+      })
     }
     for (const column of columns) {
       if (column === 'title') {
-        const inner = this.el.createEl('td', { cls: 'pm-table-cell-title' }).createDiv('pm-table-title-inner')
-        renderHeadingName(inner, heading, actions?.onOpen)
+        const cell = this.el.createEl('td', { cls: 'pm-table-cell-title' })
+        renderFoldSlot(cell, actions && { collapsed, onToggle: () => {} }, group.title)
+        renderHeadingName(cell.createDiv('pm-table-title-inner'), heading, actions?.onOpen)
         continue
       }
       const cell = this.el.createEl('td', { cls: 'pm-table-cell' })

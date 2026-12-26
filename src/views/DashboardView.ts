@@ -1,5 +1,5 @@
 import { clickTarget } from './PMViewRouter'
-import { ItemView, Menu, Scope, WorkspaceLeaf } from 'obsidian'
+import { ItemView, type Menu, Scope, WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
 import {
   type ProjectGroupBy,
@@ -65,6 +65,7 @@ import { openSnapshot } from '#modals/SnapshotModal'
 import { renderHeatmap } from './heatmap'
 import { renderPlanRows, renderPlanStrip } from './planPanels'
 import { projectListItems, renderProjectTable, type ProjectListContext } from './ProjectListRenderer'
+import { dressMenu, PluginMenu } from '#ui/PluginMenu'
 
 export const PM_DASHBOARD_VIEW_TYPE = 'ensemble-dashboard'
 
@@ -140,13 +141,18 @@ export class DashboardView extends ItemView {
     if (typeof scroll === 'number') this.bodyEl.scrollTop = scroll
   }
 
+  onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source)
+    if (source === 'more-options') dressMenu(menu)
+  }
+
   onOpen(): Promise<void> {
     this.containerEl.addClass('pm-view')
     const root = this.contentEl
     root.empty()
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
-    this.native = new NativeHeader(this)
+    this.native = new NativeHeader(this, this.plugin)
     this.bodyEl = root.createDiv('pm-content pm-project-list-container')
     // An untouched list opens with the starred view.
     const starred = this.plugin.settings.projectListViews.find((view) => view.isDefault)
@@ -405,7 +411,7 @@ export class DashboardView extends ItemView {
   }
 
   private openGroupMenu(anchor: HTMLElement): void {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     for (const option of ['none', 'folder', 'tag'] as const) {
       menu.addItem((item) =>
         item
@@ -515,7 +521,7 @@ export class DashboardView extends ItemView {
       { ref: root, level: 'head' as const },
       ...plugin.index.childRefs(root.path).map((ref) => ({ ref, level: 'child' as const }))
     ])
-    renderHeatmap(main, plugin, heat)
+    renderHeatmap(main, plugin, heat, this.leaf)
     const ctx: ProjectListContext = {
       plugin,
       contentEl: main.createDiv('pm-card pm-card--flush'),

@@ -1,8 +1,9 @@
 import { Menu, Notice } from 'obsidian'
 import type PMPlugin from '#main'
-import { type Task, type Project, t } from '@dotpm/core'
+import { type Task, type Project, findTaskById, t } from '@dotpm/core'
 import { safeAsync } from '@dotpm/ui'
 import { openTaskModal, confirmDialog, confirmDuplicateSubtasks, openProjectPicker } from './ModalFactory'
+import { PluginMenu } from './PluginMenu'
 
 export interface TaskMenuContext {
   plugin: PMPlugin
@@ -108,7 +109,8 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
   menu.addItem((item) =>
     item
       .setTitle(t('taskMenu.delete'))
-      .setIcon('trash')
+      .setIcon('trash-2')
+      .setWarning(true)
       .onClick(
         safeAsync(async () => {
           if (await confirmDialog(ctx.plugin.app, t('task.deleteConfirm', { title: task.title }))) {
@@ -119,4 +121,40 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
       )
   )
   return menu
+}
+
+/** What keeps the menu of its own on a right click: the fields to paste into and the links to copy. */
+const OWN_MENU = 'input, textarea, select, a, [contenteditable="true"]'
+
+const hasOwnMenu = (event: MouseEvent): boolean => (event.target as Element | null)?.closest?.(OWN_MENU) != null
+
+/** Opens a task's menu on a right click anywhere on `el`. */
+export function attachTaskMenu(el: HTMLElement | SVGElement, task: Task, ctx: TaskMenuContext): void {
+  const open = (event: MouseEvent): void => {
+    if (hasOwnMenu(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    buildTaskContextMenu(new PluginMenu(), task, ctx).showAtMouseEvent(event)
+  }
+  el.addEventListener('contextmenu', open as EventListener)
+}
+
+/** The same for a task known only by its place in the index, whose project is read once asked for. */
+export function attachTaskRefMenu(
+  el: HTMLElement,
+  plugin: PMPlugin,
+  { taskId, projectPath }: { taskId: string; projectPath: string }
+): void {
+  const open = safeAsync(async (event: MouseEvent) => {
+    const project = await plugin.store.loadProjectByPath(projectPath)
+    const task = project && findTaskById(project, taskId)
+    if (!project || !task) return
+    // The page follows the index, so it redraws by itself.
+    const ctx = { plugin, project, onRefresh: () => Promise.resolve() }
+    buildTaskContextMenu(new PluginMenu(), task, ctx).showAtMouseEvent(event)
+  })
+  el.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    open(event)
+  })
 }

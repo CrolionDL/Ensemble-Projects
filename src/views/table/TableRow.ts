@@ -1,5 +1,5 @@
 import { clickTarget } from '../PMViewRouter'
-import { Menu, type App } from 'obsidian'
+import { type App } from 'obsidian'
 import {
   getStatusConfig,
   dueUrgency,
@@ -21,43 +21,63 @@ import {
   CustomFieldCell,
   type CustomFieldValue,
   DueDateCell,
-  ExpandCell,
   PriorityCell,
   IconButton,
-  type ProjectHeading,
   ProjectHeadingRow,
   ProgressCell,
   SelectCell,
   StatusCell,
+  type TableHeading,
+  TagsCell,
   TimeCell,
-  TitleCell
+  TitleCell,
+  VALUE_GROUP,
+  renderProjectChip
 } from '@dotpm/ui'
-import { updateSelectCheckboxes, getVisibleTaskIds } from './TableRenderer'
+import { updateSelectCheckboxes, getSelectableIds, getVisibleTaskIds, offsetsOf } from './TableRenderer'
 import type { TableContext, TableState, TableTreeRow } from './TableRenderer'
 import { openTaskModal } from '#ui/ModalFactory'
-import { buildTaskContextMenu } from '#ui/TaskContextMenu'
+import { attachTaskMenu, buildTaskContextMenu } from '#ui/TaskContextMenu'
 import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { toggleCollapsed } from '../collapse'
 import { linkedRefs } from '../linkedRefs'
+import { PluginMenu } from '#ui/PluginMenu'
 
-/** A project's heading: the row folds its tasks, its name opens it. */
-export function renderHeadingRow(tbody: HTMLElement, heading: ProjectHeading, ctx: TableContext): void {
-  const project = ctx.scope.projects.find((entry) => entry.id === heading.group.id)
-  if (!project) return
+/** A heading: the row folds its tasks, a project's name opens it. */
+export function renderHeadingRow(tbody: HTMLElement, heading: TableHeading, ctx: TableContext): void {
+  const { id } = heading.group
+  const project = ctx.scope.projects.find((entry) => entry.id === id)
+  // A value's heading is no project's, so its fold is kept with the first in view.
+  const keeper = project ?? (id.startsWith(VALUE_GROUP) ? ctx.scope.primary : null)
+  if (!keeper) return
   const { el } = new ProjectHeadingRow(tbody, {
     heading,
     columns: ctx.columns,
-    selectable: true,
+    select: {
+      ...headingChecked(heading, ctx.state.selectedTaskIds),
+      onSelect: (checked) => {
+        for (const taskId of heading.taskIds) {
+          if (checked) ctx.state.selectedTaskIds.add(taskId)
+          else ctx.state.selectedTaskIds.delete(taskId)
+        }
+        updateSelectCheckboxes(ctx.state)
+        ctx.onSelectionChange()
+      }
+    },
     actions: {
       onToggle: safeAsync(async () => {
-        toggleCollapsed(ctx.plugin.settings, project, project.id)
+        toggleCollapsed(ctx.plugin.settings, keeper, id)
         await ctx.plugin.saveSettings()
         await ctx.onRefresh()
       }),
-      onOpen: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+      onOpen: project
+        ? safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+        : undefined
     }
   })
-  new IconButton(el.createEl('td', { cls: 'pm-table-cell pm-table-cell-actions' }))
+  const end = el.createEl('td', { cls: 'pm-table-cell pm-table-cell-actions' })
+  if (!project) return
+  new IconButton(end)
     .setIcon('plus')
     .setTooltip(t('task.add'))
     .setRevealOnHover(true)
@@ -112,18 +132,9 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
         ctx.state.selectedTaskIds.delete(task.id)
       }
       ctx.state.lastCheckedTaskId = task.id
+      updateHeadingCheckboxes(ctx.state)
       ctx.onSelectionChange()
     }
-  })
-
-  new ExpandCell(row, {
-    hasSubtasks: task.subtasks.length > 0,
-    collapsed: ctx.collapsedIds.has(task.id),
-    onToggle: safeAsync(async () => {
-      toggleCollapsed(ctx.plugin.settings, project, task.id)
-      await ctx.plugin.saveSettings()
-      await ctx.onRefresh()
-    })
   })
 
   const customFields = ctx.scope.customFields()
@@ -151,6 +162,16 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
             await ctx.plugin.store.updateTask(project, task.id, { priority })
             await ctx.onRefresh()
           })
+        })
+        break
+      case 'tags':
+        new TagsCell(row, task.tags, ctx.plugin.settings.showTagColors)
+        break
+      case 'project':
+        renderProjectChip(row.createEl('td', { cls: 'pm-table-cell' }), {
+          title: project.title,
+          color: project.color,
+          onClick: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
         })
         break
       case 'assignees':
@@ -190,9 +211,10 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     }
   }
 
+  attachTaskMenu(row, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
   new ActionsCell(row, {
     onClick: (e) => {
-      const menu = new Menu()
+      const menu = new PluginMenu()
       buildTaskContextMenu(menu, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
       menu.showAtMouseEvent(e)
     }
@@ -206,7 +228,16 @@ function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project,
     treeGuides: ctx.showSubtreeConnections ? flat.guides : null,
     isLastChild: flat.isLastChild,
     nested: !flat.startsGroup,
-    showTagColors: ctx.plugin.settings.showTagColors,
+    fold: task.subtasks.length
+      ? {
+          collapsed: ctx.collapsedIds.has(task.id),
+          onToggle: safeAsync(async () => {
+            toggleCollapsed(ctx.plugin.settings, project, task.id)
+            await ctx.plugin.saveSettings()
+            await ctx.onRefresh()
+          })
+        }
+      : undefined,
     onTitleClick: () => {
       openTaskModal(ctx.plugin, project, {
         task,
@@ -247,13 +278,32 @@ function customFieldValue(app: App, cf: CustomFieldDef, val: unknown, sourcePath
   return { kind: 'text', text: val !== undefined ? stringifyCustomValue(val) : '' }
 }
 
+/** How much of a heading's tasks is selected. */
+function headingChecked(heading: TableHeading, selected: ReadonlySet<string>): { checked: boolean; mixed: boolean } {
+  const count = heading.taskIds.filter((id) => selected.has(id)).length
+  return { checked: count > 0 && count === heading.taskIds.length, mixed: count > 0 && count < heading.taskIds.length }
+}
+
+export function updateHeadingCheckboxes(state: TableState): void {
+  if (!state.tableBody) return
+  const headings = new Map(state.visibleRows.flatMap((row) => ('group' in row ? [[row.group.id, row] as const] : [])))
+  for (const row of Array.from(state.tableBody.querySelectorAll<HTMLElement>('tr[data-group-id]'))) {
+    const heading = headings.get(row.dataset.groupId ?? '')
+    const box = row.querySelector<HTMLInputElement>('.pm-select-checkbox')
+    if (!heading || !box) continue
+    const { checked, mixed } = headingChecked(heading, state.selectedTaskIds)
+    box.checked = checked
+    box.indeterminate = mixed
+  }
+}
+
 export function updateSelectAllCheckbox(state: TableState): void {
   if (!state.tableBody) return
   const wrapper = state.tableBody.closest('.pm-table-wrapper')
   if (!wrapper) return
   const selectAllCb = wrapper.querySelector<HTMLInputElement>('.pm-select-all-checkbox')
   if (!selectAllCb) return
-  const ids = getVisibleTaskIds(state)
+  const ids = getSelectableIds(state)
   if (ids.length === 0) {
     selectAllCb.checked = false
     selectAllCb.indeterminate = false
@@ -281,7 +331,7 @@ export function updateSelectedRow(state: TableState): void {
     if (idx === -1) return
     const thead = state.wrapper.querySelector('thead')
     const headerHeight = thead?.instanceOf(HTMLElement) ? thead.offsetHeight : 0
-    state.wrapper.scrollTop = Math.max(0, idx * state.rowHeight + headerHeight - state.wrapper.clientHeight / 2)
+    state.wrapper.scrollTop = Math.max(0, offsetsOf(state)[idx] + headerHeight - state.wrapper.clientHeight / 2)
     state.renderWindow()
     row = state.tableBody.querySelector(`tr[data-task-id="${state.selectedTaskId}"]`)
   }

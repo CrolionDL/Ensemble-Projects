@@ -1,5 +1,4 @@
 import { clickTarget } from './PMViewRouter'
-import { Menu } from 'obsidian'
 import type PMPlugin from '#main'
 import {
   type Task,
@@ -41,6 +40,7 @@ import { openTaskModal } from '#ui/ModalFactory'
 import { buildTaskContextMenu } from '#ui/TaskContextMenu'
 import { linkedRefs } from './linkedRefs'
 import type { SubView } from './SubView'
+import { PluginMenu } from '#ui/PluginMenu'
 
 /**
  * `values` with the one of the column a card left swapped for the one it landed in; the
@@ -201,7 +201,7 @@ export class KanbanView implements SubView {
   private openContextMenu(task: Task, e: MouseEvent): void {
     const owner = this.scope.projectOf(task.id)
     if (!owner) return
-    const menu = new Menu()
+    const menu = new PluginMenu()
     buildTaskContextMenu(menu, task, { plugin: this.plugin, project: owner, onRefresh: this.onRefresh })
     menu.showAtMouseEvent(e)
   }

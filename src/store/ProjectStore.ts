@@ -1718,7 +1718,8 @@ export class ProjectStore implements TaskSource {
       seeds,
       config.statuses,
       config.pullForwardOnEarlyFinish,
-      this.externalPredecessors(project, loaded)
+      this.externalPredecessors(project, loaded),
+      config.sameDayDependencies ? 0 : 1
     )
     if (patches.length === 0) return []
 

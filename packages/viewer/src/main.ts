@@ -52,6 +52,7 @@ export function viewModelFromSnapshot(snapshot: Snapshot): ViewModel {
         defaultView: snapshot.view.mode,
         autoSchedule: false,
         pullForwardOnEarlyFinish: false,
+        sameDayDependencies: true,
         autoArchiveDays: 0,
         showSubtreeConnections: snapshot.settings.showSubtreeConnections,
         lineBorders: snapshot.settings.lineBorders,

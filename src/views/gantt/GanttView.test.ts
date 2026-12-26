@@ -27,6 +27,9 @@ vi.mock('obsidian', async (original) => ({
     notices.push(text)
   },
   Menu: class {
+    setUseNativeMenu(): this {
+      return this
+    }
     addItem(build: (item: object) => void): this {
       const entry = { title: '', run: () => {} }
       const item = {
@@ -179,8 +182,8 @@ describe('GanttView', () => {
     show([p, q])
     drag(dot('a', 'right'), group('b'))
     await vi.waitFor(() => expect(undoStack).toHaveLength(1))
-    expect(findTaskById(p, 'b')?.start).toBe(DAY(11))
-    expect(findTaskById(q, 'c')?.start).toBe(DAY(13))
+    expect(findTaskById(p, 'b')?.start).toBe(DAY(10))
+    expect(findTaskById(q, 'c')?.start).toBe(DAY(11))
 
     await undoStack[0].undo()
     expect(deps(p, 'b')).toEqual([])
@@ -189,7 +192,7 @@ describe('GanttView', () => {
 
     await undoStack[0].redo()
     expect(deps(p, 'b')).toEqual(['a'])
-    expect(findTaskById(p, 'b')?.start).toBe(DAY(11))
+    expect(findTaskById(p, 'b')?.start).toBe(DAY(10))
   })
 
   it('removes a dependency from its arrow, keeping the dates', async () => {

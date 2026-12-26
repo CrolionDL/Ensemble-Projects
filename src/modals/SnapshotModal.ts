@@ -95,7 +95,8 @@ export class SnapshotModal extends Modal {
   }
 }
 
-function depthOf(id: string, projects: WeekSnapshot['projects']): number {
+/** How far down a project sits in the snapshot. */
+export function depthOf(id: string, projects: WeekSnapshot['projects']): number {
   const above = new Map(projects.map((project) => [project.id, project.parentId]))
   let depth = 0
   for (let at = above.get(id); at && depth < projects.length; at = above.get(at)) depth++

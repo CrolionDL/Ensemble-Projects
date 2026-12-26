@@ -28,7 +28,6 @@ import {
   CustomFieldCell,
   type CustomFieldValue,
   DueDateCell,
-  ExpandCell,
   PriorityCell,
   ProgressCell,
   SelectCell,
@@ -713,8 +712,7 @@ export class StyleguideView extends ItemView {
       icon: 'folder-kanban',
       ancestors: [{ title: 'Acme', onOpen: noop }],
       title: 'Website redesign',
-      onSwitch: noop,
-      switchLabel: 'Switch project',
+      onOpen: noop,
       foldLabel: 'Parent projects',
       mode: { icon: 'table', label: 'Table', tooltip: 'View mode: Table', onOpen: noop }
     })
@@ -859,14 +857,13 @@ export class StyleguideView extends ItemView {
         startsGroup: props.depth === 0,
         onRowClick: noop
       })
-      new ExpandCell(tr.el, { hasSubtasks: task.subtasks.length > 0, collapsed: false, onToggle: noop })
       new SelectCell(tr.el, { checked: props.isSelected, onClick: noop })
       new TitleCell(tr.el, {
         task,
         treeGuides: tree.guides,
         isLastChild: tree.isLastChild,
         nested: props.depth > 0,
-        showTagColors: true,
+        fold: task.subtasks.length ? { collapsed: false, onToggle: noop } : undefined,
         onTitleClick: noop,
         onTitleSave: noopAsync,
         onAddSubtask: noop

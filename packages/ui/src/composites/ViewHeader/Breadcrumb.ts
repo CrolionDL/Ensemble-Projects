@@ -24,9 +24,9 @@ export interface BreadcrumbProps {
   badge?: string
   /** Tints the title, for a view whose projects a parent path can't describe. */
   scoped?: boolean
-  /** Given, the title opens a switcher anchored to it. */
-  onSwitch?: (anchor: HTMLElement) => void
-  switchLabel?: string
+  /** Given, the title is a link like the ancestors, as where the page is one of several about it. */
+  onOpen?: (newTab: boolean) => void
+  openLabel?: string
   foldLabel: string
   mode?: CrumbMode
 }
@@ -73,11 +73,10 @@ export function renderBreadcrumb(parent: HTMLElement, props: BreadcrumbProps): H
   current.toggleClass('pm-crumb--scoped', !!props.scoped)
   current.createSpan({ cls: 'pm-crumb-title', text: props.title })
   if (props.badge) current.createSpan({ cls: 'pm-crumb-badge', text: props.badge })
-  if (props.onSwitch) {
-    const onSwitch = props.onSwitch
-    setIcon(current.createSpan('pm-crumb-chevron'), 'chevron-down')
-    if (props.switchLabel) setTooltip(current, props.switchLabel)
-    current.addEventListener('click', () => onSwitch(current))
+  if (props.onOpen) {
+    const onOpen = props.onOpen
+    if (props.openLabel) setTooltip(current, props.openLabel)
+    current.addEventListener('click', (e) => onOpen(e.ctrlKey || e.metaKey))
   } else {
     current.disabled = true
   }

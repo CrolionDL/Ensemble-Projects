@@ -305,7 +305,6 @@
   "header.sortCount": "{count} di {max}",
   "header.storedInNote": "Salvata nella nota di \"{name}\".",
   "header.storedInSettings": "Salvata nelle impostazioni del plugin di questo vault.",
-  "header.switchProject": "Cambia progetto",
   "header.taskCount.many": "{count} attività",
   "header.taskCount.one": "{count} attività",
   "header.taskCount.other": "{count} attività",

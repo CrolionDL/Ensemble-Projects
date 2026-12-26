@@ -12,7 +12,7 @@ export class TaskModal extends Modal {
     project: Project,
     task: Task | null,
     parentId: string | null,
-    onSave: (task: Task) => void | Promise<void>,
+    onSave: (task: Task, project: Project) => void | Promise<void>,
     defaults?: Partial<Task>
   ) {
     super(app)

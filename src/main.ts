@@ -66,12 +66,15 @@ import { migrateBoardCardConfig, migrateProjects, migrateProjectLayout, migrateT
 import { LocalApi } from './api/LocalApi'
 import { exportViewAsHtml } from './export/exportView'
 import { DRAFT_KEY, UpdateDraft } from './update/UpdateDraft'
+import { registerIcons } from './ui/icons'
 import { applyUiScale, clearUiScale, stepUiScale } from './ui/uiScale'
 import { generateToken, LocalApiServer } from './api/LocalApiServer'
 
 export default class PMPlugin extends Plugin {
   settings: PMSettings = { ...DEFAULT_SETTINGS }
   store!: TaskSource
+  /** The project the last new task went to, offered first for the next one. */
+  lastTaskProject: string | null = null
   index!: VaultIndex
   notifier!: Notifier
   autoArchiver!: AutoArchiver
@@ -112,6 +115,7 @@ export default class PMPlugin extends Plugin {
     installObsidianPlatform()
     await this.loadSettings()
     setDateFormat(this.settings.dateFormat)
+    registerIcons()
     applyUiScale(this.app, this.settings.uiScale)
     this.app.workspace.onLayoutReady(() => applyUiScale(this.app, this.settings.uiScale))
     this.registerEvent(this.app.workspace.on('window-open', () => applyUiScale(this.app, this.settings.uiScale)))
@@ -234,7 +238,7 @@ export default class PMPlugin extends Plugin {
       id: 'new-task',
       name: t('commands.newTask'),
       callback: () => {
-        this.pickProjectThenCreateTask(null)
+        this.openNewTask()
       }
     })
 
@@ -242,7 +246,7 @@ export default class PMPlugin extends Plugin {
       id: 'new-subtask',
       name: t('commands.newSubtask'),
       callback: () => {
-        this.pickProjectThenCreateTask('pick-parent')
+        this.pickProjectThenCreateTask()
       }
     })
 
@@ -250,10 +254,7 @@ export default class PMPlugin extends Plugin {
       id: 'duplicate-project',
       name: t('commands.duplicateProject'),
       callback: () => {
-        this.pickProject(
-          safeAsync((project) => this.duplicateProjectFlow(project)),
-          false
-        )
+        this.pickProject(safeAsync((project) => this.duplicateProjectFlow(project)))
       }
     })
 
@@ -440,6 +441,13 @@ export default class PMPlugin extends Plugin {
     if (!this.settings.showReleaseNotes || (previous && compareVersions(previous, current) > 0)) return
     if (releaseNotesSince(RELEASES, current, previous).length === 0) return
     await this.router.openReleaseNotes(previous)
+  }
+
+  /** Opens Obsidian's settings on this plugin's tab. The settings window isn't part of the public API. */
+  openSettings(): void {
+    const { setting } = this.app as { setting?: { open(): void; openTabById(id: string): unknown } }
+    setting?.open()
+    setting?.openTabById(this.manifest.id)
   }
 
   /** Opens a note in Obsidian's own editor, in a new tab unless given a leaf, where the swap leaves it alone. */
@@ -768,11 +776,8 @@ export default class PMPlugin extends Plugin {
     }, 0)
   }
 
-  /**
-   * Offers every project in the vault, loading only the one chosen. `autoSelectSingle`
-   * skips a picker that would have exactly one entry.
-   */
-  private pickProject(onChoose: (project: Project) => void, autoSelectSingle: boolean): void {
+  /** Offers every project in the vault, loading only the one chosen. */
+  private pickProject(onChoose: (project: Project) => void): void {
     const refs = this.index.projectRefs()
     if (!refs.length) {
       this.showNotice(this.index.ready ? t('picker.noProjects') : t('picker.indexing'))
@@ -788,8 +793,7 @@ export default class PMPlugin extends Plugin {
         onChoose(project)
       })()
     }
-    if (autoSelectSingle && refs.length === 1) choose(refs[0])
-    else openProjectPicker(this, refs, choose)
+    openProjectPicker(this, refs, choose)
   }
 
   /**
@@ -882,35 +886,50 @@ export default class PMPlugin extends Plugin {
     await this.router.openScope({ kind: 'vault' }, 'tab')
   }
 
-  /** Picks a project, then a parent when creating a subtask, before opening the editor. */
-  private pickProjectThenCreateTask(mode: null | 'pick-parent'): void {
+  /** Opens the editor on the project last added to or looked at; the editor has a field for another. */
+  private openNewTask(defaults?: Partial<Task>): void {
+    const refs = this.index.projectRefs()
+    const viewed = this.app.workspace
+      .getLeavesOfType(PM_PROJECT_VIEW_TYPE)
+      .map((leaf) => (leaf.view instanceof ProjectView ? leaf.view.project?.filePath : undefined))
+    const path = [this.lastTaskProject, ...viewed].find((known) => refs.some((ref) => ref.path === known))
+    const ref = refs.find((entry) => entry.path === path) ?? refs[0]
+    if (!ref) {
+      this.showNotice(this.index.ready ? t('picker.noProjects') : t('picker.indexing'))
+      return
+    }
+    void (async () => {
+      const project = await this.store.loadProjectByPath(ref.path)
+      if (project) this.openTaskModalForProject(project, null, defaults)
+      else this.showNotice(t('picker.openFailed', { title: ref.title }))
+    })()
+  }
+
+  /** Picks a project, then the parent of the subtask to create, before opening the editor. */
+  private pickProjectThenCreateTask(): void {
     this.pickProject((project) => {
-      if (mode === 'pick-parent') {
-        const flat = flattenTasks(project.tasks)
-        if (!flat.length) {
-          this.showNotice(t('picker.noTasks'))
-          return
-        }
-        openTaskPicker(
-          this,
-          flat.map((f) => f.task),
-          (parentTask) => {
-            this.openTaskModalForProject(project, parentTask.id)
-          }
-        )
-      } else {
-        this.openTaskModalForProject(project, null)
+      const flat = flattenTasks(project.tasks)
+      if (!flat.length) {
+        this.showNotice(t('picker.noTasks'))
+        return
       }
-    }, false)
+      openTaskPicker(
+        this,
+        flat.map((f) => f.task),
+        (parentTask) => {
+          this.openTaskModalForProject(project, parentTask.id)
+        }
+      )
+    })
   }
 
   private openTaskModalForProject(project: Project, parentId: string | null, defaults?: Partial<Task>): void {
     openTaskModal(this, project, {
       parentId,
       defaults,
-      onSave: async () => {
-        await this.store.saveProject(project)
-        await this.router.openProjectByPath(project.filePath)
+      onSave: async (_task, target) => {
+        await this.store.saveProject(target)
+        await this.router.openProjectByPath(target.filePath)
       }
     })
   }
@@ -926,9 +945,7 @@ export default class PMPlugin extends Plugin {
         ? { title: trimmed }
         : { title: trimmed.slice(0, newlineIdx).trim(), description: trimmed.slice(newlineIdx + 1).trim() }
 
-    this.pickProject((project) => {
-      this.openTaskModalForProject(project, null, defaults)
-    }, true)
+    this.openNewTask(defaults)
   }
 
   private importNotes(): void {
@@ -957,6 +974,6 @@ export default class PMPlugin extends Plugin {
         await this.router.openProjectByPath(project.filePath)
       }
       openImportModal(this, project, onImportComplete)
-    }, false)
+    })
   }
 }

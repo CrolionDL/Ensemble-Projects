@@ -450,27 +450,14 @@ button.pm-plan-title:focus-visible,
 }
 
 /* Milestones the state hangs on, and those past their baseline date. */
-.pm-timeline--noted {
-  height: calc(104px + var(--pm-timeline-before, 0px));
-}
-.pm-timeline--noted.pm-timeline--two-rows {
-  height: calc(170px + 2 * var(--pm-timeline-before, 0px));
-}
-.pm-timeline--noted .pm-timeline-item--low .pm-timeline-label {
-  top: calc(104px + var(--pm-timeline-before, 0px));
-}
-.pm-timeline--noted .pm-timeline-item--low::before {
-  height: calc(74px + var(--pm-timeline-before, 0px));
-}
 .pm-timeline-notes {
   margin-top: 2px;
 }
+/* The gap to the ring hides the track. */
 .pm-timeline-item--key .pm-timeline-dot {
-  width: 12px;
-  height: 12px;
-  top: 15px;
-  border-radius: 2px;
-  transform: translateX(-50%) rotate(45deg);
+  outline: 2px solid var(--pm-timeline-color, var(--text-muted));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--background-primary);
 }
 .pm-timeline-key {
   margin-right: 4px;
@@ -486,6 +473,6 @@ button.pm-plan-title:focus-visible,
   font-weight: 600;
   color: var(--text-error);
 }
-.pm-timeline-item--late .pm-timeline-dot {
-  border-color: var(--color-red);
+.pm-timeline-item--late:not(.pm-timeline-item--done) {
+  --pm-timeline-color: var(--color-red);
 }

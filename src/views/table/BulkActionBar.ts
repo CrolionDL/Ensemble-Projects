@@ -1,4 +1,4 @@
-import { ButtonComponent, ExtraButtonComponent, Menu } from 'obsidian'
+import { ButtonComponent, ExtraButtonComponent } from 'obsidian'
 import {
   type Task,
   type TaskStatus,
@@ -12,12 +12,13 @@ import {
   t,
   scaleValues
 } from '@dotpm/core'
-import { addPaletteMenuItem } from '@dotpm/ui'
+import { addPaletteMenuItem, createDateInput } from '@dotpm/ui'
 import { promptText } from '#ui/ModalFactory'
 import { peopleSource } from '#ui/PersonPicker'
 import { TaskPickerModal } from '#modals/PickerModals'
 import type { TableContext } from './TableRenderer'
 import { updateSelectAllCheckbox } from './TableRow'
+import { PluginMenu } from '#ui/PluginMenu'
 
 export type BulkAction =
   | { type: 'set-status'; status: TaskStatus }
@@ -64,7 +65,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   left.createSpan({ text: t('common.selectedCount', { count }), cls: 'pm-bulk-bar-count' })
 
   new ButtonComponent(left).setButtonText(t('bulk.setStatus')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     for (const s of ctx.statuses) {
       addPaletteMenuItem(menu, s, { onClick: () => onAction({ type: 'set-status', status: s.id }) })
     }
@@ -72,7 +73,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('bulk.setPriority')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     for (const p of ctx.priorities) {
       addPaletteMenuItem(
         menu,
@@ -84,7 +85,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('bulk.setAssignee')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     const source = peopleSource(ctx.plugin, ctx.scope.primary?.filePath ?? '', () => [
       ...ctx.scope.teamMembers(),
       ...collectAllAssignees(ctx.scope.tasks())
@@ -102,7 +103,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('bulk.setTag')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     const allTags = collectAllTags(ctx.scope.tasks())
     for (const tag of allTags) {
       menu.addItem((item) => item.setTitle(tag).onClick(() => onAction({ type: 'set-tag', tag })))
@@ -120,7 +121,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('taskForm.setDueDate')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     const now = today()
     const ahead = (days: number) => now.add({ days }).toString()
     menu.addItem((item) =>
@@ -146,10 +147,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
     menu.addSeparator()
     menu.addItem((item) =>
       item.setTitle(t('bulk.pickDate')).onClick(() => {
-        const input = activeDocument.createEl('input')
-        input.type = 'date'
-        input.addClass('pm-offscreen')
-        activeDocument.body.appendChild(input)
+        const input = createDateInput(activeDocument.body, 'pm-offscreen')
         input.addEventListener('change', () => {
           if (input.value) onAction({ type: 'set-due-date', due: input.value })
           input.remove()
@@ -166,7 +164,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('bulk.setProgress')).onClick((e) => {
-    const menu = new Menu()
+    const menu = new PluginMenu()
     const { progressScale, progressCeiling } = ctx.scope.config
     for (const pct of scaleValues(progressScale).filter((value) => value <= progressCeiling)) {
       menu.addItem((item) => item.setTitle(`${pct}%`).onClick(() => onAction({ type: 'set-progress', progress: pct })))

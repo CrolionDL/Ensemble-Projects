@@ -1,4 +1,3 @@
-import { Menu } from 'obsidian'
 import type PMPlugin from '#main'
 import { openReport } from '#modals/ReportModal'
 import { folderOf, projectFolderOf, type ProjectRef } from '#store'
@@ -14,6 +13,7 @@ import {
 } from '@dotpm/core'
 import { safeAsync, CollapseToggle, ProjectRow, projectFieldLabel } from '@dotpm/ui'
 import { linkedRefs } from './linkedRefs'
+import { PluginMenu } from '#ui/PluginMenu'
 
 const columns = (fields: ProjectListField[]): { label: string; cls?: string }[] => [
   { label: '' },
@@ -137,7 +137,7 @@ function renderRow(ctx: ProjectListContext, tbody: HTMLElement, row: ProjectList
 
 /** `redraw` is for a list that doesn't draw itself again when the index changes. */
 export function openProjectContextMenu(plugin: PMPlugin, ref: ProjectRef, e: MouseEvent, redraw?: () => void): void {
-  const menu = new Menu()
+  const menu = new PluginMenu()
   menu.addItem((item) =>
     item
       .setTitle(t('project.openInNewTab'))
@@ -164,6 +164,7 @@ export function openProjectContextMenu(plugin: PMPlugin, ref: ProjectRef, e: Mou
         .onClick(safeAsync(() => plugin.router.openScope({ kind: 'subtree', path: ref.path })))
     )
   }
+  menu.addSeparator()
   menu.addItem((item) =>
     item
       .setTitle(t('report.export'))
@@ -188,6 +189,7 @@ export function openProjectContextMenu(plugin: PMPlugin, ref: ProjectRef, e: Mou
       .setIcon('settings')
       .onClick(safeAsync(() => plugin.router.openProjectEdit(ref.path)))
   )
+  menu.addSeparator()
   if (!plugin.index.isArchived(ref.path)) {
     menu.addItem((item) =>
       item
@@ -206,7 +208,8 @@ export function openProjectContextMenu(plugin: PMPlugin, ref: ProjectRef, e: Mou
   menu.addItem((item) =>
     item
       .setTitle(t('project.delete'))
-      .setIcon('trash')
+      .setIcon('trash-2')
+      .setWarning(true)
       .onClick(
         safeAsync(async () => {
           const project = await plugin.store.loadProjectByPath(ref.path)

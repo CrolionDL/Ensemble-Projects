@@ -273,7 +273,6 @@
   "header.sortCount": "{count}/{max}",
   "header.storedInNote": "\"{name}\" 노트에 저장됩니다.",
   "header.storedInSettings": "이 보관함의 플러그인 설정에 저장됩니다.",
-  "header.switchProject": "프로젝트 전환",
   "header.taskCount.other": "작업 {count}개",
   "header.unsaved": "저장되지 않은 변경 사항: {changes}",
   "header.updateView": "뷰 업데이트",

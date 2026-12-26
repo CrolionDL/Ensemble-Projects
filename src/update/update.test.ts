@@ -234,16 +234,16 @@ describe('weekly update', () => {
       const shown = await plan()
       expect(snapshot()).toEqual(before)
       expect(listed(shown.side)).toEqual([
-        ['a2', 'start', '2026-03-06', '2026-03-09'],
-        ['a2', 'due', '2026-03-10', '2026-03-13'],
-        ['b1', 'start', '2026-03-11', '2026-03-14'],
-        ['b1', 'due', '2026-03-12', '2026-03-15']
+        ['a2', 'start', '2026-03-06', '2026-03-08'],
+        ['a2', 'due', '2026-03-10', '2026-03-12'],
+        ['b1', 'start', '2026-03-11', '2026-03-12'],
+        ['b1', 'due', '2026-03-12', '2026-03-13']
       ])
       const result = await saveUpdate(host, draft, shown)
       expect(result).toMatchObject({ failed: [], sideDiffers: false })
-      expect(note('a2')).toMatchObject({ start: '2026-03-09', due: '2026-03-13' })
-      expect(note('b1')).toMatchObject({ start: '2026-03-14', due: '2026-03-15' })
-      expect(await load('A').then((p) => findTaskById(p, 'a2')?.due)).toBe('2026-03-13')
+      expect(note('a2')).toMatchObject({ start: '2026-03-08', due: '2026-03-12' })
+      expect(note('b1')).toMatchObject({ start: '2026-03-12', due: '2026-03-13' })
+      expect(await load('A').then((p) => findTaskById(p, 'a2')?.due)).toBe('2026-03-12')
     })
 
     it('says so when it moves a date typed in the same update', async () => {
@@ -252,11 +252,11 @@ describe('weekly update', () => {
       await change('A', 'a2', 'due', '2026-03-12')
       const shown = await plan()
       expect(shown.side.filter((s) => s.overrides).map((s) => [s.taskTitle, s.from, s.to])).toEqual([
-        ['a2', '2026-03-12', '2026-03-27']
+        ['a2', '2026-03-12', '2026-03-26']
       ])
       const result = await saveUpdate(host, draft, shown)
       expect(result).toMatchObject({ failed: [], sideDiffers: false })
-      expect(note('a2').due).toBe('2026-03-27')
+      expect(note('a2').due).toBe('2026-03-26')
       expect(draft.count).toBe(0)
     })
 

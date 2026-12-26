@@ -138,6 +138,16 @@ export class PMSettingTab extends PluginSettingTab {
             control: { type: 'toggle', key: 'autoSchedule' }
           },
           {
+            name: t('settings.sameDay.name'),
+            desc: t('settings.sameDay.desc'),
+            aliases: ['dependencies'],
+            control: {
+              type: 'toggle',
+              key: 'sameDayDependencies',
+              disabled: () => !this.plugin.settings.autoSchedule
+            }
+          },
+          {
             name: t('settings.pullForward.name'),
             desc: t('settings.pullForward.desc'),
             aliases: ['dependencies'],

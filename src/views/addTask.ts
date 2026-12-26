@@ -1,43 +1,20 @@
-import { Menu } from 'obsidian'
 import type PMPlugin from '#main'
 import type { ProjectScope } from '#store'
-import type { Project, Task } from '@dotpm/core'
+import type { Task } from '@dotpm/core'
 import { openTaskModal } from '#ui/ModalFactory'
 
 export interface AddTaskOptions {
   defaults?: Partial<Task>
-  parentId?: string | null
   onSave: () => void | Promise<void>
-  /** Anchors the project menu when the view covers more than one project. */
-  event?: MouseEvent
 }
 
 /**
- * Opens the task editor for a new task. With several projects in view the task has to
- * say which one it belongs to, so the choice is asked for rather than guessed.
+ * Opens the editor for a new task straight away. Which project it belongs to is a field in
+ * there, starting out as the one the last task went to when that is in view.
  */
 export function openAddTask(plugin: PMPlugin, scope: ProjectScope, opts: AddTaskOptions): void {
-  const open = (project: Project): void => {
-    openTaskModal(plugin, project, {
-      defaults: opts.defaults,
-      parentId: opts.parentId ?? null,
-      onSave: () => opts.onSave()
-    })
-  }
-  const primary = scope.primary
-  if (!primary) return
-  if (!scope.isMulti || !opts.event) {
-    open(primary)
-    return
-  }
-  const menu = new Menu()
-  for (const project of scope.projects) {
-    menu.addItem((item) =>
-      item
-        .setTitle(project.title)
-        .setIcon('plus')
-        .onClick(() => open(project))
-    )
-  }
-  menu.showAtMouseEvent(opts.event)
+  const last = scope.projects.find((project) => project.filePath === plugin.lastTaskProject)
+  const project = last ?? scope.primary
+  if (!project) return
+  openTaskModal(plugin, project, { defaults: opts.defaults, onSave: () => opts.onSave() })
 }

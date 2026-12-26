@@ -273,7 +273,7 @@ export class GanttView implements SubView {
     const addRow = leftBody.createDiv('pm-gantt-label-row pm-gantt-add-row')
     addRow.style.height = `${ROW_HEIGHT}px`
     renderAddButton(addRow, t('task.add'), (e) => {
-      openAddTask(this.plugin, this.scope, { event: e, onSave: () => this.onRefresh() })
+      openAddTask(this.plugin, this.scope, { onSave: () => this.onRefresh() })
     })
 
     // The right panel's horizontal scrollbar eats into its viewport height, letting it

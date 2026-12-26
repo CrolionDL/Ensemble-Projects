@@ -3,7 +3,6 @@ import {
   ExtraButtonComponent,
   getIconIds,
   getLanguage,
-  Menu,
   Notice,
   parseYaml,
   Platform,
@@ -13,6 +12,7 @@ import {
 } from 'obsidian'
 import { setLocale, setYamlCodec } from '@dotpm/core'
 import { setPlatform } from '@dotpm/ui'
+import { PluginMenu } from '#ui/PluginMenu'
 
 /** Hands the core and ui packages Obsidian's own YAML, language, icons, components and menus. */
 export function installObsidianPlatform(): void {
@@ -25,7 +25,7 @@ export function installObsidianPlatform(): void {
     isPhone: () => Platform.isPhone,
     createButton: (parent) => new ButtonComponent(parent),
     createExtraButton: (parent) => new ExtraButtonComponent(parent),
-    createMenu: () => new Menu(),
+    createMenu: () => new PluginMenu(),
     showNotice: (message) => {
       new Notice(message)
     },

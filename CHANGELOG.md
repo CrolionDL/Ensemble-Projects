@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Added
+
+- A setting, for all projects and for each, on whether a dependent task may start on the day the task before it ends.
+- Right-click a task for its menu in the table, in the timeline (rows, bars and milestones) and in the list of tasks needing attention, not only on the board.
+- A button in every page's header opens the plugin's settings.
+- "Only this" next to each project in the project switcher.
+- A saved week opens in a window of its own from the heatmap: figures against the week before, every project, the key milestones and the note, with the weeks before and after a step away.
+- The table can be grouped by status, priority, assignee, tag, type or a custom field instead of by project, or not at all.
+- A project's or group's heading in the table has a checkbox for all of its tasks.
+- Milestones on the overview open with a click on their name or diamond.
+
+### Changed
+
+- Which projects a task view shows is chosen from a button of its own, left of the saved views. The project's name in the header leads to its overview, as do the names above it.
+- Milestones in the table have their diamond before the name, ringed for key ones, instead of a badge after it.
+- Tags have a column of their own in the table, and the arrow that folds a task or a project stands right before its name.
+- Today stands out on the milestone chart: a line through all of it, labeled on top with the date, and a shade over the time behind it. Names keep clear of the line.
+- Dependent tasks and milestones may now share a day with the task before them. They used to move to the next day. Dates already set stay as they are; turn "Dependent tasks can share a day" off for the earlier behavior.
+- A new task is due today. A new subtask has no date of its own and shows the one it takes from its parent.
+- The Sort button names the default sort too, and the sort panel says what decides between tasks that come out level.
+- Milestones are solid diamonds everywhere and key ones have a ring as well, so that they stand out among tasks. In the list of tasks needing attention, tasks are small, faint dots.
+- "Key milestone" is one of a task's types instead of a separate yes or no. Notes keep the same properties. The table and the board name key milestones too.
+- Baseline notes open in the tab you are in. Hold Cmd or Ctrl for a new one.
+- Task counts in the timeline's project headings line up on the right, next to the progress.
+- Adding a task opens the editor at once, with the project as a field in it, instead of asking for the project first. It starts on the one the last task went to.
+- The task editor lays its properties out in two even columns: what a task is and when on the left, with start above due, and how it stands on the right. Custom fields go two to a row, and long text and links take a whole one.
+- Milestone names stand on both sides of the track, tied to their dots by lines that bend to make room.
+- Every menu looks like the rest of the plugin, in the theme's colors, rather than like the system's. Deleting is in red.
+
+### Fixed
+
+- The table no longer shakes when scrolled to its end.
+- Badges and tags no longer squeeze a task's name into a column of single characters.
+- The task editor no longer scrolls sideways when a task has a weight, a progress step or a limit of its own.
+- Names of milestones close to each other no longer overlap on the milestone card.
+- Typing a four-digit year in a date field moves on to the month.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

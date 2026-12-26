@@ -1,7 +1,7 @@
 {
   "id": "ensemble-projects",
   "name": "Ensemble Projects",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "1.13.0",
   "description": "See how every project and sub-project is progressing, over plain Markdown notes. Timeline, table and board views with scheduling, dependencies and custom fields.",
   "author": "CrolionDL",

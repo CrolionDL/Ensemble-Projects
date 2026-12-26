@@ -1,5 +1,5 @@
 import { openPredecessorsText, predecessorText } from '#ui/predecessors'
-import { Menu, Notice } from 'obsidian'
+import { Notice } from 'obsidian'
 import { type Task, t } from '@dotpm/core'
 import {
   svgEl,
@@ -22,10 +22,12 @@ import {
   scaled
 } from '@dotpm/ui'
 import { openTaskModal } from '#ui/ModalFactory'
+import { attachTaskMenu } from '#ui/TaskContextMenu'
 import { attachBarDrag } from './GanttDragHandler'
 import { attachLinkDot } from './GanttLinkHandler'
 import { setLink } from './dependencyEdits'
 import type { RendererContext } from './GanttRenderer'
+import { PluginMenu } from '#ui/PluginMenu'
 
 export function renderTaskBar(g: SVGGElement, task: Task, row: number, ctx: RendererContext): void {
   const project = ctx.scope.projectOf(task.id)
@@ -55,6 +57,7 @@ export function renderTaskBar(g: SVGGElement, task: Task, row: number, ctx: Rend
   )
   if (!drawn) return
   const { barGroup, rect, x, y, width, height } = drawn
+  attachTaskMenu(barGroup, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 
   const HANDLE_W = 8
   for (const side of ['left', 'right'] as const) {
@@ -173,6 +176,7 @@ function renderEmptyRowClickTarget(g: SVGGElement, task: Task, row: number, ctx:
   })
   preview.classList.add('pm-hidden')
 
+  attachTaskMenu(hitArea, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
   g.appendChild(hitArea)
   g.appendChild(preview)
 
@@ -223,6 +227,7 @@ function renderMilestoneDiamond(g: SVGGElement, task: Task, row: number, color: 
   const notes = before ? [predecessorText(before), openPredecessorsText(before)].filter(Boolean) : []
   const group = svgEl('g', { class: 'pm-gantt-bar-group' })
   g.appendChild(group)
+  attachTaskMenu(group, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
   const diamond = drawMilestoneDiamond(group, ctx, task, row, color, notes)
   const span = barSpan(ctx, task)
   if (span) addLinkDots(group, task, { ...span, middle: HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2 }, ctx)
@@ -258,7 +263,7 @@ export function renderDependencyArrows(ctx: RendererContext): void {
       const project = ctx.scope.projectOf(to.id)
       if (!project) return
       const remove = safeAsync(() => setLink(ctx.plugin, project, { from: from.id, to: to.id }, false, ctx.onRefresh))
-      new Menu()
+      new PluginMenu()
         .addItem((item) => item.setTitle(t('gantt.removeLink', names)).setIcon('unlink').onClick(remove))
         .showAtMouseEvent(e)
     })
