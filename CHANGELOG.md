@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-28
+
 ### Added
 
 - The overview says beside a project's state how many of its sub-projects are delayed or need attention. A click lists them with their tasks, assignees and due dates; "Show all" goes back to where you were. The page of all projects has the same counts.
