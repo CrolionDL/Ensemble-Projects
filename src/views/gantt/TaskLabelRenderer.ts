@@ -9,10 +9,11 @@ import {
   renderStatusDot,
   safeAsync,
   ROW_HEIGHT,
+  VALUE_GROUP,
   scaled
 } from '@dotpm/ui'
 import type PMPlugin from '#main'
-import { type StatusConfig, type Task, t, tn } from '@dotpm/core'
+import { type Project, type StatusConfig, type Task, t, tn } from '@dotpm/core'
 import type { ProjectScope, TaskRef } from '#store'
 import { openTaskByPath, openTaskModal } from '#ui/ModalFactory'
 import { attachTaskMenu } from '#ui/TaskContextMenu'
@@ -24,21 +25,29 @@ export interface LabelContext {
   scope: ProjectScope
   statuses: StatusConfig[]
   collapsedIds: ReadonlySet<string>
+  /** Whether rows can be dragged into another order; not while a sort decides it. */
+  canReorder: boolean
   onRefresh: () => Promise<void>
 }
 
-/** A project's heading: the row folds it, its name opens it. */
+/** A heading: the row folds it, and a project's name opens it. */
 export function renderProjectLabel(container: HTMLElement, row: GanttGroupRow, ctx: LabelContext): void {
-  const project = ctx.scope.projects.find((entry) => entry.id === row.group.id)
-  if (!project) return
+  const { id } = row.group
+  const project = ctx.scope.projects.find((entry) => entry.id === id)
+  // A value's heading is no project's, so its fold is kept with the first in view.
+  const keeper = project ?? (id.startsWith(VALUE_GROUP) ? ctx.scope.primary : null)
+  if (!keeper) return
   const el = renderGroupLabel(container, row, {
     onToggle: safeAsync(async () => {
-      toggleCollapsed(ctx.plugin.settings, project, project.id)
+      toggleCollapsed(ctx.plugin.settings, keeper, id)
       await ctx.plugin.saveSettings()
       await ctx.onRefresh()
     }),
-    onOpen: safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+    onOpen: project
+      ? safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
+      : undefined
   })
+  if (!project) return
   new IconButton(el)
     .setIcon('plus')
     .setTooltip(t('task.add'))
@@ -59,37 +68,7 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
   el.dataset.taskId = task.id
   attachTaskMenu(el, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 
-  el.draggable = true
-  el.addEventListener('dragstart', (e: DragEvent) => {
-    e.dataTransfer?.setData('text/plain', task.id)
-    el.addClass('pm-gantt-label-row--dragging')
-  })
-  el.addEventListener('dragend', () => {
-    el.removeClass('pm-gantt-label-row--dragging')
-  })
-  let dropPosition: 'before' | 'after' = 'before'
-  el.addEventListener('dragover', (e: DragEvent) => {
-    e.preventDefault()
-    const rect = el.getBoundingClientRect()
-    const midY = rect.top + rect.height / 2
-    dropPosition = e.clientY < midY ? 'before' : 'after'
-    el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
-    el.addClass(dropPosition === 'before' ? 'pm-gantt-label-row--drop-before' : 'pm-gantt-label-row--drop-after')
-  })
-  el.addEventListener('dragleave', () => {
-    el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
-  })
-  el.addEventListener(
-    'drop',
-    safeAsync(async (e: DragEvent) => {
-      e.preventDefault()
-      el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
-      const draggedId = e.dataTransfer?.getData('text/plain')
-      if (!draggedId || draggedId === task.id) return
-      await ctx.plugin.store.reorderTask(project, draggedId, task.id, dropPosition)
-      await ctx.onRefresh()
-    })
-  )
+  if (ctx.canReorder) makeReorderable(el, task, project, ctx)
 
   if (task.subtasks.length > 0) {
     new CollapseToggle(el, {
@@ -106,10 +85,20 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
 
   renderStatusDot(el, task.status, ctx.statuses, labelDotClass(task))
 
-  const titleEl = el.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
+  // The button follows the name, and shows once the pointer is near the two.
+  const name = el.createDiv('pm-gantt-label-name')
+  const titleEl = name.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
   titleEl.addEventListener('click', () => {
     openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
   })
+  new IconButton(name)
+    .setIcon('plus')
+    .setTooltip(t('taskMenu.addSubtask'))
+    .setRevealOnHover(true)
+    .onClick((e) => {
+      e.stopPropagation()
+      openTaskModal(ctx.plugin, project, { parentId: task.id, onSave: () => ctx.onRefresh() })
+    })
 
   // A predecessor outside this view draws no arrow, so the row says it is there.
   const elsewhere = task.dependencies
@@ -147,16 +136,43 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
       })
   }
 
-  // Drawn even when empty, so what stands before it lines up.
+  // Both drawn even when empty, so what stands before them lines up. The last is for the arrow to its bar.
   const progress = ctx.scope.progressOf(task.id)
   el.createSpan({ text: progress > 0 ? `${progress}%` : '', cls: 'pm-gantt-label-progress' })
+  el.createSpan('pm-gantt-label-jump')
+}
 
-  new IconButton(el)
-    .setIcon('plus')
-    .setTooltip(t('taskMenu.addSubtask'))
-    .setRevealOnHover(true)
-    .onClick((e) => {
-      e.stopPropagation()
-      openTaskModal(ctx.plugin, project, { parentId: task.id, onSave: () => ctx.onRefresh() })
+/** Dragging one row onto another puts its task before or after it. */
+function makeReorderable(el: HTMLElement, task: Task, project: Project, ctx: LabelContext): void {
+  el.draggable = true
+  el.addEventListener('dragstart', (e: DragEvent) => {
+    e.dataTransfer?.setData('text/plain', task.id)
+    el.addClass('pm-gantt-label-row--dragging')
+  })
+  el.addEventListener('dragend', () => {
+    el.removeClass('pm-gantt-label-row--dragging')
+  })
+  let dropPosition: 'before' | 'after' = 'before'
+  el.addEventListener('dragover', (e: DragEvent) => {
+    e.preventDefault()
+    const rect = el.getBoundingClientRect()
+    const midY = rect.top + rect.height / 2
+    dropPosition = e.clientY < midY ? 'before' : 'after'
+    el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
+    el.addClass(dropPosition === 'before' ? 'pm-gantt-label-row--drop-before' : 'pm-gantt-label-row--drop-after')
+  })
+  el.addEventListener('dragleave', () => {
+    el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
+  })
+  el.addEventListener(
+    'drop',
+    safeAsync(async (e: DragEvent) => {
+      e.preventDefault()
+      el.removeClass('pm-gantt-label-row--drop-before', 'pm-gantt-label-row--drop-after')
+      const draggedId = e.dataTransfer?.getData('text/plain')
+      if (!draggedId || draggedId === task.id) return
+      await ctx.plugin.store.reorderTask(project, draggedId, task.id, dropPosition)
+      await ctx.onRefresh()
     })
+  )
 }

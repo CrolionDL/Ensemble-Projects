@@ -2,12 +2,71 @@
 
 All notable changes to Ensemble Projects are documented in this file.
 
-Ensemble Projects starts from dotpm at commit `67a64d7` (after 2.6.0). Earlier history is in [CHANGELOG-dotpm.md](CHANGELOG-dotpm.md).
+Ensemble Projects starts from dotpm at commit `67a64d7` (after 2.6.0). Earlier history is in [dotpm's changelog](docs/upstream/CHANGELOG.md).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.13.1] - 2026-12-27
+
+The first release since 0.1.1. It gathers everything made in 0.2.0 to 0.13.1, which were not published on their own.
+
+### Added
+
+**Views**
+
+- A calendar of the tasks in a project and its sub-projects, by week, by month or with several months on one page. Drag a task to another day to set its due date, or click a day to add a task due then. Open tasks without a date wait at the side to be dragged in. Swipe or scroll to move on.
+- The four quadrants sort open tasks by importance, which their priority decides, and by urgency, which their due date does. Drag a card up or down to change its priority.
+- "Add projects" shows the tasks of other projects beside a project's own in the table, timeline, board, calendar and four quadrants. The page of all projects has the same views.
+- The timeline sorts by several fields, groups by any field and rules off its days, weeks or months. A task whose bar is out of view has an arrow in its row that goes to it.
+- Click a sub-project's name at the top of its page to go to another one under the same parent.
+
+**Tasks and projects**
+
+- A task can be handed down to sub-projects. Each gets a task of its own, given to the project's owners, or to its members while it names none. The task it came from shows how far they are together, and no work counts twice. Later changes are passed on when you ask for it, after a look at what would change.
+- A project can name its owners, apart from its members, and have a start and a due date of its own. Work running past the due date is pointed out; no task is moved.
+- Progress can follow the dates: an open task then grows evenly from its start to its due date, and only its status finishes it. By hand stays the default. Figures that go by dates are marked.
+- Progress kept by hand can ask to be looked at again after a number of days you set. Nothing asks until you do.
+- A subtask's due date, priority, assignees and way of keeping progress can be set right where it is added.
+- A template for a task's page, edited on a picture of that page: which fields and sections it shows, and where. A project can have one of its own, which its sub-projects follow.
+
+**Dates and reminders**
+
+- A work calendar of the whole year. It knows the public holidays of mainland China and the weekend days worked in exchange for 2025 to 2027, without going online. Press or drag over days to change them; what you set goes first.
+- The working days left until a due date, or how many it is over. Settings say whether today and the due date count. Progress, deviation and scheduling still go by calendar days.
+- The timeline and the calendar can leave out weekends and holidays.
+- A bell gathers the tasks that are late, due soon or to be checked. It opens by itself once a day and replaces the notices at startup.
+
+**Reports**
+
+- Reports write their own summary: overall progress and how far it moved since the last snapshot, how that compares with the plan, which sub-projects are behind, and how many tasks were finished, ran late or were rescheduled. Snapshots now keep the due dates of open tasks for this, so rescheduled tasks show from the second new snapshot on.
+
+### Changed
+
+- A project's views stand as tabs beside its name, the overview among them, and the top of a page takes two rows. "Default view" is one setting and can be the overview.
+- The home page has one table of projects instead of two that said much the same. Columns can be added and their widths dragged.
+- Deviations are written with a sign and in %: −8% is behind plan, +8% ahead, 0% on it. A dash means there is no baseline to compare with.
+- Setting a baseline shows what it will hold and how far the plan has moved since the one before. It can be set anew from the project overview and a project's menu. Earlier ones open in a window with their dates.
+- A saved week says in plain words what counts as on track, at risk and delayed.
+- The settings are split into tabs, with one for all the defaults.
+- "Filter" opens one panel under its button instead of a row below the tools.
+- The fold button folds one level at a time, the innermost first, and then opens everything.
+- People show as pills in their own color, with full names where there is room and initials where there isn't. In the table, a project's row shows its owners.
+- Repeating has a section of its own on a task's page, with the days that come next. It keeps the rule only; finishing a task does not add the next one.
+- Every date is set in the same picker, and lists, menus and tooltips all follow the theme.
+- Lists of fields keep hidden ones in their place, faded.
+- The table's column of "…" buttons is gone. A right-click on a row opens the same menu.
+- The timeline's line for today runs down the middle of the day, and bars stay inside the lines of their days.
+- In Chinese, the top priority is called "最高" rather than "紧急", which the quadrants use for tasks due soon. Names you have already saved stay.
+
+### Fixed
+
+- A subtask typed into the task editor is saved with the task even when Enter wasn't pressed. Picking an input method's suggestion with Enter no longer submits a field half typed.
+- Escape in a list or picker opened from the task window closes that alone, not the window with it.
+- Pressing a button again closes the panel it opened.
+- The due date in the task editor is shown whole in narrow windows and at large scales.
 
 ## [0.1.1] - 2026-12-26
 

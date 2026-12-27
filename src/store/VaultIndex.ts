@@ -29,6 +29,7 @@ import {
   SNAPSHOT_FRONTMATTER_KEY,
   type WeekSnapshot,
   hydrateProjectConfig,
+  readDay,
   isKeyMilestone,
   judge,
   liveTasks,
@@ -49,6 +50,11 @@ import {
   tasksExpected,
   tasksHavePlan,
   taskProgress,
+  tasksByDate,
+  checkDue,
+  readCheckEvery,
+  readProgressMode,
+  type ProgressMode,
   type Weighted,
   categoryOf,
   tasksProgress,
@@ -74,6 +80,10 @@ export interface ProjectRef {
   icon: string
   color: string
   teamMembers: string[]
+  owners?: string[]
+  /** Its own first and last day. Empty leaves them to its tasks. */
+  start?: string
+  due?: string
   /** The note's `tags` property, without the leading `#`. */
   tags: string[]
   /** The fields this project declares itself, before anything is inherited. */
@@ -102,8 +112,13 @@ export interface TaskRef extends Partial<StateThresholds> {
   progress: number
   progressWeight: number | undefined
   progressCeiling: number | undefined
+  progressMode?: ProgressMode
+  checkEvery?: number
+  checkedOn?: string
   keyMilestone?: boolean
   external?: boolean
+  /** The task in a project above that this one was handed down from. */
+  distributedFrom?: string
   start: string
   due: string
   completed: string
@@ -207,6 +222,10 @@ export interface ProjectSpan {
   finish: string
   /** The last day anything finishes as things stand. */
   forecast: string
+  /** Set where the project has a first or last day of its own, which then stands above. */
+  own?: true
+  /** Days its work runs past the last day set for it. */
+  overrun?: number
 }
 
 type TaskNode = TaskRef & { subtasks: TaskNode[] }
@@ -276,6 +295,7 @@ export class VaultIndex {
   private cachedTree: ProjectTree = { parents: new Map(), children: new Map(), archived: new Set() }
   private treeDirty = true
   private cachedDependents = new Map<string, string[]>()
+  private cachedCopies = new Map<string, TaskRef[]>()
   private dependentsDirty = true
   /** False until the first build, so a view can tell "none yet" from "none at all". */
   ready = false
@@ -461,9 +481,18 @@ export class VaultIndex {
       totals.overdue += summary.overdue
       totals.logged += summary.logged
       totals.estimate += summary.estimate
-      if (summary.latestDue > totals.latestDue) totals.latestDue = summary.latestDue
     }
+    totals.latestDue = this.finishOf(ref)
     return totals
+  }
+
+  /** The last day planned for a project: its own due date, or else the latest under it. */
+  finishOf(ref: ProjectRef): string {
+    if (ref.due) return ref.due
+    return this.childRefs(ref.path, this.isArchived(ref.path)).reduce((latest, child) => {
+      const finish = this.finishOf(child)
+      return finish > latest ? finish : latest
+    }, this.summary(ref).latestDue)
   }
 
   /**
@@ -654,24 +683,44 @@ export class VaultIndex {
     return undatedTasks(this.progressTasks(ref), this.planContext(ref, today().toString()))
   }
 
-  /** Null while nothing in the project has a finish date. */
+  /**
+   * The days a project runs over: those set for it, else those of its tasks and of the
+   * projects under it. Null while nothing gives it a finish date.
+   */
   spanOf(ref: ProjectRef, asOf: string = today().toString()): ProjectSpan | null {
+    return this.spanUnder(ref, asOf, this.isArchived(ref.path))
+  }
+
+  private spanUnder(ref: ProjectRef, asOf: string, archived: boolean): ProjectSpan | null {
     const span: ProjectSpan = { start: '', finish: '', forecast: '' }
-    for (const project of [ref, ...this.descendantRefs(ref.path, this.isArchived(ref.path))]) {
-      const ctx = this.planContext(project, asOf)
-      for (const task of liveTasks(this.progressTasks(project), ctx)) {
-        // Subtasks speak for the task above them, as they do in its progress.
-        if (weighedTasks(task.subtasks, ctx).length) continue
-        const { basis, start, due } = plannedDates(task, ctx)
-        if (basis === 'none') continue
-        const from = start && start < due ? start : due
-        const forecast = forecastFinish(task, ctx)
-        if (!span.start || from < span.start) span.start = from
-        if (due > span.finish) span.finish = due
-        if (forecast > span.forecast) span.forecast = forecast
-      }
+    const cover = (start: string, finish: string, forecast: string): void => {
+      if (!span.start || start < span.start) span.start = start
+      if (finish > span.finish) span.finish = finish
+      if (forecast > span.forecast) span.forecast = forecast
     }
-    return span.start ? span : null
+    const ctx = this.planContext(ref, asOf)
+    for (const task of liveTasks(this.progressTasks(ref), ctx)) {
+      // Subtasks speak for the task above them, as they do in its progress.
+      if (weighedTasks(task.subtasks, ctx).length) continue
+      const { basis, start, due } = plannedDates(task, ctx)
+      if (basis === 'none') continue
+      cover(start && start < due ? start : due, due, forecastFinish(task, ctx))
+    }
+    for (const child of this.childRefs(ref.path, archived)) {
+      const under = this.spanUnder(child, asOf, archived)
+      if (under) cover(under.start, under.finish, under.forecast)
+    }
+    if (ref.start || ref.due) span.own = true
+    if (ref.due) {
+      const late = span.forecast > ref.due ? spanDays(ref.due, span.forecast) - 1 : 0
+      if (late) span.overrun = late
+      span.finish = ref.due
+      span.forecast ||= ref.due
+    }
+    if (!span.finish) return null
+    span.start = ref.start || span.start || span.finish
+    if (span.start > span.finish) span.start = span.finish
+    return span
   }
 
   /** How each of a project's own tasks stands against its baseline, by task id. */
@@ -730,6 +779,27 @@ export class VaultIndex {
       .sort((a, b) => a.task.due.localeCompare(b.task.due) || a.task.title.localeCompare(b.task.title))
   }
 
+  /** Tasks kept by hand whose progress is due to be looked at again, the longest left first. */
+  checksDue(refs: ProjectRef[]): { task: TaskRef; project: ProjectRef; days: number; progress: number }[] {
+    return refs
+      .flatMap((project) => {
+        const ctx = this.progressContext(project)
+        return liveTasks(this.progressTasks(project), ctx).flatMap((task) => {
+          const days = checkDue(task, ctx)
+          return days === null ? [] : [{ task, project, days, progress: Math.round(taskProgress(task, ctx)) }]
+        })
+      })
+      .sort((a, b) => b.days - a.days || a.task.title.localeCompare(b.task.title))
+  }
+
+  /** How many tasks behind a project's progress are reckoned from their dates, sub-projects included. */
+  byDateCount(ref: ProjectRef): number {
+    return [ref, ...this.descendantRefs(ref.path, this.isArchived(ref.path))].reduce(
+      (sum, project) => sum + tasksByDate(this.progressTasks(project), this.progressContext(project)).length,
+      0
+    )
+  }
+
   /** The palette a project uses, plus every global status it does not redefine. */
   statusesOf(ref: ProjectRef): StatusConfig[] {
     const global = this.getSettings().statuses
@@ -745,7 +815,11 @@ export class VaultIndex {
   }
 
   private progressContext(ref: ProjectRef): ProgressContext {
-    return { ...resolveProgressRules(this.getSettings(), this.configChain(ref)), statuses: this.statusesOf(ref) }
+    return {
+      ...resolveProgressRules(this.getSettings(), this.configChain(ref)),
+      statuses: this.statusesOf(ref),
+      copiesProgress: (taskId) => this.copiesProgress(taskId)
+    }
   }
 
   /** A project's tasks as a tree. A task whose parent is not among them stands at the top. */
@@ -873,6 +947,33 @@ export class VaultIndex {
     }
   }
 
+  /** The tasks handed down from this one, in whichever projects they are now. */
+  copiesOf(taskId: string): TaskRef[] {
+    this.dependentsMap()
+    return this.cachedCopies.get(taskId) ?? []
+  }
+
+  /**
+   * How far the tasks handed down from this one are together. One moved out from under its
+   * project, or put away, is no longer part of its work. Null when none are.
+   */
+  copiesSummary(taskId: string): PredecessorSummary | null {
+    const copies = this.copiesOf(taskId)
+    const home = copies.length ? this.task(taskId)?.projectPath : null
+    if (!home) return null
+    const counted = copies.filter(
+      ({ projectPath }) =>
+        projectPath &&
+        this.ancestorRefs(projectPath).some((ref) => ref.path === home) &&
+        (!this.isArchived(projectPath) || this.isArchived(home))
+    )
+    return this.predecessorSummary(counted.map((copy) => copy.id))
+  }
+
+  copiesProgress(taskId: string): number | null {
+    return this.copiesSummary(taskId)?.percent ?? null
+  }
+
   allTaskRefs(): TaskRef[] {
     return [...this.tasks.values()]
   }
@@ -911,7 +1012,9 @@ export class VaultIndex {
   dependentsMap(): Map<string, string[]> {
     if (!this.dependentsDirty) return this.cachedDependents
     const map = new Map<string, string[]>()
+    const copies = new Map<string, TaskRef[]>()
     for (const ref of this.tasks.values()) {
+      if (ref.distributedFrom) copies.set(ref.distributedFrom, [...(copies.get(ref.distributedFrom) ?? []), ref])
       for (const depId of ref.dependencies) {
         const list = map.get(depId)
         if (list) list.push(ref.id)
@@ -919,6 +1022,7 @@ export class VaultIndex {
       }
     }
     this.cachedDependents = map
+    this.cachedCopies = copies
     this.dependentsDirty = false
     return map
   }
@@ -997,6 +1101,9 @@ export class VaultIndex {
       icon: str(frontmatter.icon, '\u{1F4CB}'),
       color: readColor(frontmatter.color) ?? DEFAULT_PROJECT_COLOR,
       teamMembers: stringList(frontmatter.teamMembers),
+      owners: stringList(frontmatter.owners),
+      start: readDay(frontmatter.start),
+      due: readDay(frontmatter.due),
       tags: (typeof frontmatter.tags === 'string' ? frontmatter.tags.split(/[\s,]+/) : stringList(frontmatter.tags))
         .map((tag) => tag.replace(/^#/, ''))
         .filter(Boolean),
@@ -1026,9 +1133,15 @@ export class VaultIndex {
       progress: hours(frontmatter.progress),
       progressWeight: readWeight(frontmatter.progressWeight),
       progressCeiling: readCeiling(frontmatter.progressCeiling),
+      progressMode: readProgressMode(frontmatter.progressMode),
+      checkEvery: readCheckEvery(frontmatter.checkEvery),
+      checkedOn: str(frontmatter.checkedOn) || undefined,
       ...readThresholds(frontmatter),
       ...(frontmatter.keyMilestone === true ? { keyMilestone: true } : {}),
       ...(frontmatter.external === true ? { external: true } : {}),
+      ...(str(frontmatter.distributedFrom)
+        ? { distributedFrom: refToId(this.app, str(frontmatter.distributedFrom), path) }
+        : {}),
       start: str(frontmatter.start),
       due: str(frontmatter.due),
       completed: str(frontmatter.completed),

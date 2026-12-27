@@ -1,5 +1,12 @@
+# Dependencies and builds
 node_modules/
 main.js
 styles.css
 packages/*/dist/
 .cache/
+
+# Kept on this machine only
+.claude/
+.local/
+AGENTS.md
+CLAUDE.md

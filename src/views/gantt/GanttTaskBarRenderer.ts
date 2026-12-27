@@ -53,7 +53,8 @@ export function renderTaskBar(g: SVGGElement, task: Task, row: number, ctx: Rend
     row,
     color,
     barAsideText(task, ctx.labelFields, ctx.labelSource),
-    ctx.scope.progressOf(task.id)
+    ctx.scope.progressOf(task.id),
+    ctx.labelSource.priorities
   )
   if (!drawn) return
   const { barGroup, rect, x, y, width, height } = drawn

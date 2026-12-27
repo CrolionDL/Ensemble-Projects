@@ -1,5 +1,5 @@
 import { type Task, totalLoggedHours, today, t } from '@dotpm/core'
-import { renderAddButton, IconButton, createDateInput } from '@dotpm/ui'
+import { renderAddButton, IconButton, renderDateControl } from '@dotpm/ui'
 
 export function renderTimeTrackingPanel(container: HTMLElement, task: Task): void {
   if (task.type === 'milestone') return
@@ -32,10 +32,14 @@ export function renderTimeTrackingPanel(container: HTMLElement, task: Task): voi
       const log = logs[i]
       const row = logList.createDiv('pm-time-log-row')
 
-      const dateInput = createDateInput(row, 'pm-prop-date pm-time-log-date')
-      dateInput.value = log.date
-      dateInput.addEventListener('change', () => {
-        log.date = dateInput.value
+      renderDateControl({
+        container: row.createDiv('pm-time-log-date'),
+        value: log.date,
+        clearable: false,
+        onChange: (date) => {
+          log.date = date
+          renderLogs()
+        }
       })
 
       const hoursInput = row.createEl('input', { type: 'number', cls: 'pm-prop-text pm-time-log-hours' })

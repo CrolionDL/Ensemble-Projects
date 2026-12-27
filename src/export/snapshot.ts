@@ -7,11 +7,12 @@ import {
   type GroupState,
   type ViewFields,
   type NonWorkingDays,
-  type ViewMode,
+  type ExportMode,
   flattenTasks,
   locale,
   PRIORITY_ICON_SETS,
-  stringifyCustomValue
+  stringifyCustomValue,
+  workCalendar
 } from '@dotpm/core'
 import {
   SNAPSHOT_FORMAT,
@@ -26,8 +27,9 @@ import type PMPlugin from '#main'
 import { personColor, type ProjectScope } from '#store'
 
 export interface ExportViewState {
-  mode: ViewMode
+  mode: ExportMode
   sort: SortRule[]
+  ganttSort?: SortRule[]
   group: GroupState
   fields: ViewFields
   nonWorkingDays: NonWorkingDays
@@ -104,6 +106,13 @@ function personColors(plugin: PMPlugin, projects: Project[]): Record<string, str
   return colors
 }
 
+/** The working days left are wrong the day after, so a page that is kept leaves them out. */
+function withoutCountdown(fields: ViewFields): ViewFields {
+  const { table } = fields
+  if (!table?.visible?.includes('workdays')) return fields
+  return { ...fields, table: { ...table, visible: table.visible.filter((id) => id !== 'workdays') } }
+}
+
 export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view: ExportViewState): Promise<Snapshot> {
   const primary = scope.primary
   if (!primary) throw new Error('nothing to export: the scope holds no project')
@@ -130,6 +139,7 @@ export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view:
   }
 
   const config = scope.config
+  const { holidays, workdays } = workCalendar(plugin.settings).exceptions()
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
@@ -142,8 +152,9 @@ export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view:
       mode: view.mode,
       filter: { ...view.filter },
       sort: view.sort,
+      ...(view.ganttSort?.length && { ganttSort: view.ganttSort }),
       group: view.group,
-      fields: view.fields,
+      fields: withoutCountdown(view.fields),
       nonWorkingDays: view.nonWorkingDays,
       ganttGranularity: view.ganttGranularity
     },
@@ -153,7 +164,8 @@ export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view:
       showSubtreeConnections: config.showSubtreeConnections,
       lineBorders: config.lineBorders,
       ganttWeekLabel: plugin.settings.ganttWeekLabel,
-      holidays: plugin.settings.holidays,
+      holidays: [...holidays],
+      workdays: [...workdays],
       dateFormat: plugin.settings.dateFormat
     },
     projects,

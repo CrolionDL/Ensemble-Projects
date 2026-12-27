@@ -1,20 +1,19 @@
-/* Expected completion, deviation and state. Rows are flex lines whose name and track share
-   what the figures leave. Short of room the figures give up their labels to the row on top,
-   and only when that isn't enough do they drop to a second line together. */
+/* Expected completion, deviation and state: the figures of a project, and its rows of deliverables. */
 .pm-plan-strip {
   margin-bottom: 12px;
 }
 .pm-plan-strip .pm-metric {
-  flex-basis: 150px;
+  flex-basis: 112px;
 }
 .pm-plan-strip .pm-metric-value {
   min-height: 26px;
 }
-.pm-plan-strip .pm-metric:last-child {
+.pm-plan-strip .pm-metric:first-child {
   flex-grow: 1.6;
 }
-.pm-plan-strip .pm-metric:last-child .pm-metric-sub {
-  color: var(--text-muted);
+.pm-plan-strip .pm-plan-link {
+  margin-right: 10px;
+  white-space: nowrap;
 }
 .pm-plan-gaps {
   display: flex;
@@ -79,25 +78,7 @@ button.pm-plan-title:focus-visible,
   padding: 2px 0;
   font-size: var(--font-ui-smaller);
 }
-.pm-plan-row--project {
-  margin: 0 -12px;
-  padding: 0 12px;
-  border-top: 1px solid var(--background-modifier-border);
-  cursor: pointer;
-}
-.pm-plan-row--project:hover {
-  background: var(--background-modifier-hover);
-}
-.pm-plan-row--project.is-open {
-  background: var(--background-secondary);
-}
-.pm-plan-row--project .pm-plan-title {
-  font-size: var(--font-ui-small);
-}
-.pm-plan-row--head .pm-plan-title {
-  font-weight: 700;
-}
-.pm-plan-row--child .pm-plan-name {
+.pm-plan-name {
   padding-left: 20px;
 }
 .pm-plan-row--axis {
@@ -114,9 +95,6 @@ button.pm-plan-title:focus-visible,
   gap: 6px;
   min-width: 0;
 }
-.pm-plan-name .pm-attention-dot {
-  margin-right: 2px;
-}
 /* Between the name and the bar, the same width in every row. */
 .pm-plan-side {
   display: flex;
@@ -131,9 +109,12 @@ button.pm-plan-title:focus-visible,
   min-width: 0;
 }
 .pm-plan-axis {
+  position: relative;
   display: flex;
   justify-content: space-between;
-  height: 16px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
   color: var(--text-faint);
 }
 .pm-plan-axis-end {
@@ -196,9 +177,6 @@ button.pm-plan-title:focus-visible,
   gap: 4px 12px;
   max-width: 100%;
 }
-.pm-plan-row--axis .pm-plan-figures {
-  width: 426px;
-}
 .pm-plan-figure,
 .pm-plan-tasks {
   display: flex;
@@ -211,10 +189,6 @@ button.pm-plan-title:focus-visible,
 .pm-plan-figure-label {
   color: var(--text-muted);
 }
-.pm-plan-column {
-  display: none;
-  color: var(--text-faint);
-}
 .pm-plan-figure--actual {
   width: 76px;
 }
@@ -225,53 +199,53 @@ button.pm-plan-title:focus-visible,
   width: 116px;
 }
 .pm-plan-figure--state {
-  width: 100px;
+  width: 88px;
 }
 
-.pm-plan-row--undated {
-  display: none;
+.pm-plan-cell--timeline {
+  min-width: 110px;
 }
-/* Conditions in em follow the interface size through the card's own font size, which pixels
-   there cannot: 71em is what a full row takes, 56em a compact one. */
-.pm-plan-card {
+.pm-plan-cell--actual,
+.pm-plan-cell--expected,
+.pm-plan-cell--deviation {
+  font-variant-numeric: tabular-nums;
+}
+
+/* With room for a whole row the figures are named once, over the list, and else each by itself.
+   In em, so that it follows the interface size. */
+.pm-plan-row--axis {
+  display: none;
+  min-height: 24px;
+  color: var(--text-faint);
+}
+.pm-plan-detail-row > td {
+  padding: 0;
+}
+.pm-plan-detail-box {
   container: pm-plan / inline-size;
   font-size: 13px;
 }
-@container pm-plan (min-width: 56em) and (max-width: 71em) {
-  .pm-plan-row {
-    column-gap: 10px;
-  }
-  .pm-plan-row--undated {
+@container pm-plan (min-width: 57em) {
+  .pm-plan-row--axis {
     display: flex;
   }
-  .pm-plan-column {
-    display: inline;
-  }
-  .pm-plan-row .pm-plan-figure-label {
+  .pm-plan-list .pm-plan-figure-label {
     display: none;
   }
-  .pm-plan-name {
+  .pm-plan-list .pm-plan-name {
     flex-basis: 100px;
   }
-  .pm-plan-side {
+  .pm-plan-list .pm-plan-side {
     flex-basis: 112px;
   }
-  .pm-plan-figures,
-  .pm-plan-row--axis .pm-plan-figures {
-    width: 312px;
-    column-gap: 8px;
+  .pm-plan-list .pm-plan-track {
+    flex-basis: 120px;
   }
-  .pm-plan-figure--actual {
-    width: 40px;
+  .pm-plan-list .pm-plan-figure--actual {
+    width: 48px;
   }
-  .pm-plan-figure--expected {
+  .pm-plan-list .pm-plan-figure--expected {
     width: 52px;
-  }
-  .pm-plan-figure--deviation {
-    width: 108px;
-  }
-  .pm-plan-figure--state {
-    width: 88px;
   }
 }
 
@@ -279,14 +253,9 @@ button.pm-plan-title:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 -12px;
-  padding: 8px 12px 8px 12px;
+  padding: 8px 12px;
   background: var(--background-secondary);
   font-size: var(--font-ui-smaller);
-}
-.pm-plan-card > .pm-plan-detail:last-child {
-  margin-bottom: -12px;
-  border-radius: 0 0 var(--radius-m) var(--radius-m);
 }
 .pm-plan-facts {
   display: flex;
@@ -311,7 +280,8 @@ button.pm-plan-title:focus-visible,
 }
 .pm-plan-people {
   display: flex;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
 }
 .pm-plan-due {
   color: var(--text-muted);
@@ -407,7 +377,7 @@ button.pm-plan-title:focus-visible,
   white-space: normal;
 }
 .modal.pm-baseline-modal {
-  width: min(560px, 92vw);
+  width: min(820px, 92vw);
 }
 .pm-baseline-modal .modal-content {
   display: flex;
@@ -435,6 +405,43 @@ button.pm-plan-title:focus-visible,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pm-baseline-modal .pm-baseline-scroll {
+  max-height: 34vh;
+  margin-top: 0;
+}
+.pm-baseline-summary {
+  margin-bottom: 0;
+}
+.pm-baseline-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: var(--font-ui-small);
+}
+.pm-baseline-versions .pm-card-note {
+  margin-left: 10px;
+}
+.pm-baseline-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.pm-baseline-group td {
+  font-weight: 600;
+  padding-top: 10px;
+  white-space: normal;
+}
+.pm-baseline-group .pm-attention-dot {
+  display: inline-block;
+  margin-right: 8px;
+}
+.pm-baseline-group .pm-card-note {
+  font-weight: var(--font-normal);
+  margin-left: 10px;
 }
 .pm-baseline-modal .pm-plan-note {
   margin-top: 0;
@@ -475,4 +482,56 @@ button.pm-plan-title:focus-visible,
 }
 .pm-timeline-item--late:not(.pm-timeline-item--done) {
   --pm-timeline-color: var(--color-red);
+}
+.pm-project-dates {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.pm-copy-change {
+  display: flex;
+  gap: 8px;
+  padding: 0 0 4px 28px;
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+.pm-copy-change > :first-child {
+  flex: 0 0 48px;
+}
+
+/* Progress to look at again. The button beside the name says it still holds. */
+.pm-attention-heading {
+  margin-top: 10px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-check-row {
+  display: flex;
+  font-size: var(--font-ui-smaller);
+  align-items: center;
+  gap: 8px;
+}
+.pm-check-row > button.pm-attention-row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin-right: 0;
+}
+.pm-check-days {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pm-check-confirm {
+  flex-shrink: 0;
+}
+.pm-progress-mark {
+  display: inline-flex;
+  flex: 0 0 12px;
+  color: var(--text-faint);
+  --icon-size: 12px;
 }

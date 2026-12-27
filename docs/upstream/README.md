@@ -1,3 +1,5 @@
+> The README of [dotpm](https://github.com/dotpm/obsidian-pm), which Ensemble Projects is based on, kept for reference. It does not describe this plugin.
+
 <div align="center">
 
 # dotpm
@@ -6,12 +8,10 @@
 
 [![Obsidian community plugin](https://img.shields.io/badge/Obsidian-community%20plugin-7c3aed?logo=obsidian&logoColor=white)](https://obsidian.md/plugins?id=project-manager)
 [![Downloads](https://img.shields.io/github/downloads/dotpm/obsidian-pm/total?color=2ea44f)](https://github.com/dotpm/obsidian-pm/releases)
-[![License](https://img.shields.io/github/license/dotpm/obsidian-pm)](LICENSE)
+[![License](https://img.shields.io/github/license/dotpm/obsidian-pm)](../../LICENSE)
 [![Donate](https://img.shields.io/badge/Donate-Buy%20me%20a%20coffee-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/kropachev)
 
-[Install](#install) | [Quick start](#quick-start) | [Docs](docs) | [Website](https://dotpm.pm) | [Changelog](CHANGELOG.md)
-
-English | [简体中文](README.zh-CN.md)
+[Install](#install) | [Quick start](#quick-start) | [Docs](../) | [Website](https://dotpm.pm) | [Changelog](CHANGELOG.md)
 
 <img width="1422" alt="dotpm dashboard" src="https://github.com/user-attachments/assets/ca6bc67f-e656-45be-b93a-17410555ec1a" />
 
@@ -149,16 +149,16 @@ dotpm create <projectId> --title "Write the release notes" --due 2026-09-20
 dotpm search release --status todo
 ```
 
-Everything a client changes goes through the same code the views use and shows up in Obsidian at once. See [docs/api.md](docs/api.md) and [docs/cli.md](docs/cli.md).
+Everything a client changes goes through the same code the views use and shows up in Obsidian at once. See [docs/api.md](../api.md) and [dotpm/cli](https://github.com/dotpm/cli).
 
-**TaskNotes.** dotpm imports TaskNotes tasks with their dates, dependencies and hierarchy, and can share statuses and priorities with it. See [docs/tasknotes.md](docs/tasknotes.md).
+**TaskNotes.** dotpm imports TaskNotes tasks with their dates, dependencies and hierarchy, and can share statuses and priorities with it. See [docs/tasknotes.md](../tasknotes.md).
 
 ## Contributing
 
 Bug reports and feature requests go in [issues](https://github.com/dotpm/obsidian-pm/issues). Pull requests are welcome. For anything larger than a fix, open an issue first so the approach can be agreed on before the work is done.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and what a pull request needs.
+See [CONTRIBUTING.md](https://github.com/dotpm/obsidian-pm/blob/main/CONTRIBUTING.md) for setup and what a pull request needs.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](../../LICENSE)

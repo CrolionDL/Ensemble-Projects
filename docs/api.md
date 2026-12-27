@@ -1,10 +1,10 @@
 # Local API and MCP
 
-dotpm can serve the projects and tasks of an open vault to other programs on the same computer. Three clients talk to one server:
+Ensemble Projects can serve the projects and tasks of an open vault to other programs on the same computer. Three clients talk to one server:
 
 - HTTP with JSON bodies at `http://127.0.0.1:<port>/v1/...`
 - The Model Context Protocol (MCP) over Streamable HTTP at `http://127.0.0.1:<port>/mcp`, for coding agents and chat clients
-- The `dotpm` command from npm, for terminals and scripts, documented in [cli.md](cli.md)
+- The `dotpm` command from npm, for terminals and scripts, see [Command line](#command-line)
 
 All three read and write the same notes the views use, through the same code. A change made by a client shows in Obsidian at once, and an edit in Obsidian is visible to the next request.
 
@@ -21,7 +21,7 @@ Each vault gets its own port, derived from the vault name so two open vaults do 
 Claude Code:
 
 ```sh
-claude mcp add --transport http dotpm http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http ensemble-projects http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"
 ```
 
 Cursor, Claude Desktop and other clients that take a JSON config:
@@ -29,7 +29,7 @@ Cursor, Claude Desktop and other clients that take a JSON config:
 ```json
 {
   "mcpServers": {
-    "dotpm": {
+    "ensemble-projects": {
       "url": "http://127.0.0.1:<port>/mcp",
       "headers": { "Authorization": "Bearer <token>" }
     }
@@ -37,7 +37,7 @@ Cursor, Claude Desktop and other clients that take a JSON config:
 }
 ```
 
-A client that can only launch a command, or cannot send a header, can use `dotpm mcp` from the command line package instead. It bridges stdio to this endpoint and finds the token itself. See [cli.md](cli.md).
+A client that can only launch a command, or cannot send a header, can use `dotpm mcp` from the command line package instead. It bridges stdio to this endpoint. See [Command line](#command-line).
 
 Tools: `list_projects`, `get_project`, `archive_project`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `move_task`, `archive_task`, `delete_task`, `list_changes`.
 
@@ -53,6 +53,21 @@ Protocol details:
 - A POST that asks for `text/event-stream` gets its reply as one event, then the stream closes. The standalone `GET /mcp` stream and `DELETE /mcp` need a session, so both answer `405`.
 - Protocol versions `2025-06-18` and `2025-03-26`.
 - One message per request. JSON-RPC batches are refused.
+
+## Command line
+
+The `dotpm` command is made for dotpm, whose API this plugin keeps. It lives in [its own repository](https://github.com/dotpm/cli) and installs from npm:
+
+```sh
+npm install -g @dotpm/cli
+```
+
+Name the server and the token from settings yourself, since the command looks for dotpm's own settings otherwise:
+
+```sh
+export DOTPM_URL=http://127.0.0.1:<port> DOTPM_TOKEN=<token>
+dotpm status
+```
 
 ## HTTP
 

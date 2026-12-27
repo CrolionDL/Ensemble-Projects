@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, makeProject, makeTask, type PMSettings, type Project } from '@dotpm/core'
-import { anyCollapsed, collapsedTaskIds, setAllCollapsed, toggleCollapsed } from './collapse'
+import { DEFAULT_SETTINGS, flattenTasks, makeProject, makeTask, type PMSettings, type Project } from '@dotpm/core'
+import { layoutRows, type GanttGroup } from '@dotpm/ui'
+import { anyCollapsed, collapsedTaskIds, foldRows, innermostOpen, openAll, toggleCollapsed } from './collapse'
 
 function settings(): PMSettings {
   return structuredClone(DEFAULT_SETTINGS)
@@ -61,36 +62,63 @@ describe('toggleCollapsed', () => {
   })
 })
 
-describe('setAllCollapsed', () => {
-  it('collapses every task that has subtasks', () => {
+describe('folding level by level', () => {
+  const scope = () => {
+    const root = { ...project('Projects/A.md', [parent('t1', 't1a')]), id: 'root' }
+    const deep = makeTask({ id: 'd1', subtasks: [parent('d2', 'd3')] })
+    const child = { ...project('Projects/B.md', [deep]), id: 'child' }
+    for (const p of [root, child]) {
+      p.taskIndex = new Map(flattenTasks(p.tasks).map(({ task, parentId }) => [task.id, { task, parentId }]))
+    }
+    return [root, child]
+  }
+  const groupsOf = ([root, child]: Project[]) =>
+    [
+      { ...root, parentId: null, progress: null },
+      { ...child, parentId: root.id, progress: null }
+    ] satisfies GanttGroup[]
+
+  it('folds the innermost level first and ends at the outermost heading', () => {
     const cfg = settings()
-    const p = project('Projects/A.md', [parent('t1', 't1a'), makeTask({ id: 't2' })])
-
-    setAllCollapsed(cfg, [p], true, false)
-
-    expect(cfg.collapsedTasks['Projects/A.md']).toEqual(['t1'])
+    const projects = scope()
+    const steps: string[][] = []
+    for (let i = 0; i < 6; i++) {
+      const ids = collapsedTaskIds(cfg, projects)
+      steps.push(innermostOpen(layoutRows(groupsOf(projects), ids), ids))
+      foldRows(cfg, projects, steps[i], '')
+    }
+    expect(steps).toEqual([['d2'], ['d1'], ['child', 't1'], ['root'], [], []])
+    expect(cfg.collapsedTasks).toEqual({ 'Projects/A.md': ['t1', 'root'], 'Projects/B.md': ['d2', 'd1', 'child'] })
   })
 
-  it('expanding clears the project of collapsed ids', () => {
-    const cfg = settings()
-    cfg.collapsedTasks['Projects/A.md'] = ['t1']
-
-    setAllCollapsed(cfg, [project('Projects/A.md')], false, false)
-
-    expect(cfg.collapsedTasks['Projects/A.md']).toEqual([])
+  it('passes over what a folded row hides, and tasks where they do not fold', () => {
+    const projects = scope()
+    const rows = (ids: Set<string>) => layoutRows(groupsOf(projects), ids)
+    const ids = new Set(['child'])
+    expect(innermostOpen(rows(ids), ids)).toEqual(['t1'])
+    expect(innermostOpen(rows(new Set()), new Set(), false)).toEqual(['child'])
   })
 
-  it('folds the projects that head their tasks, but not one with sub-projects in view', () => {
+  it('keeps the heading of a value with the project named for it', () => {
     const cfg = settings()
-    const root = project('Projects/A.md')
-    const child = { ...project('Projects/B.md', [parent('t1', 't1a')]), parentPath: root.filePath }
+    const p = project('Projects/A.md')
+    foldRows(cfg, [p], ['group:status:todo'], p.filePath)
+    expect(anyCollapsed(cfg, [p], false, 'status')).toBe(true)
+    openAll(cfg, [p], false)
+    expect(anyCollapsed(cfg, [p], false, 'status')).toBe(false)
+  })
+})
 
-    setAllCollapsed(cfg, [root, child], true, true)
-    expect(cfg.collapsedTasks).toEqual({ 'Projects/A.md': [], 'Projects/B.md': ['t1', child.id] })
+describe('openAll', () => {
+  it('leaves a folded project alone where projects head nothing', () => {
+    const cfg = settings()
+    const p = project('Projects/A.md')
+    cfg.collapsedTasks[p.filePath] = ['t1', p.id]
 
-    // The table has no headings: it leaves the fold alone and does not count it.
-    setAllCollapsed(cfg, [root, child], false, false)
-    expect(cfg.collapsedTasks['Projects/B.md']).toEqual([child.id])
-    expect([anyCollapsed(cfg, [root, child], false), anyCollapsed(cfg, [root, child], true)]).toEqual([false, true])
+    openAll(cfg, [p], false)
+    expect(cfg.collapsedTasks[p.filePath]).toEqual([p.id])
+
+    openAll(cfg, [p], true)
+    expect(cfg.collapsedTasks[p.filePath]).toEqual([])
   })
 })

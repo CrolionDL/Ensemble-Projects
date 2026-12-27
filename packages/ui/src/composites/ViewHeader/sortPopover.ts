@@ -3,6 +3,7 @@ import { makeReorderable } from '#dom'
 import type { ChipButton } from '#primitives/ChipButton'
 import { IconButton } from '#primitives/IconButton'
 import { Popover } from '#primitives/Popover'
+import { dressSelect } from '#primitives/selectBox'
 import { type SortDir, type SortKey, MAX_SORT_RULES, t } from '@dotpm/core'
 import { renderPopHead } from '../popoverParts'
 import { renderOptionRow } from '../properties/optionList'
@@ -33,6 +34,7 @@ export interface SortPopoverProps<K extends string = SortKey> {
 export function sortDirLabel<K extends string>(field: SortField<K>, dir: SortDir): string {
   const asc = dir === 'asc'
   switch (field.id) {
+    case 'start':
     case 'due':
       return asc ? t('sort.earliest') : t('sort.latest')
     case 'progress':
@@ -88,6 +90,7 @@ export function renderSortPanel<K extends string>(parent: HTMLElement, props: So
         if (option.id !== rule.key && sort.some((other) => other.key === option.id)) continue
         field.createEl('option', { value: option.id, text: option.label }).selected = option.id === rule.key
       }
+      dressSelect(field)
       field.addEventListener('change', () => {
         const picked = props.fields.find((option) => option.id === field.value)
         if (picked) sort[index] = { key: picked.id, dir: rule.dir }
@@ -99,6 +102,7 @@ export function renderSortPanel<K extends string>(parent: HTMLElement, props: So
       for (const value of ['asc', 'desc'] as const) {
         dir.createEl('option', { value, text: sortDirLabel(current, value) }).selected = value === rule.dir
       }
+      dressSelect(dir)
       dir.addEventListener('change', () => {
         sort[index] = { key: rule.key, dir: dir.value === 'desc' ? 'desc' : 'asc' }
         changed()

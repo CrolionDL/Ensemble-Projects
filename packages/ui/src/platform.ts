@@ -46,6 +46,11 @@ export interface UiPlatform {
   createExtraButton(parent: HTMLElement): PlatformExtraButton
   createMenu(): PlatformMenu
   showNotice(message: string): void
+  /**
+   * Takes the Escape key until the returned function is called. For a host that hears keys before
+   * the page does; elsewhere a listener on the document will do.
+   */
+  holdEscape?(onEscape: () => void): () => void
   activeWindow(): Window
   activeDocument(): Document
 }
@@ -91,6 +96,11 @@ export function createMenu(): PlatformMenu {
 
 export function showNotice(message: string): void {
   platform().showNotice(message)
+}
+
+/** Null where the host leaves the key to the page. */
+export function holdEscape(onEscape: () => void): (() => void) | null {
+  return platform().holdEscape?.(onEscape) ?? null
 }
 
 export function activeWindow(): Window {

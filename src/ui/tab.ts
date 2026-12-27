@@ -4,7 +4,7 @@ import { t } from '@dotpm/core'
 import { safeAsync } from '@dotpm/ui'
 
 /** A page of one note that a tab's "More options" menu can open in the same tab. */
-export type TabPage = 'overview' | 'tasks' | 'edit' | 'note'
+export type TabPage = 'overview' | 'edit' | 'note'
 
 /** Adds the pages to the menu in the order given, each opening `path` in `leaf`. */
 export function addTabPageItems(
@@ -19,11 +19,6 @@ export function addTabPageItems(
       title: t('project.openOverview'),
       icon: 'gauge',
       open: () => plugin.router.openProjectOverview(path, leaf)
-    },
-    tasks: {
-      title: t('project.openTasks'),
-      icon: 'table',
-      open: () => plugin.router.openScope(plugin.router.tasksScope(path), leaf)
     },
     edit: { title: t('project.edit'), icon: 'settings', open: () => plugin.router.openProjectEdit(path, leaf) },
     note: { title: t('project.openAsNote'), icon: 'file-text', open: () => plugin.openAsMarkdown(path, leaf) }

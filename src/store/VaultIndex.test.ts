@@ -246,6 +246,16 @@ describe('VaultIndex', () => {
       expect(index.rollupSummary(root)).toMatchObject({ overdue: 2, latestDue: '2020-03-01' })
     })
 
+    it('takes the last due date from the project itself where it has one', async () => {
+      await vault.create('A.md', projectNote('p1', 'A'))
+      await vault.create('A_tasks/a.md', taskNote('t1', 'A1', 'p1', 'todo', '2020-01-05'))
+      await vault.create('B.md', projectNote('p2', 'B', 'parent: "[[A]]"\ndue: "2020-02-10"\n'))
+      await vault.create('B_tasks/b.md', taskNote('t2', 'B1', 'p2', 'todo', '2020-03-01'))
+      index.build()
+      expect(index.finishOf(expectDefined(index.projectRef('B.md')))).toBe('2020-02-10')
+      expect(index.rollupSummary(expectDefined(index.projectRef('A.md'))).latestDue).toBe('2020-02-10')
+    })
+
     it('rolls logged and estimated hours up through the subtree', async () => {
       const timed = (id: string, project: string, extra: string): string =>
         taskNote(id, id, project).replace('---\n\n', `${extra}---\n\n`)

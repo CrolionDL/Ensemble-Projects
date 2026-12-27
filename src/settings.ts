@@ -1,22 +1,41 @@
+import { renderTaskLayoutEditor } from '#ui/taskLayout'
+import { renderGridInputs } from '#ui/gridInputs'
 import { UI_SCALES, applyUiScale } from './ui/uiScale'
-import { App, Notice, Platform, PluginSettingTab, Setting, debounce } from 'obsidian'
+import { App, Notice, Platform, PluginSettingTab, Setting, debounce, setIcon } from 'obsidian'
 import type { SettingDefinitionItem, SettingDefinitionPage } from 'obsidian'
 import type PMPlugin from './main'
+import { openWorkCalendar } from '#modals/WorkCalendarModal'
+import { scaleLabel } from './views/CalendarView'
 import {
+  type FieldMode,
   type PMSettings,
+  CALENDAR_COLORS,
+  CALENDAR_SCALES,
   DEFAULT_PALETTE_COLOR,
   DEFAULT_SETTINGS,
+  PROJECT_PAGES,
+  VIEW_MODES,
+  importantPriorities,
+  locale,
   priorityIconSetLabels,
   makeId,
   formatScale,
   parseScale,
   setDateFormat,
+  shownFields,
   t,
   thresholdConflicts,
-  tn
+  tn,
+  viewFieldLabel
 } from '@dotpm/core'
 import { saveShortcutLabel } from './utils'
-import { renderCustomFieldFields, renderCustomFieldOptions, safeAsync } from '@dotpm/ui'
+import {
+  dressSelects,
+  renderFieldsPanel,
+  renderCustomFieldFields,
+  renderCustomFieldOptions,
+  safeAsync
+} from '@dotpm/ui'
 import {
   countTaskNotesPaletteChanges,
   getTaskNotesApi,
@@ -24,7 +43,7 @@ import {
   isTaskNotesInstalled
 } from './integrations/tasknotes'
 import { renderPaletteFields, renderStatusCategory } from './ui/PaletteListEditor'
-import { rollupLabels } from './ui/ProgressRuleFields'
+import { modeLabels, rollupLabels } from './ui/ProgressRuleFields'
 import { limitHint, parseLimit, thresholdLabel } from './ui/ThresholdFields'
 import { renderPersonPicker } from './ui/PersonPicker'
 import { generateToken } from './api/LocalApiServer'
@@ -35,8 +54,31 @@ import { exportSettings, importSettings } from './modals/SettingsImportModal'
 export type { PMSettings }
 export { DEFAULT_SETTINGS }
 
+/** One choice for the reader, kept as the two settings that hold it. */
+const DEFAULT_PAGE = 'defaultPage'
+
+const SETTING_TABS = ['general', 'defaults', 'fields', 'progress', 'style', 'data'] as const
+type SettingTab = (typeof SETTING_TABS)[number]
+const TAB_ICONS: Record<SettingTab, string> = {
+  general: 'sliders-horizontal',
+  defaults: 'layout-template',
+  fields: 'list-checks',
+  progress: 'gauge',
+  style: 'palette',
+  data: 'database'
+}
+
+/** Every tab's groups stay in the page, so that search finds them all; the stylesheet shows one tab's. */
+function onTab(tab: SettingTab, groups: SettingDefinitionItem[]): SettingDefinitionItem[] {
+  return groups.map(
+    (group) => ({ ...group, cls: `pm-settings-group pm-on-tab pm-on-tab--${tab}` }) as SettingDefinitionItem
+  )
+}
+
 export class PMSettingTab extends PluginSettingTab {
   plugin: PMPlugin
+  private tab: SettingTab = 'general'
+  private searchWatch: MutationObserver | null = null
   /** A folder name is typed one character at a time; each sweep costs the whole vault. */
   private readonly rebuildIndex: () => void
 
@@ -44,289 +86,523 @@ export class PMSettingTab extends PluginSettingTab {
     super(app, plugin)
     this.plugin = plugin
     this.icon = 'chart-gantt'
+    dressSelects(this.containerEl)
     this.rebuildIndex = debounce(() => this.plugin.index.build(), 500)
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.general.heading'),
-        items: [
-          {
-            name: t('settings.projectsFolder.name'),
-            desc: t('settings.projectsFolder.desc'),
-            aliases: ['projects folder', 'location'],
-            control: {
-              type: 'folder',
-              key: 'projectsFolder',
-              defaultValue: 'Projects',
-              placeholder: t('settings.projectsFolder.placeholder')
+      this.tabBar(),
+      ...onTab('general', [
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.general.heading'),
+          items: [
+            {
+              name: t('settings.projectsFolder.name'),
+              desc: t('settings.projectsFolder.desc'),
+              aliases: ['projects folder', 'location'],
+              control: {
+                type: 'folder',
+                key: 'projectsFolder',
+                defaultValue: 'Projects',
+                placeholder: t('settings.projectsFolder.placeholder')
+              }
+            },
+            this.excludedFoldersPage(),
+            {
+              name: t('settings.saveTaskOnClose.name'),
+              desc: t('settings.saveTaskOnClose.desc'),
+              control: { type: 'toggle', key: 'saveTaskOnClose' }
+            },
+            {
+              name: t('settings.saveShortcut.name'),
+              desc: t('settings.saveShortcut.desc'),
+              aliases: ['hotkey', 'keyboard'],
+              control: {
+                type: 'dropdown',
+                key: 'editorSaveModifier',
+                options: { Shift: saveShortcutLabel('Shift'), Mod: saveShortcutLabel('Mod') }
+              }
+            },
+            {
+              name: t('settings.showReleaseNotes.name'),
+              desc: t('settings.showReleaseNotes.desc'),
+              aliases: ['changelog', "what's new", 'update'],
+              control: { type: 'toggle', key: 'showReleaseNotes' }
             }
-          },
-          this.excludedFoldersPage(),
-          {
-            name: t('settings.projectSurface.name'),
-            desc: t('settings.projectSurface.desc'),
-            aliases: ['click', 'project list', 'overview'],
-            control: {
-              type: 'dropdown',
-              key: 'projectSurface',
-              options: { overview: t('settings.projectSurface.overview'), tasks: t('settings.projectSurface.tasks') }
-            }
-          },
-          {
-            name: t('settings.defaultView.name'),
-            desc: t('settings.defaultView.desc'),
-            aliases: ['default view'],
-            control: {
-              type: 'dropdown',
-              key: 'defaultView',
-              options: { table: t('views.table'), gantt: t('views.gantt'), kanban: t('views.kanban') }
-            }
-          },
-          {
-            name: t('settings.taskEditorSurface.name'),
-            desc: t('settings.taskEditorSurface.desc'),
-            control: {
-              type: 'dropdown',
-              key: 'taskEditorSurface',
-              options: { modal: t('settings.taskEditorSurface.modal'), tab: t('settings.taskEditorSurface.tab') }
-            }
-          },
-          {
-            name: t('settings.saveTaskOnClose.name'),
-            desc: t('settings.saveTaskOnClose.desc'),
-            control: { type: 'toggle', key: 'saveTaskOnClose' }
-          },
-          {
-            name: t('settings.saveShortcut.name'),
-            desc: t('settings.saveShortcut.desc'),
-            aliases: ['hotkey', 'keyboard'],
-            control: {
-              type: 'dropdown',
-              key: 'editorSaveModifier',
-              options: { Shift: saveShortcutLabel('Shift'), Mod: saveShortcutLabel('Mod') }
-            }
-          },
-          {
-            name: t('settings.showReleaseNotes.name'),
-            desc: t('settings.showReleaseNotes.desc'),
-            aliases: ['changelog', "what's new", 'update'],
-            control: { type: 'toggle', key: 'showReleaseNotes' }
-          }
-        ]
-      },
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.taskFields.heading'),
-        items: [this.statusesPage(), this.prioritiesPage(), this.customFieldsPage(), this.teamMembersPage()]
-      },
-      this.progressGroup(),
-      this.thresholdGroup(),
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.scheduling.heading'),
-        items: [
-          {
-            name: t('settings.autoSchedule.name'),
-            desc: t('settings.autoSchedule.desc'),
-            aliases: ['dependencies'],
-            control: { type: 'toggle', key: 'autoSchedule' }
-          },
-          {
-            name: t('settings.sameDay.name'),
-            desc: t('settings.sameDay.desc'),
-            aliases: ['dependencies'],
-            control: {
-              type: 'toggle',
-              key: 'sameDayDependencies',
-              disabled: () => !this.plugin.settings.autoSchedule
-            }
-          },
-          {
-            name: t('settings.pullForward.name'),
-            desc: t('settings.pullForward.desc'),
-            aliases: ['dependencies'],
-            control: {
-              type: 'toggle',
-              key: 'pullForwardOnEarlyFinish',
-              disabled: () => !this.plugin.settings.autoSchedule
-            }
-          },
-          {
-            name: t('settings.autoArchiveDays.name'),
-            desc: t('settings.autoArchiveDays.desc'),
-            aliases: ['archive', 'cleanup', 'done'],
-            control: {
-              type: 'slider',
-              key: 'autoArchiveDays',
-              min: 0,
-              max: 90,
-              step: 1
-            }
-          }
-        ]
-      },
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.style.heading'),
-        items: [
-          {
-            name: t('settings.uiScale.name'),
-            desc: t('settings.uiScale.desc'),
-            aliases: ['appearance', 'size', 'zoom', 'font'],
-            control: {
-              type: 'slider',
-              key: 'uiScale',
-              min: UI_SCALES[0],
-              max: UI_SCALES[UI_SCALES.length - 1],
-              step: 10
-            }
-          },
-          {
-            name: t('settings.showTagColors.name'),
-            desc: t('settings.showTagColors.desc'),
-            aliases: ['appearance'],
-            control: { type: 'toggle', key: 'showTagColors' }
-          },
-          {
-            name: t('settings.dateFormat.name'),
-            desc: t('settings.dateFormat.desc'),
-            aliases: ['appearance', 'date', 'moment'],
-            control: { type: 'text', key: 'dateFormat', placeholder: 'YYYY-MM-DD' }
-          },
-          {
-            name: t('settings.priorityIcons.name'),
-            desc: t('settings.priorityIcons.desc'),
-            aliases: ['appearance', 'chevrons', 'signal'],
-            control: {
-              type: 'dropdown',
-              key: 'priorityIcons',
-              options: priorityIconSetLabels()
-            }
-          },
-          {
-            name: t('settings.showSubtreeConnections.name'),
-            desc: t('settings.showSubtreeConnections.desc'),
-            aliases: ['tree', 'indent', 'subtask'],
-            control: { type: 'toggle', key: 'showSubtreeConnections' }
-          },
-          {
-            name: t('settings.lineBorders.name'),
-            desc: t('settings.lineBorders.desc'),
-            aliases: ['grid', 'lines'],
-            control: {
-              type: 'dropdown',
-              key: 'lineBorders',
-              options: {
-                none: t('settings.lineBorders.none'),
-                horizontal: t('settings.lineBorders.horizontal'),
-                vertical: t('settings.lineBorders.vertical'),
-                both: t('settings.lineBorders.both')
+          ]
+        },
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.notifications.heading'),
+          items: [
+            {
+              name: t('settings.notificationsEnabled.name'),
+              desc: t('settings.notificationsEnabled.desc'),
+              aliases: ['notifications', 'banner'],
+              control: { type: 'toggle', key: 'notificationsEnabled' }
+            },
+            {
+              name: t('settings.notificationLeadDays.name'),
+              desc: t('settings.notificationLeadDays.desc'),
+              aliases: ['notifications', 'reminders', 'lead time'],
+              control: {
+                type: 'slider',
+                key: 'notificationLeadDays',
+                min: 1,
+                max: 14,
+                step: 1,
+                disabled: () => !this.plugin.settings.notificationsEnabled
               }
             }
-          },
-          {
-            name: t('settings.ganttGranularity.name'),
-            desc: t('settings.ganttGranularity.desc'),
-            aliases: ['timeline', 'zoom'],
-            control: {
-              type: 'dropdown',
-              key: 'ganttGranularity',
-              options: {
-                day: t('granularity.day'),
-                week: t('granularity.week'),
-                month: t('granularity.month'),
-                quarter: t('granularity.quarter'),
-                year: t('granularity.year')
+          ]
+        }
+      ]),
+      ...onTab('general', [this.workdaysGroup()]),
+      ...onTab('defaults', [
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.opening.heading'),
+          items: [
+            {
+              name: t('settings.defaultView.name'),
+              desc: t('settings.defaultView.desc'),
+              aliases: ['default view', 'click', 'project list', 'overview'],
+              control: {
+                type: 'dropdown',
+                key: DEFAULT_PAGE,
+                options: Object.fromEntries(PROJECT_PAGES.map((page) => [page, t(`views.${page}`)]))
+              }
+            },
+            {
+              name: t('settings.taskEditorSurface.name'),
+              desc: t('settings.taskEditorSurface.desc'),
+              control: {
+                type: 'dropdown',
+                key: 'taskEditorSurface',
+                options: { modal: t('settings.taskEditorSurface.modal'), tab: t('settings.taskEditorSurface.tab') }
               }
             }
-          },
-          {
-            name: t('settings.ganttWeekLabel.name'),
-            desc: t('settings.ganttWeekLabel.desc'),
-            aliases: ['timeline'],
-            control: {
-              type: 'dropdown',
-              key: 'ganttWeekLabel',
-              options: {
-                weekNumber: t('settings.ganttWeekLabel.weekNumber'),
-                dateRange: t('settings.ganttWeekLabel.dateRange'),
-                both: t('settings.ganttWeekLabel.both')
+          ]
+        },
+        this.taskLayoutGroup(),
+        this.viewGroup('table'),
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('views.gantt'),
+          items: [
+            this.viewFields('gantt'),
+            {
+              name: t('settings.ganttGranularity.name'),
+              desc: t('settings.ganttGranularity.desc'),
+              aliases: ['timeline', 'zoom'],
+              control: {
+                type: 'dropdown',
+                key: 'ganttGranularity',
+                options: {
+                  day: t('granularity.day'),
+                  week: t('granularity.week'),
+                  month: t('granularity.month'),
+                  quarter: t('granularity.quarter'),
+                  year: t('granularity.year')
+                }
+              }
+            },
+            {
+              name: t('settings.ganttWeekLabel.name'),
+              desc: t('settings.ganttWeekLabel.desc'),
+              aliases: ['timeline'],
+              control: {
+                type: 'dropdown',
+                key: 'ganttWeekLabel',
+                options: {
+                  weekNumber: t('settings.ganttWeekLabel.weekNumber'),
+                  dateRange: t('settings.ganttWeekLabel.dateRange'),
+                  both: t('settings.ganttWeekLabel.both')
+                }
+              }
+            },
+            {
+              name: t('timeline.gridLines'),
+              desc: t('settings.gridLines.desc'),
+              aliases: ['timeline', 'grid', 'lines'],
+              control: { type: 'toggle', key: 'ganttGridLines' }
+            }
+          ]
+        },
+        this.viewGroup('kanban'),
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('views.calendar'),
+          items: [
+            this.viewFields('calendar'),
+            {
+              name: t('settings.calendarScale.name'),
+              desc: t('settings.calendarScale.desc'),
+              aliases: ['calendar', 'week', 'month'],
+              control: {
+                type: 'dropdown',
+                key: 'calendarScale',
+                options: Object.fromEntries(CALENDAR_SCALES.map((scale) => [scale, scaleLabel(scale)]))
+              }
+            },
+            {
+              name: t('settings.calendarGrid.name'),
+              desc: t('settings.calendarGrid.desc'),
+              aliases: ['calendar', 'months', 'year'],
+              render: (setting: Setting) => {
+                setting.setName(t('settings.calendarGrid.name')).setDesc(t('settings.calendarGrid.desc'))
+                renderGridInputs(setting.controlEl, this.plugin.settings.calendarGrid, (grid) => {
+                  this.plugin.settings.calendarGrid = grid
+                  this.persist()
+                })
+              }
+            },
+            {
+              name: t('calendar.colors'),
+              desc: t('settings.calendarColor.desc'),
+              aliases: ['calendar', 'color'],
+              control: {
+                type: 'dropdown',
+                key: 'calendarColor',
+                options: Object.fromEntries(CALENDAR_COLORS.map((color) => [color, t(`calendar.color.${color}`)]))
+              }
+            },
+            {
+              name: t('calendar.spans'),
+              desc: t('settings.calendarSpans.desc'),
+              aliases: ['calendar', 'duration'],
+              control: { type: 'toggle', key: 'calendarSpans' }
+            }
+          ]
+        },
+        this.matrixGroup()
+      ]),
+      ...onTab('fields', [
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.taskFields.heading'),
+          items: [this.statusesPage(), this.prioritiesPage(), this.customFieldsPage(), this.teamMembersPage()]
+        }
+      ]),
+      ...onTab('progress', [
+        this.progressGroup(),
+        this.thresholdGroup(),
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.scheduling.heading'),
+          items: [
+            {
+              name: t('settings.autoSchedule.name'),
+              desc: t('settings.autoSchedule.desc'),
+              aliases: ['dependencies'],
+              control: { type: 'toggle', key: 'autoSchedule' }
+            },
+            {
+              name: t('settings.sameDay.name'),
+              desc: t('settings.sameDay.desc'),
+              aliases: ['dependencies'],
+              control: {
+                type: 'toggle',
+                key: 'sameDayDependencies',
+                disabled: () => !this.plugin.settings.autoSchedule
+              }
+            },
+            {
+              name: t('settings.pullForward.name'),
+              desc: t('settings.pullForward.desc'),
+              aliases: ['dependencies'],
+              control: {
+                type: 'toggle',
+                key: 'pullForwardOnEarlyFinish',
+                disabled: () => !this.plugin.settings.autoSchedule
+              }
+            },
+            {
+              name: t('settings.autoArchiveDays.name'),
+              desc: t('settings.autoArchiveDays.desc'),
+              aliases: ['archive', 'cleanup', 'done'],
+              control: {
+                type: 'slider',
+                key: 'autoArchiveDays',
+                min: 0,
+                max: 90,
+                step: 1
               }
             }
-          }
-        ]
-      },
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.notifications.heading'),
-        items: [
-          {
-            name: t('settings.notificationsEnabled.name'),
-            desc: t('settings.notificationsEnabled.desc'),
-            aliases: ['notifications', 'banner'],
-            control: { type: 'toggle', key: 'notificationsEnabled' }
-          },
-          {
-            name: t('settings.notificationLeadDays.name'),
-            desc: t('settings.notificationLeadDays.desc'),
-            aliases: ['notifications', 'reminders', 'lead time'],
-            control: {
-              type: 'slider',
-              key: 'notificationLeadDays',
-              min: 1,
-              max: 14,
-              step: 1,
-              disabled: () => !this.plugin.settings.notificationsEnabled
+          ]
+        }
+      ]),
+      ...onTab('style', [
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.style.heading'),
+          items: [
+            {
+              name: t('settings.uiScale.name'),
+              desc: t('settings.uiScale.desc'),
+              aliases: ['appearance', 'size', 'zoom', 'font'],
+              control: {
+                type: 'slider',
+                key: 'uiScale',
+                min: UI_SCALES[0],
+                max: UI_SCALES[UI_SCALES.length - 1],
+                step: 10
+              }
+            },
+            {
+              name: t('settings.dateFormat.name'),
+              desc: t('settings.dateFormat.desc'),
+              aliases: ['appearance', 'date', 'moment'],
+              control: { type: 'text', key: 'dateFormat', placeholder: 'YYYY-MM-DD' }
+            },
+            {
+              name: t('settings.showTagColors.name'),
+              desc: t('settings.showTagColors.desc'),
+              aliases: ['appearance'],
+              control: { type: 'toggle', key: 'showTagColors' }
+            },
+            {
+              name: t('settings.priorityIcons.name'),
+              desc: t('settings.priorityIcons.desc'),
+              aliases: ['appearance', 'chevrons', 'signal'],
+              control: {
+                type: 'dropdown',
+                key: 'priorityIcons',
+                options: priorityIconSetLabels()
+              }
+            },
+            {
+              name: t('settings.showSubtreeConnections.name'),
+              desc: t('settings.showSubtreeConnections.desc'),
+              aliases: ['tree', 'indent', 'subtask'],
+              control: { type: 'toggle', key: 'showSubtreeConnections' }
+            },
+            {
+              name: t('settings.lineBorders.name'),
+              desc: t('settings.lineBorders.desc'),
+              aliases: ['grid', 'lines'],
+              control: {
+                type: 'dropdown',
+                key: 'lineBorders',
+                options: {
+                  none: t('settings.lineBorders.none'),
+                  horizontal: t('settings.lineBorders.horizontal'),
+                  vertical: t('settings.lineBorders.vertical'),
+                  both: t('settings.lineBorders.both')
+                }
+              }
             }
-          }
-        ]
-      },
-      this.localApiGroup(),
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('settings.integrations.heading'),
-        visible: () => isTaskNotesInstalled(this.app),
-        items: [this.taskNotesPage()]
-      },
-      {
-        type: 'group',
-        cls: 'pm-settings-group',
-        heading: t('transfer.heading'),
-        items: [
-          {
-            name: t('transfer.export'),
-            desc: t('transfer.exportDesc'),
-            aliases: ['backup', 'json', 'transfer'],
-            action: () => {
-              safeAsync(() => exportSettings(this.plugin))()
+          ]
+        }
+      ]),
+      ...onTab('data', [
+        this.localApiGroup(),
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('settings.integrations.heading'),
+          visible: () => isTaskNotesInstalled(this.app),
+          items: [this.taskNotesPage()]
+        },
+        {
+          type: 'group',
+          cls: 'pm-settings-group',
+          heading: t('transfer.heading'),
+          items: [
+            {
+              name: t('transfer.export'),
+              desc: t('transfer.exportDesc'),
+              aliases: ['backup', 'json', 'transfer'],
+              action: () => {
+                safeAsync(() => exportSettings(this.plugin))()
+              }
+            },
+            {
+              name: t('transfer.import'),
+              desc: t('transfer.importDesc'),
+              aliases: ['restore', 'backup', 'json', 'transfer'],
+              action: () => {
+                safeAsync(async () => {
+                  if (await importSettings(this.plugin)) this.update()
+                })()
+              }
             }
-          },
-          {
-            name: t('transfer.import'),
-            desc: t('transfer.importDesc'),
-            aliases: ['restore', 'backup', 'json', 'transfer'],
-            action: () => {
-              safeAsync(async () => {
-                if (await importSettings(this.plugin)) this.update()
-              })()
-            }
-          }
-        ]
-      }
+          ]
+        }
+      ])
     ]
   }
 
+  private tabBar(): SettingDefinitionItem {
+    return {
+      name: t('settings.tabs'),
+      searchable: false,
+      render: (setting: Setting) => {
+        const { settingEl } = setting
+        settingEl.empty()
+        settingEl.addClass('pm-settings-tabs')
+        this.containerEl.addClass('pm-settings-page')
+        settingEl.setAttribute('role', 'tablist')
+        const buttons = SETTING_TABS.map((id) => {
+          const button = settingEl.createEl('button', {
+            cls: 'pm-settings-tab',
+            attr: { role: 'tab' }
+          })
+          setIcon(button.createSpan('pm-settings-tab-icon'), TAB_ICONS[id])
+          button.createSpan({ text: t(`settings.tab.${id}`) })
+          button.addEventListener('click', () => {
+            this.tab = id
+            show()
+            this.containerEl.scrollTop = 0
+          })
+          return { id, button }
+        })
+        // Wide enough to stay in view, the bar has to stand outside the group it is put in.
+        settingEl.closest('.setting-group')?.addClass('pm-settings-tabs-group')
+        const show = (): void => {
+          this.containerEl.dataset.pmTab = this.tab
+          for (const { id, button } of buttons) {
+            button.toggleClass('is-active', id === this.tab)
+            button.setAttribute('aria-selected', String(id === this.tab))
+          }
+        }
+        show()
+        this.followSearch(show)
+      }
+    }
+  }
+
+  /** Obsidian's search flashes the setting it leads to; that has to be on the tab in view. */
+  private followSearch(show: () => void): void {
+    this.searchWatch?.disconnect()
+    this.searchWatch = new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        if (!(target as HTMLElement).hasClass('is-flashing')) continue
+        const group = (target as HTMLElement).closest('.pm-on-tab')
+        const tab = SETTING_TABS.find((id) => group?.hasClass(`pm-on-tab--${id}`))
+        if (!tab || tab === this.tab) continue
+        this.tab = tab
+        show()
+        ;(target as HTMLElement).scrollIntoView({ block: 'center' })
+      }
+    })
+    this.searchWatch.observe(this.containerEl, { subtree: true, attributeFilter: ['class'] })
+  }
+
+  /** What each view shows before anyone changes it there. */
+  /** A view that has no settings but its fields. */
+  private viewGroup(mode: FieldMode): SettingDefinitionItem {
+    return { type: 'group', cls: 'pm-settings-group', heading: t(`views.${mode}`), items: [this.viewFields(mode)] }
+  }
+
+  /** The fields a view starts out with, folded away under their names. */
+  private viewFields(mode: FieldMode) {
+    const { settings } = this.plugin
+    const catalog = { customFields: settings.customFields, multi: true }
+    return {
+      name: `${t(`views.${mode}`)} · ${t('settings.viewFields.name')}`,
+      desc: t('settings.viewFields.desc'),
+      aliases: ['columns', 'fields', 'card', 'label'],
+      render: (setting: Setting) => {
+        setting.setClass('pm-view-fields-setting')
+        const root = setting.controlEl.createDiv('pm-settings-fold')
+        const head = root.createEl('button', { cls: 'pm-settings-fold-head', attr: { 'aria-expanded': 'false' } })
+        setIcon(head.createSpan('pm-settings-fold-arrow'), 'chevron-right')
+        head.createSpan({ text: t('settings.viewFields.name') })
+        const note = head.createSpan('pm-settings-fold-note')
+        const list = (): void => {
+          const shown = shownFields(settings.defaultFields, mode, catalog)
+          note.setText(shown.map((id) => viewFieldLabel(id, catalog.customFields)).join(' · '))
+        }
+        list()
+        const body = root.createDiv('pm-settings-fields')
+        body.hide()
+        body.createDiv({ cls: 'setting-item-description', text: t('settings.viewFields.desc') })
+        renderFieldsPanel(body, {
+          mode,
+          only: true,
+          fields: settings.defaultFields,
+          catalog,
+          onChange: () => {
+            list()
+            this.persist()
+          }
+        })
+        head.addEventListener('click', () => {
+          const open = head.getAttribute('aria-expanded') !== 'true'
+          head.setAttribute('aria-expanded', String(open))
+          body.toggle(open)
+        })
+      }
+    }
+  }
+
+  private workdaysGroup(): SettingDefinitionItem {
+    return {
+      type: 'group',
+      cls: 'pm-settings-group',
+      heading: t('workdays.heading'),
+      items: [
+        {
+          name: t('workdays.region'),
+          desc: t('workdays.regionDesc'),
+          aliases: ['holidays', 'calendar'],
+          control: {
+            type: 'dropdown',
+            key: 'holidayRegion',
+            options: { cn: t('workdays.region.cn'), none: t('workdays.region.none') }
+          }
+        },
+        {
+          name: t('workdays.calendar'),
+          desc: t('workdays.calendarDesc'),
+          aliases: ['holidays', 'weekend'],
+          render: (setting: Setting) => {
+            setting.addButton((button) =>
+              button.setButtonText(t('workdays.open')).onClick(() => openWorkCalendar(this.plugin))
+            )
+          }
+        },
+        {
+          name: t('workdays.countFirst'),
+          desc: t('workdays.countFirstDesc'),
+          aliases: ['working days', 'due'],
+          control: { type: 'toggle', key: 'countFirstDay' }
+        },
+        {
+          name: t('workdays.countLast'),
+          desc: t('workdays.countLastDesc'),
+          aliases: ['working days', 'due'],
+          control: { type: 'toggle', key: 'countLastDay' }
+        }
+      ]
+    }
+  }
+
+  getControlValue(key: string): unknown {
+    if (key !== DEFAULT_PAGE) return super.getControlValue(key)
+    const { projectSurface, defaultView } = this.plugin.settings
+    return projectSurface === 'overview' ? 'overview' : defaultView
+  }
+
   async setControlValue(key: string, value: unknown): Promise<void> {
-    await super.setControlValue(key, value)
+    if (key === DEFAULT_PAGE) {
+      const mode = VIEW_MODES.find((entry) => entry === value)
+      await super.setControlValue('projectSurface', mode ? 'tasks' : 'overview')
+      if (mode) await super.setControlValue('defaultView', mode)
+    } else {
+      await super.setControlValue(key, value)
+    }
     // Today's pass ran against the old window, so it has to run again to reflect the new one.
     if (key === 'autoArchiveDays') {
       this.plugin.settings.lastAutoArchiveDate = ''
@@ -389,6 +665,18 @@ export class PMSettingTab extends PluginSettingTab {
           desc: t('progress.ceilingDesc'),
           aliases: ['progress', 'review'],
           control: { type: 'slider', key: 'progressCeiling', min: 0, max: 100, step: 5 }
+        },
+        {
+          name: t('progress.mode'),
+          desc: t('progress.modeDesc'),
+          aliases: ['progress', 'date', 'automatic'],
+          control: { type: 'dropdown', key: 'progressMode', options: modeLabels() }
+        },
+        {
+          name: t('progress.check'),
+          desc: t('progress.checkDesc'),
+          aliases: ['progress', 'reminder'],
+          control: { type: 'number', key: 'checkEvery', min: 0, max: 365, step: 1 }
         }
       ]
     }
@@ -597,6 +885,63 @@ export class PMSettingTab extends PluginSettingTab {
               this.persist()
               this.update()
             }
+          }
+        }
+      ]
+    }
+  }
+
+  private matrixGroup(): SettingDefinitionItem {
+    const { settings } = this.plugin
+    const named = (): string =>
+      new Intl.ListFormat(locale()).format(
+        importantPriorities(settings.priorities, settings.importantRanks).map((priority) => priority.label)
+      )
+    return {
+      type: 'group' as const,
+      cls: 'pm-settings-group',
+      heading: t('views.matrix'),
+      items: [
+        this.viewFields('matrix'),
+        {
+          name: t('settings.importantRanks.name'),
+          desc: t('settings.importantRanks.desc', { names: named() }),
+          aliases: ['quadrant', 'important', 'eisenhower'],
+          control: {
+            type: 'slider' as const,
+            key: 'importantRanks' as const,
+            min: 1,
+            max: Math.max(settings.priorities.length - 1, 1),
+            step: 1
+          }
+        },
+        {
+          name: t('settings.urgentDays.name'),
+          desc: t('settings.urgentDays.desc'),
+          aliases: ['quadrant', 'urgent', 'eisenhower'],
+          control: { type: 'slider' as const, key: 'urgentDays' as const, min: 0, max: 14, step: 1 }
+        }
+      ]
+    }
+  }
+
+  private taskLayoutGroup(): SettingDefinitionItem {
+    const { settings } = this.plugin
+    return {
+      type: 'group',
+      cls: 'pm-settings-group',
+      heading: t('taskLayout.name'),
+      items: [
+        {
+          name: t('taskLayout.name'),
+          desc: t('taskLayout.hint'),
+          aliases: ['template', 'fields', 'task'],
+          render: (setting: Setting) => {
+            setting.setClass('pm-task-layout-setting')
+            renderTaskLayoutEditor(setting.controlEl, settings.taskLayout, settings, (layout) => {
+              settings.taskLayout = layout
+              this.persist()
+            })
           }
         }
       ]

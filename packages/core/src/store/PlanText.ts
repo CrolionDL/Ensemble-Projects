@@ -32,11 +32,11 @@ export function pointsText(deviation: number, thresholds: StateThresholds): stri
   return trimmed(size, MAX_DECIMALS)
 }
 
-/** "10.6 pts behind", "3.1 pts ahead" or "On plan". */
+/** "−10.6%" behind plan, "+3.1%" ahead of it, "0%" on it. */
 export function deviationText(deviation: number, thresholds: StateThresholds): string {
   const points = pointsText(deviation, thresholds)
-  if (Math.abs(deviation) <= NOTHING || points === '0') return t('plan.onPlan')
-  return t(deviation < 0 ? 'plan.behind' : 'plan.ahead', { points })
+  if (Math.abs(deviation) <= NOTHING || points === '0') return '0%'
+  return `${deviation < 0 ? '−' : '+'}${points}%`
 }
 
 export function planStateLabel(state: PlanStatus): string {
@@ -67,7 +67,7 @@ export function stateReasons(plan: JudgedPlan, thresholds: StateThresholds): str
   if (plan.state === null) return [t('plan.notJudgedHint')]
   const reasons: string[] = []
   if (plan.deviation !== null && (plan.lagState === 'attention' || plan.lagState === 'delayed')) {
-    reasons.push(deviationText(plan.deviation, thresholds))
+    reasons.push(`${t('plan.deviation')} ${deviationText(plan.deviation, thresholds)}`)
   }
   const late = plan.keyMilestones
     .flatMap(({ task, delayDays }) => (delayDays ? [{ title: task.title, days: delayDays }] : []))

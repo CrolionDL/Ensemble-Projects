@@ -63,7 +63,7 @@
   border: 1px solid var(--pm-ghost-border);
 }
 .pm-time-log-date {
-  width: 120px;
+  flex: 0 0 auto;
 }
 .pm-time-log-hours {
   width: 60px;
@@ -157,19 +157,45 @@
   stroke: var(--color-red);
   stroke-width: 2.5;
 }
+/* Obsidian's dark tooltips stay away from the plugin's own elements, which have these. */
+:is([class^='pm-'], [class*=' pm-']):not(body) {
+  --no-tooltip: true;
+}
+.pm-tooltip,
 .pm-gantt-link-hint {
   position: fixed;
   z-index: var(--layer-tooltip);
   max-width: 320px;
-  padding: 4px 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--background-modifier-border-hover);
   border-radius: var(--radius-s);
-  background: var(--background-modifier-message);
-  font-size: var(--font-ui-smaller);
-  color: var(--text-on-accent);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  font-size: var(--pm-font-ui-smaller);
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
   pointer-events: none;
 }
 .pm-gantt-link-hint--blocked {
-  background: var(--background-modifier-error);
+  border-color: var(--color-red);
+  color: var(--text-error);
+}
+
+.pm-gantt-jump.clickable-icon {
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  color: var(--interactive-accent);
+}
+.pm-gantt-bar-group--found {
+  animation: pm-gantt-found 0.6s ease-in-out 0.3s 3;
+}
+@keyframes pm-gantt-found {
+  50% {
+    filter: drop-shadow(0 0 5px var(--interactive-accent)) brightness(1.25);
+  }
 }
 
 .pm-gantt-milestone {

@@ -43,6 +43,7 @@ export interface ViewSettings {
   ganttWeekLabel: GanttWeekLabel
   ganttGranularity: GanttGranularity
   holidays: string[]
+  workdays: string[]
 }
 
 /**
@@ -51,6 +52,7 @@ export interface ViewSettings {
  */
 export interface ViewModel {
   sort: SortRule[]
+  ganttSort?: SortRule[]
   group: GroupState
   fields: ViewFields
   nonWorkingDays: NonWorkingDays

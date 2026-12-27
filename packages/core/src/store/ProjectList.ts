@@ -4,6 +4,7 @@ import {
   type ProjectListState,
   type ProjectProgress,
   type ProjectSortRule,
+  DEFAULT_PROJECT_LIST_FIELDS,
   PROJECT_LIST_FIELDS
 } from '../types'
 import { sameValue } from './ViewState'
@@ -165,7 +166,19 @@ export function arrangeProjects(
   return { groups, shown: hit.size, total }
 }
 
-/** The columns as the project list keeps them: undefined once every column shows in the default order. */
+/** What the project list showed as one "progress" column before 0.2.0. */
+const OLD_PROGRESS: readonly ProjectListField[] = ['timeline', 'actual', 'expected', 'deviation', 'state']
+
+/** The columns a saved list names, one saved before 0.2.0 included. */
+export function readProjectFields(fields: readonly string[] | undefined): ProjectListField[] {
+  if (!fields) return [...DEFAULT_PROJECT_LIST_FIELDS]
+  const named = fields.flatMap((id) =>
+    id === 'progress' ? OLD_PROGRESS : PROJECT_LIST_FIELDS.filter((field) => field === id)
+  )
+  return [...new Set(named)]
+}
+
+/** The columns as the project list keeps them: undefined while the default ones show. */
 export function tidyProjectFields(fields: readonly ProjectListField[] | undefined): ProjectListField[] | undefined {
-  return !fields || sameValue(fields, PROJECT_LIST_FIELDS) ? undefined : [...fields]
+  return !fields || sameValue(fields, DEFAULT_PROJECT_LIST_FIELDS) ? undefined : [...fields]
 }

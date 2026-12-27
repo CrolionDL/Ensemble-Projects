@@ -1,9 +1,13 @@
 import { openReport } from '#modals/ReportModal'
 import { openSnapshot } from '#modals/SnapshotModal'
-import { MarkdownView, Notice, Platform, Plugin, WorkspaceLeaf, type ViewState } from 'obsidian'
+import { ItemView, MarkdownView, Notice, Platform, Plugin, WorkspaceLeaf, type ViewState } from 'obsidian'
 import {
   DEFAULT_PALETTE_COLOR,
   DEFAULT_SETTINGS,
+  OLD_CALENDAR_SCALES,
+  DEFAULT_TASK_LAYOUT,
+  readCalendarGrid,
+  readTaskLayout,
   defaultPriorities,
   defaultStatuses,
   makeDefaultFilter,
@@ -30,6 +34,8 @@ import {
   matchPersonNotes,
   personLink,
   ProjectStore,
+  ALL_PROJECTS,
+  rememberProjectSet,
   scopeKey,
   VaultIndex,
   type ProjectRef,
@@ -39,6 +45,7 @@ import { tokenMatches } from '@dotpm/api'
 import { safeAsync } from '@dotpm/ui'
 import { around } from 'monkey-around'
 import { installObsidianPlatform } from './platform'
+import { installTooltips } from '#ui/tooltips'
 import { PMSettingTab } from './settings'
 import { ProjectView, PM_PROJECT_VIEW_TYPE } from './views/ProjectView'
 import { ProjectOverviewView, PM_PROJECT_OVERVIEW_VIEW_TYPE } from './views/ProjectOverviewView'
@@ -59,7 +66,7 @@ import {
   confirmDialog,
   promptText
 } from './ui/ModalFactory'
-import { Notifier } from './components/Notifier'
+import { Reminders } from './components/Reminders'
 import { AutoArchiver } from './components/AutoArchiver'
 import { IdRepair } from './components/IdRepair'
 import { migrateBoardCardConfig, migrateProjects, migrateProjectLayout, migrateTaskRefs } from './migration'
@@ -76,7 +83,7 @@ export default class PMPlugin extends Plugin {
   /** The project the last new task went to, offered first for the next one. */
   lastTaskProject: string | null = null
   index!: VaultIndex
-  notifier!: Notifier
+  reminders!: Reminders
   autoArchiver!: AutoArchiver
   idRepair!: IdRepair
   router!: PMViewRouter
@@ -112,7 +119,8 @@ export default class PMPlugin extends Plugin {
   }
 
   async onload(): Promise<void> {
-    installObsidianPlatform()
+    installObsidianPlatform(this.app)
+    installTooltips(this)
     await this.loadSettings()
     setDateFormat(this.settings.dateFormat)
     registerIcons()
@@ -130,7 +138,7 @@ export default class PMPlugin extends Plugin {
     this.updateDraft = new UpdateDraft(this.app.loadLocalStorage(DRAFT_KEY), (entries) =>
       this.app.saveLocalStorage(DRAFT_KEY, entries)
     )
-    this.notifier = new Notifier(this)
+    this.reminders = new Reminders(this)
     this.autoArchiver = new AutoArchiver(this)
     this.idRepair = new IdRepair(this)
     this.router = new PMViewRouter(this)
@@ -278,6 +286,8 @@ export default class PMPlugin extends Plugin {
       id: 'open-all-projects',
       name: t('commands.openAllProjects'),
       callback: () => {
+        rememberProjectSet(this.settings, ALL_PROJECTS, { added: [] })
+        void this.saveSettings()
         void this.router.openScope({ kind: 'vault' })
       }
     })
@@ -397,7 +407,7 @@ export default class PMPlugin extends Plugin {
     })
 
     this.addSettingTab(new PMSettingTab(this.app, this))
-    this.notifier.start()
+    this.reminders.start()
     this.autoArchiver.start()
     this.idRepair.start()
   }
@@ -412,7 +422,7 @@ export default class PMPlugin extends Plugin {
 
   onunload(): void {
     clearUiScale(this.app)
-    this.notifier.stop()
+    this.reminders.stop()
     void this.localApi.stop()
   }
 
@@ -496,11 +506,21 @@ export default class PMPlugin extends Plugin {
     if (!saved?.priorities?.length) this.settings.priorities = defaultPriorities()
     if (!this.settings.projectFilters) this.settings.projectFilters = {}
     if (!this.settings.scopeViews) this.settings.scopeViews = {}
+    if (!this.settings.projectSets) this.settings.projectSets = {}
     if (!this.settings.collapsedTasks) this.settings.collapsedTasks = {}
     if (!this.settings.collapsedProjects) this.settings.collapsedProjects = []
+    if (!this.settings.collapsedHeat) this.settings.collapsedHeat = []
     if (!this.settings.excludedFolders) this.settings.excludedFolders = []
 
     let migrated = false
+    const oldGrid = OLD_CALENDAR_SCALES[this.settings.calendarScale as string]
+    if (oldGrid) {
+      Object.assign(this.settings, { calendarScale: 'months', calendarGrid: oldGrid })
+      migrated = true
+    }
+    this.settings.calendarGrid = readCalendarGrid(this.settings.calendarGrid)
+    const { taskLayout } = this.settings
+    this.settings.taskLayout = readTaskLayout(taskLayout) ?? structuredClone(DEFAULT_TASK_LAYOUT)
     // Filters were keyed by project path before a view could cover several projects.
     for (const key of Object.keys(this.settings.projectFilters)) {
       if (key.includes(':')) continue
@@ -676,7 +696,8 @@ export default class PMPlugin extends Plugin {
     await migrateBoardCardConfig(this)
     await this.idRepair.check()
     await this.cleanupStaleProjectFilters()
-    this.notifier.check()
+    this.reminders.refresh()
+    this.reminders.visit(this.app.workspace.getActiveViewOfType(ItemView))
     await this.autoArchiver.check()
   }
 
@@ -722,11 +743,24 @@ export default class PMPlugin extends Plugin {
       this.app.vault.getAbstractFileByPath(path)
     )
     if (collapsedProjects.length !== this.settings.collapsedProjects.length) dirty = true
+    const collapsedHeat = this.settings.collapsedHeat.filter((path) => this.app.vault.getAbstractFileByPath(path))
+    if (collapsedHeat.length !== this.settings.collapsedHeat.length) dirty = true
+    const projectSets: typeof this.settings.projectSets = {}
+    for (const [key, set] of Object.entries(this.settings.projectSets)) {
+      const added = set.added?.filter((path) => this.app.vault.getAbstractFileByPath(path)) ?? []
+      const gone = key !== ALL_PROJECTS && !this.app.vault.getAbstractFileByPath(key)
+      if (gone || added.length !== (set.added?.length ?? 0)) dirty = true
+      if (!gone && (added.length || set.alone)) {
+        projectSets[key] = { ...(added.length && { added }), ...(set.alone && { alone: true }) }
+      }
+    }
     if (dirty) {
+      this.settings.projectSets = projectSets
       this.settings.projectFilters = cleaned
       this.settings.scopeViews = cleanedScopeViews
       this.settings.collapsedTasks = cleanedCollapsed
       this.settings.collapsedProjects = collapsedProjects
+      this.settings.collapsedHeat = collapsedHeat
       await this.saveSettings()
     }
   }
@@ -736,15 +770,23 @@ export default class PMPlugin extends Plugin {
   }
 
   async toggleProjectCollapsed(path: string): Promise<void> {
-    const collapsed = this.settings.collapsedProjects
-    const at = collapsed.indexOf(path)
-    if (at === -1) collapsed.push(path)
-    else collapsed.splice(at, 1)
+    await this.setCollapsed('collapsedProjects', [path], !this.isProjectCollapsed(path))
+  }
+
+  /** Folds or unfolds projects, in the project list or in the weekly deviation. */
+  async setCollapsed(
+    where: 'collapsedProjects' | 'collapsedHeat',
+    paths: readonly string[],
+    collapsed: boolean
+  ): Promise<void> {
+    const others = this.settings[where].filter((path) => !paths.includes(path))
+    this.settings[where] = collapsed ? [...others, ...paths] : others
     await this.saveSettings()
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings)
+    this.reminders?.refresh()
   }
 
   showNotice(msg: string, duration = 3000): void {
@@ -804,7 +846,7 @@ export default class PMPlugin extends Plugin {
   private async linkPeopleToNotes(): Promise<void> {
     const plain: string[] = []
     for (const ref of this.index.allTaskRefs()) plain.push(...ref.assignees)
-    for (const ref of this.index.projectRefs(true)) plain.push(...ref.teamMembers)
+    for (const ref of this.index.projectRefs(true)) plain.push(...ref.teamMembers, ...(ref.owners ?? []))
     const names = dedupePeople(plain.filter((value) => !value.trim().startsWith('[[')))
     if (names.length === 0) {
       this.showNotice(t('linkPeople.allLinked'))
@@ -853,10 +895,14 @@ export default class PMPlugin extends Plugin {
     }
 
     for (const ref of this.index.projectRefs(true)) {
-      if (!ref.teamMembers.some((value) => linkFor.has(value.trim().toLowerCase()))) continue
+      const people = [...ref.teamMembers, ...(ref.owners ?? [])]
+      if (!people.some((value) => linkFor.has(value.trim().toLowerCase()))) continue
       const project = await this.store.loadProjectByPath(ref.path)
       if (!project) continue
-      await this.store.updateProject(project, { teamMembers: project.teamMembers.map(mapValue) })
+      await this.store.updateProject(project, {
+        teamMembers: project.teamMembers.map(mapValue),
+        owners: project.owners?.map(mapValue)
+      })
       projectsChanged++
     }
 
@@ -873,6 +919,7 @@ export default class PMPlugin extends Plugin {
       new Notice(t('personTasks.none', { name }))
       return
     }
+    rememberProjectSet(this.settings, ALL_PROJECTS, { added: [] })
     this.settings.projectFilters[scopeKey({ kind: 'vault' })] = {
       filter: { ...makeDefaultFilter(), conditions: [{ field: 'assignee', op: 'any', value: [person] }] },
       activeSavedViewId: null,

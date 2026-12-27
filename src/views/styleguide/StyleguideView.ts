@@ -8,9 +8,7 @@ import {
   DEFAULT_PRIORITIES,
   DEFAULT_STATUSES,
   PRIORITY_ICON_SETS,
-  PROJECT_LIST_FIELDS,
   priorityIconSetLabels,
-  makeDefaultFilter,
   makeTask,
   displayName,
   t
@@ -23,7 +21,6 @@ import {
   renderMilestoneTimeline,
   renderNoteLink,
   renderProjectChip,
-  ActionsCell,
   AssigneesCell,
   CustomFieldCell,
   type CustomFieldValue,
@@ -56,8 +53,6 @@ import {
   Checkbox,
   CollapseToggle,
   EmptyState,
-  FilterBar,
-  FilterChip,
   IconButton,
   ChipButton,
   Popover,
@@ -130,7 +125,6 @@ export class StyleguideView extends ItemView {
     this.renderSegmented()
     this.renderSplitButton()
     this.renderStepper()
-    this.renderFilterChip()
     this.renderViewSwitcher()
     this.renderPopover()
     this.group('Shared widgets')
@@ -312,14 +306,6 @@ export class StyleguideView extends ItemView {
     }
     new Stepper(row, props).setValue('120%', false, false)
     new Stepper(row, props).setValue('50%', true, false)
-  }
-
-  private renderFilterChip(): void {
-    const sec = this.section('FilterChip', 'filter-chip')
-    const row = this.row(sec, 'one value / several values / no operator')
-    new FilterChip(row).setField('Status', 'circle-dot').setOperator('is').setValue('In progress').onRemove(noop)
-    new FilterChip(row).setField('Priority', 'flag').setOperator('is any of').setValue('High, Urgent').onRemove(noop)
-    new FilterChip(row).setField('Archived', 'archive').setOperator('').setValue('Included').onRemove(noop)
   }
 
   private renderPopover(): void {
@@ -517,7 +503,7 @@ export class StyleguideView extends ItemView {
     })
     const table = sec.createEl('table', { cls: 'pm-table pm-project-table' })
     const head = table.createEl('thead').createEl('tr')
-    for (const column of ['', 'Project', 'Progress', 'Tasks', 'Members', 'Due', '']) {
+    for (const column of ['Project', 'Tasks', 'Actual', 'Members', 'Due', '']) {
       head.createEl('th', { text: column })
     }
     const tbody = table.createEl('tbody')
@@ -529,10 +515,10 @@ export class StyleguideView extends ItemView {
       treeGuides: [],
       isLastChild: false,
       childCount: 2,
-      fields: [...PROJECT_LIST_FIELDS],
+      fields: ['tasks', 'actual', 'members', 'due'],
       archived: false,
       collapsed: false,
-      progress: 30,
+      renderPlan: (cell) => cell.setText('30%'),
       tasksDone: 12,
       tasksTotal: 40,
       overdue: 0,
@@ -540,9 +526,9 @@ export class StyleguideView extends ItemView {
       dueLabel: 'Oct 30',
       dueUrgency: 'normal',
       onToggleCollapsed: noop,
+      onTitle: noop,
       onClick: noop,
-      onContextMenu: noop,
-      onActions: noop
+      onContextMenu: noop
     })
     new ProjectRow(tbody, {
       title: 'Website relaunch',
@@ -552,10 +538,10 @@ export class StyleguideView extends ItemView {
       treeGuides: [true],
       isLastChild: true,
       childCount: 0,
-      fields: [...PROJECT_LIST_FIELDS],
+      fields: ['tasks', 'actual', 'members', 'due'],
       archived: false,
       collapsed: false,
-      progress: 40,
+      renderPlan: (cell) => cell.setText('40%'),
       tasksDone: 4,
       tasksTotal: 10,
       overdue: 3,
@@ -563,9 +549,9 @@ export class StyleguideView extends ItemView {
       dueLabel: 'Jun 20',
       dueUrgency: 'overdue',
       onToggleCollapsed: noop,
+      onTitle: noop,
       onClick: noop,
-      onContextMenu: noop,
-      onActions: noop
+      onContextMenu: noop
     })
     new ProjectRow(tbody, {
       title: 'Internal tools',
@@ -575,10 +561,10 @@ export class StyleguideView extends ItemView {
       treeGuides: [],
       isLastChild: true,
       childCount: 1,
-      fields: [...PROJECT_LIST_FIELDS],
+      fields: ['tasks', 'actual', 'members', 'due'],
       archived: false,
       collapsed: true,
-      progress: 82,
+      renderPlan: (cell) => cell.setText('82%'),
       tasksDone: 31,
       tasksTotal: 38,
       overdue: 0,
@@ -586,9 +572,9 @@ export class StyleguideView extends ItemView {
       dueLabel: '',
       dueUrgency: 'normal',
       onToggleCollapsed: noop,
+      onTitle: noop,
       onClick: noop,
-      onContextMenu: noop,
-      onActions: noop
+      onContextMenu: noop
     })
     new ProjectRow(tbody, {
       title: 'Old campaign',
@@ -598,10 +584,10 @@ export class StyleguideView extends ItemView {
       treeGuides: [],
       isLastChild: true,
       childCount: 0,
-      fields: [...PROJECT_LIST_FIELDS],
+      fields: ['tasks', 'actual', 'members', 'due'],
       collapsed: false,
       archived: true,
-      progress: 100,
+      renderPlan: (cell) => cell.setText('100%'),
       tasksDone: 8,
       tasksTotal: 8,
       overdue: 0,
@@ -609,9 +595,9 @@ export class StyleguideView extends ItemView {
       dueLabel: '',
       dueUrgency: 'normal',
       onToggleCollapsed: noop,
+      onTitle: noop,
       onClick: noop,
-      onContextMenu: noop,
-      onActions: noop
+      onContextMenu: noop
     })
   }
 
@@ -741,25 +727,6 @@ export class StyleguideView extends ItemView {
       ],
       [{ icon: 'chevrons-down-up', label: 'Collapse all', onOpen: noop }]
     ])
-    new FilterBar(header.bar, {
-      filter: {
-        ...makeDefaultFilter(),
-        conditions: [
-          { field: 'status', op: 'any', value: ['todo', 'in-progress'] },
-          { field: 'due', op: 'bucket', value: 'this-week' },
-          { field: 'cf:estimate', op: 'between', value: [2, 8] },
-          { field: 'tag', op: 'none', value: ['design'] }
-        ]
-      },
-      tasks: [makeTask({ assignees: PEOPLE, tags: ['design'] })],
-      ctx: { statuses: DEFAULT_STATUSES, customFields: [{ id: 'estimate', name: 'Estimate', type: 'number' }] },
-      priorities: DEFAULT_PRIORITIES,
-      priorityIcons: 'chevrons',
-      projects: [],
-      summary: '42 of 318 shown',
-      onChange: noop,
-      onClose: noop
-    })
     header.fit()
   }
 
@@ -875,7 +842,6 @@ export class StyleguideView extends ItemView {
       new ProgressCell(tr.el, { value: task.progress, color: 'var(--interactive-accent)', onSave: noopAsync })
       new AssigneesCell(tr.el, SAMPLE_PEOPLE)
       new CustomFieldCell(tr.el, custom)
-      new ActionsCell(tr.el, { onClick: noop })
     }
   }
 }

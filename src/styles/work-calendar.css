@@ -1,0 +1,146 @@
+.modal.pm-work-modal {
+  width: min(1000px, 94vw);
+  max-width: none;
+}
+.pm-work-modal .pm-week-nav .pm-work-reset {
+  margin-left: auto;
+}
+.pm-work-unknown {
+  margin-bottom: 8px;
+  color: var(--text-warning);
+  font-size: var(--font-ui-smaller);
+}
+.pm-work-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 12px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-work-legend-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pm-work-year {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px 20px;
+  max-height: 64vh;
+  overflow-y: auto;
+  user-select: none;
+}
+.pm-work-month-name {
+  margin-bottom: 4px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+.pm-work-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.pm-work-weekday {
+  color: var(--text-faint);
+  font-size: 11px;
+  text-align: center;
+}
+.pm-work-day,
+button.pm-work-day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+.pm-work-day.pm-work-swatch {
+  width: 22px;
+  height: 20px;
+}
+button.pm-work-day {
+  cursor: pointer;
+}
+button.pm-work-day:hover {
+  box-shadow: inset 0 0 0 1px var(--interactive-accent);
+}
+button.pm-work-day:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+.pm-work-day.pm-work-day--off {
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+}
+.pm-work-day.pm-work-day--holiday {
+  background: color-mix(in srgb, var(--color-green) 24%, transparent);
+  color: var(--text-normal);
+}
+.pm-work-day.pm-work-day--worked {
+  background: color-mix(in srgb, var(--color-orange) 24%, transparent);
+}
+.pm-work-day.pm-work-day--manual::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+button.pm-work-day.pm-work-day--today {
+  color: var(--text-accent);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.pm-work-brushes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pm-work-brush-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button.pm-work-brush {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 99px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+button.pm-work-brush:hover {
+  border-color: var(--interactive-accent);
+  background: transparent;
+  color: var(--text-normal);
+}
+button.pm-work-brush[aria-checked='true'] {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+  color: var(--text-accent);
+  font-weight: 600;
+}
+.pm-work-brush-icon {
+  display: inline-flex;
+  --icon-size: 13px;
+}

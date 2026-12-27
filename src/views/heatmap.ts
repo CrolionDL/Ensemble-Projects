@@ -13,10 +13,10 @@ import {
   today,
   weeksUpTo
 } from '@dotpm/core'
-import { setTooltip } from '@dotpm/ui'
+import { CollapseToggle, setTooltip } from '@dotpm/ui'
 import { openSnapshotView } from '#modals/SnapshotViewModal'
-import { type Reading, signedPoints, weeklyReadings } from './heatReadings'
-import { renderCard } from './panels'
+import { type Reading, weeklyReadings } from './heatReadings'
+import { renderCard, renderFoldAll } from './panels'
 
 const WEEKS = 12
 
@@ -39,7 +39,7 @@ export function renderHeatmap(
   plugin: PMPlugin,
   rows: HeatRow[],
   leaf: WorkspaceLeaf,
-  scopePath?: string
+  { scopePath, redraw }: { scopePath?: string; redraw: () => void }
 ): void {
   const entries = rows.map((row) => ({
     ...row,
@@ -53,6 +53,22 @@ export function renderHeatmap(
   })
   save?.addEventListener('click', () => openSnapshot(plugin, scopePath))
 
+  // Each head with the rows up to the next one under it.
+  const heads: { path: string; children: number }[] = []
+  for (const { ref, level } of rows) {
+    if (level === 'head') heads.push({ path: ref.path, children: 0 })
+    else if (level === 'child' && heads.length) heads[heads.length - 1].children++
+  }
+  const foldable = heads.flatMap(({ path, children }) => (children ? [path] : []))
+  const setFolded = (paths: string[], folded: boolean): void => {
+    void plugin.setCollapsed('collapsedHeat', paths, folded)
+    redraw()
+  }
+  if (foldable.length) {
+    const anyOpen = foldable.some((path) => !plugin.settings.collapsedHeat.includes(path))
+    renderFoldAll(card, anyOpen, (fold) => setFolded(foldable, fold))
+  }
+
   const columns = weeksUpTo(today().toString(), WEEKS)
   const scroll = card.createDiv('pm-heat-scroll')
   const table = scroll.createEl('table', { cls: 'pm-heat' })
@@ -63,10 +79,21 @@ export function renderHeatmap(
     setTooltip(cell, t('heatmap.weekOf', { date: formatDateLong(week) }))
   }
   const body = table.createEl('tbody')
+  let folded = false
   for (const { ref, level, weeks } of entries) {
+    if (level === 'child' && folded) continue
+    if (level === 'head') folded = foldable.includes(ref.path) && plugin.settings.collapsedHeat.includes(ref.path)
     const row = body.createEl('tr')
     if (level) row.addClass(`pm-heat-row--${level}`)
     const name = row.createEl('th', { attr: { scope: 'row' } }).createDiv('pm-heat-name')
+    if (level === 'head' && foldable.includes(ref.path)) {
+      const collapsed = folded
+      new CollapseToggle(name, {
+        collapsed,
+        subject: ref.title,
+        onToggle: () => setFolded([ref.path], !collapsed)
+      })
+    } else if (level === 'head' && foldable.length) name.createSpan('pm-heat-fold-space')
     name.createSpan({ cls: 'pm-attention-dot' }).style.setProperty('--pm-glyph-color', ref.color)
     name.createSpan({ cls: 'pm-heat-title', text: ref.title })
     for (const week of columns) renderReading(row.createEl('td'), plugin, ref, weeks.get(week), leaf)
@@ -90,12 +117,15 @@ function renderReading(
   const { deviation, actual, expected } = project
   const button = cell.createEl('button', {
     cls: `pm-heat-cell pm-heat-cell--${project.state ?? 'none'}`,
-    text: deviation === null ? '—' : signedPoints(deviation, project)
+    text: deviation === null ? '—' : deviationText(deviation, project)
   })
   const lines = [`${t('heatmap.takenOn', { date: formatDateLong(snapshot.date) })} · ${planStateLabel(project.state)}`]
   if (actual !== null) lines.push(`${t('plan.actual')} ${percentText(actual)}`)
   if (expected !== null && deviation !== null) {
-    lines.push(`${t('plan.expected')} ${percentText(expected)}`, deviationText(deviation, project))
+    lines.push(
+      `${t('plan.expected')} ${percentText(expected)}`,
+      `${t('plan.deviation')} ${deviationText(deviation, project)}`
+    )
   }
   if (project.state !== project.lagState) lines.push(t('heatmap.keyLate'))
   lines.push(`${t('plan.thresholds')}: ${thresholdsText(project)}`)

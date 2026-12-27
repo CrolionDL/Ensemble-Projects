@@ -51,6 +51,11 @@ describe('viewDifferences', () => {
     expect(viewDifferences(grouped, state({ group: byPriority }))).toEqual(['group'])
   })
 
+  it('tells a changed timeline sort, and takes a view without one for the stored order', () => {
+    expect(viewDifferences(view, state({ ganttSort: [] }))).toEqual([])
+    expect(viewDifferences(view, state({ ganttSort: [{ key: 'start', dir: 'asc' }] }))).toEqual(['sort'])
+  })
+
   it('compares the fields only when the view saved them', () => {
     const narrow = { table: { visible: ['title'] } }
     expect(viewDifferences(view, state({ fields: narrow }))).toEqual([])

@@ -29,6 +29,9 @@ const WRITTEN = [
   'progressWeight',
   'progressScale',
   'progressCeiling',
+  'progressMode',
+  'checkEvery',
+  'checkedOn',
   'customFields'
 ] as const satisfies (keyof Task)[]
 

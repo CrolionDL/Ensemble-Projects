@@ -1,6 +1,7 @@
 import type PMPlugin from '#main'
 import {
   type ProgressContext,
+  type ProgressMode,
   type ProgressRollup,
   type ProgressRules,
   type ProgressScale,
@@ -9,8 +10,10 @@ import {
   parseScale,
   progressSource,
   readCeiling,
+  readCheckEvery,
   readWeight,
-  t
+  t,
+  tn
 } from '@dotpm/core'
 import { IconButton } from '@dotpm/ui'
 
@@ -20,10 +23,21 @@ export const rollupLabels = (): Record<ProgressRollup, string> => ({
   average: t('progress.rollupAverage')
 })
 
+export const modeLabels = (): Record<ProgressMode, string> => ({
+  manual: t('progress.modeManual'),
+  'by-date': t('progress.modeByDate')
+})
+
+/** "Every 7 days", or that nothing is asked. */
+export const checkText = (days: number): string =>
+  days > 0 ? tn('progress.checkEvery', days) : t('progress.checkNever')
+
 /** Why a task's progress can't be typed in, undefined when it can. */
 export function progressFixedReason(task: ProgressTask, ctx: ProgressContext): string | undefined {
   const source = progressSource(task, ctx)
   if (source === 'own') return undefined
+  if (source === 'copies') return t('progress.fromCopies')
+  if (source === 'by-date') return t('progress.fromDates')
   return t(source === 'done' ? 'progress.fromStatus' : 'progress.fromSubtasks')
 }
 
@@ -33,7 +47,8 @@ const parseNumber = (text: string): number => (text.trim() === '' ? NaN : Number
 export const RULE_TEXT = {
   weight: { format: String, parse: (text: string) => readWeight(parseNumber(text)), hint: 'progress.weightInvalid' },
   scale: { format: formatScale, parse: parseScale, hint: 'progress.scaleInvalid' },
-  ceiling: { format: String, parse: (text: string) => readCeiling(parseNumber(text)), hint: 'progress.ceilingInvalid' }
+  ceiling: { format: String, parse: (text: string) => readCeiling(parseNumber(text)), hint: 'progress.ceilingInvalid' },
+  check: { format: String, parse: (text: string) => readCheckEvery(parseNumber(text)), hint: 'progress.checkInvalid' }
 } as const
 
 /** Whose value a project gets for a rule: the nearest ancestor setting it, or the vault settings. */

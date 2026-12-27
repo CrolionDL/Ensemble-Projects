@@ -172,9 +172,9 @@ describe('TableView', () => {
     const key = task('b', { type: 'milestone', keyMilestone: true, subtasks: [task('c')] })
     show([await project('Alpha', [plain, key, task('d')])])
     const cells = [...host.querySelectorAll('.pm-table-cell-title')]
-    expect(cells.map((cell) => cell.querySelectorAll('.pm-table-milestone').length)).toEqual([1, 1, 0, 0])
-    expect(cells[0].querySelector('.pm-table-fold .pm-table-milestone')).not.toBeNull()
-    expect(cells[1].querySelector('.pm-table-title-inner > .pm-table-milestone--key')).not.toBeNull()
+    expect(cells.map((cell) => cell.querySelectorAll('.pm-milestone-mark').length)).toEqual([1, 1, 0, 0])
+    expect(cells[0].querySelector('.pm-table-fold .pm-milestone-mark')).not.toBeNull()
+    expect(cells[1].querySelector('.pm-table-title-inner > .pm-milestone-mark--key')).not.toBeNull()
     expect(host.querySelector('.pm-table-cell-title .pm-chip')).toBeNull()
   })
 

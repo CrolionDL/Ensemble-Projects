@@ -1,5 +1,6 @@
 import type PMPlugin from '#main'
 import type { ProjectRef, TaskRef } from '#store'
+import { renderCheckActions } from './checks'
 import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import { openTaskByPath } from '#ui/ModalFactory'
 import { attachTaskRefMenu } from '#ui/TaskContextMenu'
@@ -14,7 +15,14 @@ import {
   tn,
   today
 } from '@dotpm/core'
-import { type MilestonePoint, renderDueChip, renderMilestoneTimeline, safeAsync, setTooltip } from '@dotpm/ui'
+import {
+  type MilestonePoint,
+  renderDueChip,
+  renderMilestoneTimeline,
+  safeAsync,
+  setTooltip,
+  IconButton
+} from '@dotpm/ui'
 
 /** How far ahead "coming up" looks, in days. */
 const LOOKAHEAD_DAYS = 14
@@ -29,8 +37,18 @@ export function renderCard(parent: HTMLElement, title: string, note = '', cls = 
   return card
 }
 
+/** Folds a card's rows, a level at a time, while any is open, else unfolds them all; beside its title. */
+export function renderFoldAll(card: HTMLElement, anyOpen: boolean, onFold: (fold: boolean) => void): void {
+  const holder = createDiv('pm-card-folds')
+  new IconButton(holder)
+    .setIcon(anyOpen ? 'chevrons-down-up' : 'chevrons-up-down')
+    .setTooltip(t(anyOpen ? 'gantt.collapseLevel' : 'gantt.expandAll'))
+    .onClick(() => onFold(anyOpen))
+  card.querySelector('.pm-card-title')?.after(holder)
+}
+
 /** A small, faint dot for a task, a solid diamond for a milestone and a ringed one for a key milestone. */
-function renderTaskMark(parent: HTMLElement, task: TaskRef, color: string): void {
+export function renderTaskMark(parent: HTMLElement, task: TaskRef, color: string): void {
   const mark = parent.createSpan('pm-attention-dot')
   mark.style.setProperty('--pm-glyph-color', color)
   if (task.type !== 'milestone') {
@@ -47,10 +65,11 @@ function renderTaskMark(parent: HTMLElement, task: TaskRef, color: string): void
 /** What is late and what is next, each row opening its task. */
 export function renderAttention(parent: HTMLElement, plugin: PMPlugin, refs: ProjectRef[]): void {
   const due = plugin.index.openTasksDue(refs, LOOKAHEAD_DAYS)
-  const card = renderCard(parent, t('panel.attention'), due.length ? String(due.length) : '', 'pm-attention')
+  const checks = plugin.index.checksDue(refs)
+  const count = due.length + checks.length
+  const card = renderCard(parent, t('panel.attention'), count ? String(count) : '', 'pm-attention')
   if (!due.length) {
     card.createDiv({ cls: 'pm-overview-muted', text: t('panel.nothingDue', { days: LOOKAHEAD_DAYS }) })
-    return
   }
   const now = today().toString()
   for (const { task, project } of due.slice(0, MAX_ROWS)) {
@@ -69,6 +88,25 @@ export function renderAttention(parent: HTMLElement, plugin: PMPlugin, refs: Pro
   }
   if (due.length > MAX_ROWS) {
     card.createDiv({ cls: 'pm-overview-muted', text: t('panel.more', { count: due.length - MAX_ROWS }) })
+  }
+  if (!checks.length) return
+  card.createDiv({ cls: 'pm-attention-heading', text: t('check.title') })
+  for (const { task, project, days } of checks.slice(0, MAX_ROWS)) {
+    const line = card.createDiv('pm-check-row')
+    const row = line.createEl('button', { cls: 'pm-attention-row' })
+    renderTaskMark(row, task, project.color)
+    attachTaskRefMenu(row, plugin, { taskId: task.id, projectPath: project.path })
+    const text = row.createSpan('pm-attention-text')
+    text.createSpan({ cls: 'pm-attention-title', text: task.title })
+    if (refs.length > 1) text.createSpan({ cls: 'pm-attention-project', text: project.title })
+    row.addEventListener(
+      'click',
+      safeAsync(() => openTaskByPath(plugin, task.path))
+    )
+    renderCheckActions(line, plugin, project, task, days)
+  }
+  if (checks.length > MAX_ROWS) {
+    card.createDiv({ cls: 'pm-overview-muted', text: t('panel.more', { count: checks.length - MAX_ROWS }) })
   }
 }
 

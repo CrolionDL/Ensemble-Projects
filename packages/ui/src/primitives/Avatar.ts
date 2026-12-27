@@ -8,17 +8,26 @@ function initialsFor(name: string): string {
   return raw.toUpperCase()
 }
 
+/** One person: a pill in their color with their initials, or with their whole name. */
 export class Avatar {
   el: HTMLSpanElement
   private color: string | undefined
+  private full = false
 
   constructor(parentEl: HTMLElement) {
     this.el = parentEl.createSpan({ cls: 'pm-avatar' })
   }
 
+  /** Shows the whole name. Goes before `setName`. */
+  setFull(): this {
+    this.full = true
+    this.el.addClass('pm-avatar--full')
+    return this
+  }
+
   setName(name: string): this {
     const display = displayName(name)
-    this.el.setText(initialsFor(display))
+    this.el.setText(this.full ? display : initialsFor(display))
     this.el.setCssProps({ '--pm-avatar-color': this.color ?? stringToColor(display) })
     setTooltip(this.el, display)
     return this

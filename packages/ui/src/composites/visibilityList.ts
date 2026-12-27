@@ -83,7 +83,7 @@ function renderDetail(row: HTMLElement, item: VisibilityRow, props: VisibilityLi
       else input.replaceWith(detail)
     }
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') commit(true)
+      if (e.key === 'Enter' && !e.isComposing) commit(true)
       if (e.key === 'Escape') {
         e.stopPropagation()
         commit(false)

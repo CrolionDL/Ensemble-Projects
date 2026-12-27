@@ -114,7 +114,7 @@ describe('settings transfer', () => {
     ['a colour that is none', edited((file) => (file.settings.priorities = [{ id: 'a', label: 'A', color: 'no' }]))],
     ['a limit past 100', edited((file) => (file.settings.progressCeiling = 101))],
     ['one wrong type among good values', edited((file) => (file.settings.autoSchedule = 'yes'))],
-    ['an unknown choice', edited((file) => (file.settings.defaultView = 'calendar'))]
+    ['an unknown choice', edited((file) => (file.settings.defaultView = 'roadmap'))]
   ])('refuses %s and changes nothing', async (_name, text) => {
     const before = structuredClone(settings)
     const confirm = vi.fn<() => Promise<boolean>>()

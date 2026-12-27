@@ -67,7 +67,7 @@ export function renderSavedViewsPanel(parent: HTMLElement, props: SavedViewsProp
     foot.createDiv({ cls: 'pm-saved-views-storage', text: props.storageNote })
     input.focus()
     input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return
+      if (e.key !== 'Enter' || e.isComposing) return
       e.preventDefault()
       const name = input.value.trim()
       if (name) run(() => props.onSave(name, isDefault.checked))
@@ -118,7 +118,7 @@ export function renderSavedViewsPanel(parent: HTMLElement, props: SavedViewsProp
       run(() => props.onRename(view.id, name))
     }
     input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return
+      if (e.key !== 'Enter' || e.isComposing) return
       e.preventDefault()
       commit()
     })

@@ -64,6 +64,33 @@ describe('plans', () => {
     expect(index.spanOf(ref(p), JAN(12))).toMatchObject({ finish: JAN(10), forecast: JAN(12) })
   })
 
+  it('goes by the days set for a project, and tells how far its work runs over', async () => {
+    const parent = await project('总', [])
+    const p = await project('P', [task('a')], parent)
+    await store.updateProject(p, { start: JAN(2), due: JAN(7) })
+    expect(index.spanOf(ref(p), JAN(1))).toEqual({
+      start: JAN(2),
+      finish: JAN(7),
+      forecast: JAN(10),
+      own: true,
+      overrun: 3
+    })
+    // The project above covers it, and has no days of its own to run past.
+    expect(index.spanOf(ref(parent), JAN(1))).toEqual({ start: JAN(2), finish: JAN(7), forecast: JAN(10) })
+    await store.updateProject(p, { start: '', due: JAN(20) })
+    expect(index.spanOf(ref(p), JAN(1))).toEqual({ start: JAN(1), finish: JAN(20), forecast: JAN(10), own: true })
+    await store.updateProject(p, { due: '' })
+    expect(index.spanOf(ref(p), JAN(1))).toEqual({ start: JAN(1), finish: JAN(10), forecast: JAN(10) })
+    expect(vault.contentAt(p.filePath)).not.toContain('due:')
+  })
+
+  it('shows the days of a project that holds no tasks yet', async () => {
+    const p = await project('P', [])
+    expect(index.spanOf(ref(p))).toBeNull()
+    await store.updateProject(p, { start: JAN(1), due: JAN(31) })
+    expect(index.spanOf(ref(p))).toMatchObject({ start: JAN(1), finish: JAN(31), forecast: JAN(31) })
+  })
+
   it('does not judge a project without a baseline', async () => {
     const p = await project('P', [task('a', { progress: 20 })])
     expect(plan(p, JAN(10))).toMatchObject({ baseline: null, actual: 20, expected: null, state: 'no-baseline' })

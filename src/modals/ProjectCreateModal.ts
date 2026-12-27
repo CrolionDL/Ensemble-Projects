@@ -1,8 +1,8 @@
-import { App, ButtonComponent, ExtraButtonComponent, Keymap, Modal, setIcon } from 'obsidian'
+import { App, ButtonComponent, ExtraButtonComponent, Keymap, Modal, Notice, setIcon } from 'obsidian'
 import type PMPlugin from '#main'
 import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON, t } from '@dotpm/core'
 import { findIgnoringCase, newProjectFolder, projectFilePath } from '#store'
-import { safeAsync, renderPropRow, renderIconControl, renderSelectControl } from '@dotpm/ui'
+import { safeAsync, renderDateControl, renderPropRow, renderIconControl, renderSelectControl } from '@dotpm/ui'
 import { saveShortcutLabel } from '../utils'
 import { renderPersonPicker } from '#ui/PersonPicker'
 
@@ -11,6 +11,9 @@ interface Draft {
   icon: string
   color: string
   parentPath: string
+  start: string
+  due: string
+  owners: string[]
   teamMembers: string[]
   description: string
 }
@@ -22,6 +25,9 @@ export class ProjectCreateModal extends Modal {
     icon: DEFAULT_PROJECT_ICON,
     color: DEFAULT_PROJECT_COLOR,
     parentPath: '',
+    start: '',
+    due: '',
+    owners: [],
     teamMembers: [],
     description: ''
   }
@@ -55,7 +61,10 @@ export class ProjectCreateModal extends Modal {
     this.renderIcon(grid)
     this.renderColor(grid)
     this.renderParent(grid)
-    this.renderMembers(grid)
+    this.renderPeople(grid, 'owners')
+    this.renderPeople(grid, 'teamMembers')
+    this.renderDate(grid, 'start')
+    this.renderDate(grid, 'due')
 
     this.renderDescription(body)
 
@@ -193,10 +202,11 @@ export class ProjectCreateModal extends Modal {
     )
   }
 
-  private renderMembers(parent: HTMLElement): void {
+  private renderPeople(parent: HTMLElement, key: 'owners' | 'teamMembers'): void {
+    const owners = key === 'owners'
     renderPropRow(
       parent,
-      t('project.members'),
+      t(owners ? 'project.owners' : 'project.members'),
       () => {
         const cell = createDiv('pm-prop-value')
         renderPersonPicker({
@@ -204,18 +214,44 @@ export class ProjectCreateModal extends Modal {
           plugin: this.plugin,
           // The note doesn't exist yet, so links are resolved from the vault root.
           sourcePath: '',
-          addLabel: t('people.addMember'),
-          selected: () => this.draft.teamMembers,
+          addLabel: t(owners ? 'people.addOwner' : 'people.addMember'),
+          selected: () => this.draft[key],
           add: (value) => {
-            this.draft.teamMembers.push(value)
+            this.draft[key].push(value)
           },
           remove: (value) => {
-            this.draft.teamMembers = this.draft.teamMembers.filter((name) => name !== value)
+            this.draft[key] = this.draft[key].filter((name) => name !== value)
           }
         })
         return cell
       },
-      'users'
+      owners ? 'user' : 'users'
+    )
+  }
+
+  private renderDate(parent: HTMLElement, key: 'start' | 'due'): void {
+    renderPropRow(
+      parent,
+      t(key === 'start' ? 'project.start' : 'project.due'),
+      () => {
+        const cell = createDiv('pm-prop-value')
+        const draw = (): void => {
+          cell.empty()
+          renderDateControl({
+            container: cell,
+            value: this.draft[key],
+            onChange: (value) => {
+              const next = { ...this.draft, [key]: value }
+              if (next.start && next.due && next.start > next.due) new Notice(t('project.datesReversed'))
+              else this.draft[key] = value
+              draw()
+            }
+          })
+        }
+        draw()
+        return cell
+      },
+      key === 'start' ? 'play' : 'calendar-clock'
     )
   }
 
@@ -288,7 +324,10 @@ export class ProjectCreateModal extends Modal {
       icon: this.draft.icon,
       color: this.draft.color,
       description: this.draft.description,
+      owners: this.draft.owners,
       teamMembers: this.draft.teamMembers,
+      start: this.draft.start,
+      due: this.draft.due,
       parentPath: this.draft.parentPath || undefined
     })
     this.close()

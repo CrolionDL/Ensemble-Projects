@@ -6,6 +6,8 @@ import {
   formatDateLong,
   formatDateRange,
   formatDateShort,
+  formatMonth,
+  formatMonthShort,
   relativeDue,
   setDateFormat
 } from './dates'
@@ -142,5 +144,21 @@ describe('custom date format', () => {
   it('falls back to the language format when blank', () => {
     setDateFormat('   ')
     expect(formatDate('2026-03-08')).toBe('Mar 8, 2026')
+  })
+})
+
+describe('dates of equal width', () => {
+  afterEach(() => setLocale('en'))
+
+  it('writes two digits where months are numbers, so nothing beside a date moves', () => {
+    setLocale('zh')
+    const months = Array.from({ length: 12 }, (_, at) => Temporal.PlainDate.from({ year: 2027, month: at + 1, day: 5 }))
+    expect(formatMonth(months[7])).toContain('08')
+    for (const write of [formatMonth, formatMonthShort]) {
+      expect(new Set(months.map((date) => write(date).length)).size).toBe(1)
+    }
+    const weeks = Array.from({ length: 60 }, (_, at) => Temporal.PlainDate.from('2026-11-30').add({ weeks: at }))
+    const ranges = weeks.map((monday) => formatDateRange(monday, monday.add({ days: 6 })).replace(/\s/g, ''))
+    expect(new Set(ranges.map((range) => range.length)).size).toBe(1)
   })
 })

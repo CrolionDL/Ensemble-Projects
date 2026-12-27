@@ -9,13 +9,14 @@ import {
   DEFAULT_SETTINGS,
   type PMSettings,
   type Project,
+  type SortRule,
   type Task,
   findTaskById,
   makeDefaultFilter,
   makeTask,
   setLocale
 } from '@dotpm/core'
-import { GanttView } from './GanttView'
+import { GanttView, wheelAxis } from './GanttView'
 
 const menus = vi.hoisted((): { title: string; run: () => void }[] => [])
 const notices = vi.hoisted((): string[] => [])
@@ -64,6 +65,16 @@ const found = <T>(value: T | null | undefined): T => {
   return value
 }
 
+it('keeps a wheel gesture to the way it started, unless it clearly turns', () => {
+  const along = wheelAxis()
+  const wheel = (deltaX: number, deltaY: number, timeStamp: number): string => along({ deltaX, deltaY, timeStamp })
+  expect(wheel(1, 8, 0)).toBe('y')
+  expect(wheel(4, 2, 16)).toBe('y')
+  expect(wheel(40, 5, 32)).toBe('x')
+  expect(wheel(2, 3, 48)).toBe('x')
+  expect(wheel(2, 3, 400)).toBe('y')
+})
+
 describe('GanttView', () => {
   let settings: PMSettings
   let store: ProjectStore
@@ -80,7 +91,7 @@ describe('GanttView', () => {
     for (const entry of tasks) await store.insertTask(created, entry)
     return created
   }
-  const show = (projects: Project[]): void => {
+  const show = (projects: Project[], sort: SortRule[] = [], table?: string): void => {
     view = new GanttView(
       host,
       new ProjectScope({ kind: 'vault' }, projects, store),
@@ -95,7 +106,9 @@ describe('GanttView', () => {
       { table: { visible: [] }, gantt: { visible: [] }, kanban: { visible: [] } } as never,
       100,
       {},
-      () => {}
+      () => {},
+      sort,
+      { field: 'status', table }
     )
     view.render()
   }
@@ -226,7 +239,7 @@ describe('GanttView', () => {
       '2 个任务',
       '1 个任务'
     ])
-    expect(host.querySelector('.pm-gantt-group-bar title')?.textContent).toContain(`${DAY(1)} → ${DAY(8)}`)
+    expect(host.querySelector('.pm-gantt-group-bar')?.getAttribute('aria-label')).toContain(`${DAY(1)} → ${DAY(8)}`)
     for (const el of host.querySelectorAll('.pm-gantt-group-row .pm-gantt-label-progress')) {
       expect(el.textContent).toMatch(/^\d+%$/)
     }
@@ -248,5 +261,72 @@ describe('GanttView', () => {
     settings.collapsedTasks[p.filePath] = [p.id]
     show([p])
     expect(labels()).toEqual(['a'])
+  })
+
+  it('sorts by several rules, each level on its own, and then has no order to drag into', async () => {
+    const p = await project('P', [
+      task('late', 8, 9, { priority: 'low' }),
+      task('early', 1, 2, { priority: 'low' }),
+      task('none', 1, 1, { start: '', due: '', priority: 'low' }),
+      task('high', 9, 9, { priority: 'high' })
+    ])
+    await store.insertTask(p, task('sub2', 5, 6), 'early')
+    await store.insertTask(p, task('sub1', 3, 4), 'early')
+    show([p])
+    expect(labels()).toEqual(['late', 'early', 'sub2', 'sub1', 'none', 'high'])
+    expect(host.querySelector<HTMLElement>('.pm-gantt-label-row')?.draggable).toBe(true)
+
+    show(
+      [p],
+      [
+        { key: 'priority', dir: 'asc' },
+        { key: 'start', dir: 'asc' }
+      ]
+    )
+    expect(labels().slice(-6)).toEqual(['high', 'early', 'sub1', 'sub2', 'late', 'none'])
+    expect([...host.querySelectorAll<HTMLElement>('.pm-gantt-label-row')].at(-2)?.draggable).toBeFalsy()
+    show([p], [{ key: 'start', dir: 'desc' }])
+    expect(labels().slice(-6)).toEqual(['high', 'late', 'early', 'sub2', 'sub1', 'none'])
+  })
+
+  it('groups by a field instead of by project, or not at all', async () => {
+    const a = await project('A', [task('a1', 1, 3), task('a2', 5, 8, { status: 'done' })])
+    const b = await project('B', [task('b1', 2, 4)])
+    await store.insertTask(a, task('sub', 1, 2, { status: 'done' }), 'a1')
+    show([a, b], [{ key: 'start', dir: 'desc' }], 'status')
+    expect(labels()).toEqual(['To Do', 'b1', 'a1', 'sub', 'Done', 'a2'])
+    mouse(found(host.querySelector('.pm-gantt-group-row')), 'click')
+    await vi.waitFor(() => expect(labels()).toEqual(['To Do', 'Done', 'a2']))
+
+    host.empty()
+    show([a, b], [{ key: 'start', dir: 'asc' }], 'none')
+    expect(labels()).toEqual(['a1', 'sub', 'b1', 'a2'])
+    expect(host.querySelector('.pm-gantt-group-row')).toBeNull()
+  })
+
+  it('points to a bar that has been scrolled out of view, and scrolls to it', async () => {
+    const p = await project('P', [
+      task('early', 1, 2),
+      task('late', 27, 28),
+      task('undated', 1, 1, { start: '', due: '' })
+    ])
+    show([p])
+    const chart = found(host.querySelector<HTMLElement>('.pm-gantt-right'))
+    Object.defineProperty(chart, 'clientWidth', { value: 100, configurable: true })
+    const arrows = (): string[] => [...host.querySelectorAll('.pm-gantt-jump')].map((el) => el.className)
+    const at = (x: number): void => {
+      chart.scrollLeft = x
+      chart.dispatchEvent(new Event('scroll'))
+    }
+    at(0)
+    expect(arrows().every((cls) => cls.includes('--right'))).toBe(true)
+    at(100000)
+    expect(arrows()).toHaveLength(2)
+    expect(arrows().every((cls) => cls.includes('--left'))).toBe(true)
+
+    chart.scrollTo = ((to: ScrollToOptions) => at(to.left ?? 0)) as typeof chart.scrollTo
+    host.querySelector<HTMLElement>('.pm-gantt-jump')?.click()
+    expect(arrows()).toHaveLength(1)
+    expect(host.querySelector('.pm-gantt-bar-group--found')?.getAttribute('data-task-id')).toBe('early')
   })
 })

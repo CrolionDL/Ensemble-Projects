@@ -23,11 +23,13 @@ export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string =
     const plan = index.planOf(ref, asOf)
     const span = index.spanOf(ref, asOf)
     const rules = index.progressRulesOf(ref)
+    const byDate = index.byDateCount(ref)
     return {
       id: ref.id,
       title: ref.title,
       parentId: ref === root ? '' : (index.parentOf(ref.path)?.id ?? ''),
       actual: plan.actual,
+      ...(byDate ? { byDate } : {}),
       expected: plan.expected,
       // Work without dates is held to be where it should be, which is no comparison.
       deviation: plan.state === null ? null : plan.deviation,
@@ -56,7 +58,8 @@ export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string =
       planned,
       forecast,
       done
-    }))
+    })),
+    dues: refs.flatMap((ref) => index.openTasks(ref).flatMap(({ id, due }) => (due ? [{ id, due }] : [])))
   }
 }
 
@@ -91,4 +94,16 @@ export async function saveSnapshots(
     throw e
   }
   return written.map(({ file, snapshot }) => ({ ...snapshot, path: file.path }))
+}
+
+/** The saved snapshots a report can be made from, latest first, one to a day. */
+export function reportSnapshots(index: VaultIndex, ref: ProjectRef): WeekSnapshot[] {
+  const root = snapshotRoot(index, ref)
+  const byDay = new Map<string, WeekSnapshot>()
+  for (const snapshot of index.snapshotsOf(ref)) {
+    // One taken of the whole tree says more than one of a part of it.
+    const known = byDay.get(snapshot.date)
+    if (!known || known.projectId !== root.id || snapshot.projectId === root.id) byDay.set(snapshot.date, snapshot)
+  }
+  return [...byDay.values()].reverse()
 }

@@ -3,6 +3,11 @@ import {
   type Task,
   makeTask,
   isTerminalStatus,
+  getDefaultPriorityId,
+  priorityIcon,
+  progressModeOf,
+  progressSource,
+  shownProgress,
   getCompleteStatusId,
   getDefaultStatusId,
   evenWeight,
@@ -10,8 +15,16 @@ import {
   weighedTasks,
   t
 } from '@dotpm/core'
-import { renderNoteLink, Checkbox, IconButton } from '@dotpm/ui'
-import { rollupLabels } from '#ui/ProgressRuleFields'
+import {
+  renderAddButton,
+  renderDateControl,
+  renderSelectControl,
+  renderNoteLink,
+  Checkbox,
+  IconButton
+} from '@dotpm/ui'
+import type { PersonPickerOpts } from '#ui/PersonPicker'
+import { modeLabels, rollupLabels } from '#ui/ProgressRuleFields'
 import { renderWeightBar } from '#ui/ShareBar'
 
 export interface SubtasksPanelOpts {
@@ -20,15 +33,21 @@ export interface SubtasksPanelOpts {
   openSubtask: (filePath: string) => void
   /** Optional parts left open, kept by the editor across its redraws. */
   shown: Set<string>
+  /** What a subtask without a due date of its own goes by, in words. */
+  inheritedDue?: string
+  renderPeople: (container: HTMLElement, people: Pick<PersonPickerOpts, 'selected' | 'add' | 'remove'>) => void
 }
 
-/** The header count is how many subtasks sit in a terminal status. */
+/**
+ * The header count is how many subtasks sit in a terminal status. Returns what adds a title
+ * still standing in the add field, for the editor to run before it saves.
+ */
 export function renderSubtasksPanel(
   container: HTMLElement,
-  { task, config, openSubtask, shown }: SubtasksPanelOpts
-): void {
-  const { statuses } = config
-  const subSection = container.createDiv('pm-modal-section')
+  { task, config, openSubtask, shown, inheritedDue, renderPeople }: SubtasksPanelOpts
+): () => void {
+  const { statuses, priorities, priorityIcons } = config
+  const subSection = container.createDiv('pm-modal-section pm-subtasks')
 
   const subHeader = subSection.createDiv('pm-subtasks-header')
   const heading = subHeader.createEl('h4', { text: `${t('subtasks.heading')} `, cls: 'pm-modal-section-title' })
@@ -44,6 +63,84 @@ export function renderSubtasksPanel(
     }
     const done = task.subtasks.filter((s) => isTerminalStatus(s.status, statuses)).length
     countEl.setText(`${done}/${total}`)
+  }
+
+  /** Whether progress is typed in or follows the dates, as an icon that switches to the other. */
+  const renderMode = (parent: HTMLElement, sub: Task, redrawDue: () => void): void => {
+    parent.empty()
+    const source = progressSource(sub, config)
+    // Nothing to choose where the subtask is done, or adds up subtasks of its own.
+    if (source !== 'own' && source !== 'by-date') return
+    const labels = modeLabels()
+    const mode = progressModeOf(sub, config)
+    const other = mode === 'manual' ? 'by-date' : 'manual'
+    const hint = mode === 'by-date' && source === 'own' ? t('progress.needsDates') : ''
+    new IconButton(parent)
+      .setIcon(mode === 'manual' ? 'hand' : 'calendar-clock')
+      .setTooltip([t('subtasks.mode', { mode: labels[mode], other: labels[other] }), hint].filter(Boolean).join('\n'))
+      .onClick(() => {
+        // Taken over by hand from where the dates had brought it.
+        if (mode === 'by-date') sub.progress = shownProgress(sub, config)
+        sub.progressMode = other
+        // Following the dates takes dates of its own: those it went by until now, its parent's.
+        if (other === 'by-date') {
+          sub.due ||= task.due
+          if (!sub.start && task.start && task.start <= sub.due) sub.start = task.start
+          redrawDue()
+        }
+        renderMode(parent, sub, redrawDue)
+      })
+      .el.toggleClass('is-active', mode === 'by-date')
+  }
+
+  /** What is worth settling here; the rest is on the subtask's own page. */
+  const renderBasics = (row: HTMLElement, sub: Task): void => {
+    const due = row.createDiv('pm-subtask-due')
+    const drawDue = (): void => {
+      due.empty()
+      renderDateControl({
+        container: due,
+        value: sub.due,
+        emptyLabel: inheritedDue ?? t('taskForm.setDueDate'),
+        onChange: (value) => {
+          sub.due = value
+          drawDue()
+          renderMode(modeEl, sub, drawDue)
+        }
+      })
+    }
+    const priority = row.createDiv('pm-subtask-priority')
+    const drawPriority = (): void => {
+      priority.empty()
+      renderSelectControl({
+        container: priority,
+        value: sub.priority,
+        options: priorities.map(({ id, label, color }) => ({
+          id,
+          label,
+          color,
+          icon: priorityIcon(priorities, id, priorityIcons)
+        })),
+        width: 150,
+        onChange: (id) => {
+          sub.priority = id
+          drawPriority()
+        }
+      })
+    }
+    renderPeople(row.createDiv('pm-subtask-people'), {
+      selected: () => sub.assignees,
+      add: (value) => {
+        if (!sub.assignees.includes(value)) sub.assignees = [...sub.assignees, value]
+      },
+      remove: (value) => {
+        sub.assignees = sub.assignees.filter((person) => person !== value)
+      }
+    })
+    const modeEl = row.createDiv('pm-subtask-mode')
+    drawDue()
+    drawPriority()
+    renderMode(modeEl, sub, drawDue)
   }
 
   const renderSubtasks = () => {
@@ -73,6 +170,7 @@ export function renderSubtasksPanel(
       } else {
         row.createSpan({ text: sub.title, cls })
       }
+      renderBasics(row, sub)
 
       new IconButton(row)
         .setIcon('x')
@@ -96,16 +194,45 @@ export function renderSubtasksPanel(
     cls: 'pm-subtask-add-input',
     attr: { placeholder: t('subtasks.addPlaceholder') }
   })
-  addInput.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return
+  const addTyped = (): void => {
     const title = addInput.value.trim()
     if (!title) return
-    task.subtasks.push(makeTask({ title, type: 'subtask' }))
+    draft.title = title
+    task.subtasks.push(draft)
     addInput.value = ''
+    startDraft()
+    syncAdd()
     renderSubtasks()
     renderCount()
     renderWeights()
+  }
+  const basics = addRow.createDiv('pm-subtask-basics')
+  let draft: Task
+  const startDraft = (): void => {
+    draft = makeTask({
+      title: '',
+      type: 'subtask',
+      status: getDefaultStatusId(statuses),
+      priority: getDefaultPriorityId(priorities)
+    })
+    basics.empty()
+    renderBasics(basics, draft)
+  }
+  startDraft()
+  const addBtn = renderAddButton(subSection.createDiv('pm-subtask-add'), t('subtasks.add'), () => {
+    addTyped()
+    addInput.focus()
   })
+  addInput.addEventListener('keydown', (e) => {
+    // While an input method is open, Enter picks its suggestion.
+    if (e.key === 'Enter' && !e.isComposing) addTyped()
+  })
+
+  const syncAdd = (): void => {
+    addBtn.disabled = !addInput.value.trim()
+  }
+  addInput.addEventListener('input', syncAdd)
+  syncAdd()
 
   const weightsEl = subSection.createDiv('pm-subtask-weights')
   /** Changes the draft only: the subtasks' notes are written when the editor saves. */
@@ -147,4 +274,5 @@ export function renderSubtasksPanel(
     })
   }
   renderWeights()
+  return addTyped
 }

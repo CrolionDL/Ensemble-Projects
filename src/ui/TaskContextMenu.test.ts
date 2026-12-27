@@ -32,7 +32,7 @@ describe('attachTaskMenu', () => {
   it('opens the task menu in place of the default one, and leaves fields and links theirs', () => {
     const row = activeDocument.body.createDiv()
     attachTaskMenu(row, makeTask(), {
-      plugin: {} as PMPlugin,
+      plugin: { index: { copiesOf: () => [] } } as unknown as PMPlugin,
       project: makeProject('P', 'P.md'),
       onRefresh: () => Promise.resolve()
     })

@@ -5,6 +5,7 @@ import {
   clampZoom,
   dateToX,
   getSnapPoints,
+  dayOff,
   nonWorkingDay,
   stepZoom,
   xToDate,
@@ -26,7 +27,7 @@ describe('buildTimelineConfig', () => {
 
   it('runs on past the tasks until the shown days fill the minimum width', () => {
     const minWidth = 20000
-    const hideWeekends = nonWorkingDay({ weekends: true }, [])
+    const hideWeekends = nonWorkingDay({ weekends: true }, { holidays: [], workdays: [] })
     const cfg = buildTimelineConfig(tasks, 'year', { zoom: 50, isHidden: hideWeekends, minWidth })
     expect(cfg.totalWidth).toBeGreaterThanOrEqual(minWidth)
     expect(cfg.totalWidth - cfg.dayWidth).toBeLessThan(minWidth)
@@ -68,7 +69,7 @@ describe('zoom', () => {
 describe('non-working days', () => {
   const week = [makeTask({ start: '2026-03-02', due: '2026-03-13' })]
   const cfg = buildTimelineConfig(week, 'day', {
-    isHidden: nonWorkingDay({ weekends: true, holidays: true }, ['2026-03-10'])
+    isHidden: nonWorkingDay({ weekends: true, holidays: true }, { holidays: ['2026-03-10'], workdays: [] })
   })
   const date = (iso: string) => Temporal.PlainDate.from(iso)
 
@@ -87,8 +88,15 @@ describe('non-working days', () => {
     expect(xToLastDate(cfg, dateToX(cfg, date('2026-03-11'))).toString()).toBe('2026-03-09')
   })
 
+  it('keeps a weekend day that is worked', () => {
+    const lists = { holidays: [], workdays: ['2026-03-07'] }
+    const hidden = nonWorkingDay({ weekends: true }, lists)
+    expect([hidden?.(date('2026-03-07')), hidden?.(date('2026-03-08'))]).toEqual([false, true])
+    expect([dayOff(lists)(date('2026-03-07')), dayOff(lists)(date('2026-03-08'))]).toEqual([false, true])
+  })
+
   it('leaves the axis alone when nothing is hidden', () => {
-    expect(nonWorkingDay({}, ['2026-03-10'])).toBeUndefined()
-    expect(nonWorkingDay({ holidays: true }, [])).toBeUndefined()
+    expect(nonWorkingDay({}, { holidays: ['2026-03-10'], workdays: [] })).toBeUndefined()
+    expect(nonWorkingDay({ holidays: true }, { holidays: [], workdays: [] })).toBeUndefined()
   })
 })

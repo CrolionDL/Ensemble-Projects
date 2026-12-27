@@ -224,6 +224,11 @@ button.pm-chip-btn--active:hover {
 .pm-project-heading-title--link:hover {
   color: var(--interactive-accent);
 }
+.pm-project-heading-name > .pm-icon-btn {
+  flex-shrink: 0;
+  align-self: center;
+  margin-block: -4px;
+}
 .pm-project-heading-count {
   flex-shrink: 0;
   font-size: 11px;
@@ -281,15 +286,17 @@ button.pm-chip-btn--active:hover {
 .pm-table-fold .pm-collapse-toggle {
   width: 20px;
 }
-.pm-table-cell-title--fold > .pm-icon-btn {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  background: var(--background-primary);
+.pm-task-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.pm-task-name > .pm-icon-btn {
+  flex-shrink: 0;
 }
 /* The same diamonds as in the timeline and on the overview. */
-.pm-table-milestone {
+.pm-milestone-mark {
   flex-shrink: 0;
   width: 7px;
   height: 7px;
@@ -297,7 +304,7 @@ button.pm-chip-btn--active:hover {
   background: var(--color-purple);
   transform: rotate(45deg);
 }
-.pm-table-milestone--key {
+.pm-milestone-mark--key {
   width: 6px;
   height: 6px;
   outline: 1px solid var(--color-purple);
@@ -407,12 +414,10 @@ button.pm-chip-btn--active:hover {
 .pm-table-cell-progress {
   min-width: 120px;
 }
-.pm-table-cell-actions {
-  width: 40px;
-  text-align: center;
-}
+/* Set in with the names in the first column, so a project's owner stands apart from the people under it. */
 .pm-table-cell-assignees {
   min-width: 80px;
+  padding-left: calc(10px + min(var(--depth, 0), 4) * 16px);
 }
 
 .pm-task-title-text {
@@ -483,20 +488,37 @@ button.pm-chip-btn--active:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  min-width: 26px;
   height: 26px;
-  border-radius: 50%;
+  padding: 0 5px;
+  border-radius: 99px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-on-accent);
   background: var(--pm-avatar-color);
   border: 2px solid var(--background-primary);
   flex-shrink: 0;
 }
 .pm-avatar--sm {
-  width: 22px;
+  min-width: 22px;
   height: 22px;
   font-size: 9px;
+}
+.pm-avatar--full,
+.pm-avatar-stack--names > .pm-avatar {
+  height: 22px;
+  max-width: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  border-width: 0;
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-avatar--full {
+  display: inline-block;
+  align-content: center;
 }
 .pm-avatar--more {
   background: var(--background-modifier-border);
@@ -517,12 +539,35 @@ button.pm-chip-btn--active:hover {
   opacity: 0.5;
   border-style: dashed;
 }
+/* As wide as its place allows, whatever it shows, so that showing names never moves anything. */
 .pm-avatar-stack {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
   align-items: center;
+  min-width: calc(var(--pm-people, 1) * 27px + 6px);
+  overflow: hidden;
 }
-.pm-avatar-stack > .pm-avatar:not(:first-child) {
-  margin-left: -6px;
+.pm-avatar-stack > :not(:first-child) {
+  margin-left: -3px;
+}
+/* Out of the way, but there to be measured. */
+.pm-person-name {
+  position: absolute;
+  visibility: hidden;
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pm-avatar-stack--names .pm-person-initials {
+  display: none;
+}
+.pm-avatar-stack--names > :not(:first-child) {
+  margin-left: 4px;
+}
+.pm-avatar-stack--names .pm-person-name {
+  position: static;
+  visibility: visible;
 }
 
 .pm-progress {
@@ -666,4 +711,13 @@ button.pm-chip-rm {
 
 .pm-table-add-row td {
   padding: 4px 10px;
+}
+
+.pm-table-cell-workdays {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pm-table-cell-workdays--over {
+  color: var(--text-error);
 }

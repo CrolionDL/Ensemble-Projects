@@ -5,7 +5,8 @@ import {
   flattenTasks,
   Temporal,
   today,
-  parsePlainDate
+  parsePlainDate,
+  type DayLists
 } from '@dotpm/core'
 
 // Live bindings: they follow the interface size, and every draw reads them afresh.
@@ -82,14 +83,21 @@ export interface TimelineOptions {
   minWidth?: number
 }
 
-/** The days `days` leaves out: Saturdays and Sundays, and the listed holidays. */
+/** Whether a day is off: a listed holiday, or a weekend day that isn't worked. */
+export function dayOff({ holidays, workdays }: DayLists): (date: Temporal.PlainDate) => boolean {
+  const [off, worked] = [new Set(holidays), new Set(workdays)]
+  return (date) => off.has(date.toString()) || (date.dayOfWeek > 5 && !worked.has(date.toString()))
+}
+
+/** The days `days` leaves out: weekends but for the days worked, and the listed holidays. */
 export function nonWorkingDay(
   days: NonWorkingDays,
-  holidays: readonly string[]
+  { holidays, workdays }: DayLists
 ): ((date: Temporal.PlainDate) => boolean) | undefined {
   if (!days.weekends && !(days.holidays && holidays.length)) return undefined
   const off = new Set(days.holidays ? holidays : [])
-  return (date) => (!!days.weekends && date.dayOfWeek >= 6) || off.has(date.toString())
+  const worked = new Set(workdays)
+  return (date) => off.has(date.toString()) || (!!days.weekends && date.dayOfWeek > 5 && !worked.has(date.toString()))
 }
 
 export function clampZoom(zoom: number): number {

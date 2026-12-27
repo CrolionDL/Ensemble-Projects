@@ -3,13 +3,17 @@ import type PMPlugin from '#main'
 import {
   type NonWorkingDays,
   type ViewFields,
+  type GroupState,
+  type SortRule,
+  type Task,
   shownFields,
   type GanttGranularity,
   type TaskQuery,
   applyTaskFilterPromote,
   Temporal,
   today,
-  t
+  t,
+  workCalendar
 } from '@dotpm/core'
 import { personKeyer, type ProjectScope } from '#store'
 import {
@@ -22,7 +26,13 @@ import {
   nonWorkingDay,
   xToDate,
   HEADER_HEIGHT,
+  type FilterSetup,
   type GanttGroup,
+  compareTasks,
+  headGanttGroups,
+  NO_GROUPS,
+  sortTaskTree,
+  tableGroupField,
   type GanttRows,
   drawGroupBar,
   inOrder,
@@ -35,6 +45,8 @@ import { openAddTask } from '../addTask'
 import type { SubView } from '../SubView'
 import { collapsedTaskIds } from '../collapse'
 import { projectGroups } from '../projectGroups'
+import { adoptSvgTitles } from '#ui/tooltips'
+import { attachJumpArrows } from './jumpArrows'
 import { makeDragState } from './GanttDragHandler'
 import type { DragState } from './GanttDragHandler'
 import { makeLinkState, cancelLink } from './GanttLinkHandler'
@@ -49,6 +61,25 @@ import {
 } from './GanttRenderer'
 import type { RendererContext } from './GanttRenderer'
 import { renderProjectLabel, renderTaskLabel } from './TaskLabelRenderer'
+
+/** A pause this long, in ms, ends one scrolling gesture. */
+const GESTURE_GAP = 150
+
+/**
+ * Which way a wheel gesture goes. A finger moving down a trackpad always strays a little
+ * sideways; the browser ignores that where it scrolls by itself, so this has to as well.
+ */
+export function wheelAxis(): (e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'timeStamp'>) => 'x' | 'y' {
+  let axis: 'x' | 'y' = 'y'
+  let last = -Infinity
+  return ({ deltaX, deltaY, timeStamp }) => {
+    const [x, y] = [Math.abs(deltaX), Math.abs(deltaY)]
+    const turned = axis === 'y' ? x > 10 && x > 3 * y : y > 10 && y > 3 * x
+    if (timeStamp - last > GESTURE_GAP || turned) axis = x > y ? 'x' : 'y'
+    last = timeStamp
+    return axis
+  }
+}
 
 export class GanttView implements SubView {
   private scrollEl!: HTMLElement
@@ -85,7 +116,10 @@ export class GanttView implements SubView {
     private zoom: number,
     private nonWorkingDays: NonWorkingDays,
     /** Ctrl+scroll changed the zoom. */
-    private onZoom: (zoom: number) => void
+    private onZoom: (zoom: number) => void,
+    /** Empty keeps the stored order, the one rows can be dragged into. */
+    private sort: SortRule[],
+    private group: GroupState
   ) {}
 
   /** Redraws at `zoom`, keeping the date at `clientX` (or the middle of the chart) where it was. */
@@ -124,13 +158,15 @@ export class GanttView implements SubView {
     this.cleanupFns = []
   }
 
-  getScrollPosition(): { top: number; anchorDate: Temporal.PlainDate } {
+  getScrollPosition(): { top: number; anchorDate: Temporal.PlainDate; offset: number } {
     const top = this.scrollEl?.scrollTop ?? 0
     const anchorDate = this.scrollEl ? xToDate(this.cfg, this.scrollEl.scrollLeft) : today()
-    return { top, anchorDate }
+    // How far the edge is into that day, so that a redraw doesn't nudge the axis.
+    const offset = this.scrollEl ? dateToX(this.cfg, anchorDate) - this.scrollEl.scrollLeft : 0
+    return { top, anchorDate, offset }
   }
 
-  setPendingScroll(pos: { top: number; anchorDate: Temporal.PlainDate }): void {
+  setPendingScroll(pos: { top: number; anchorDate: Temporal.PlainDate; offset?: number }): void {
     this.pendingScroll = pos
   }
 
@@ -148,11 +184,11 @@ export class GanttView implements SubView {
 
     const groups = this.visibleGroups()
     this.collapsedIds = collapsedTaskIds(this.plugin.settings, this.scope.projects)
-    this.rows = layoutRows(groups, this.collapsedIds)
+    this.rows = layoutRows(groups, this.collapsedIds, this.groupField() !== NO_GROUPS)
     const shown = groups.flatMap((group) => group.tasks)
     this.cfg = buildTimelineConfig(shown, this.granularity, {
       zoom: this.zoom,
-      isHidden: nonWorkingDay(this.nonWorkingDays, this.plugin.settings.holidays),
+      isHidden: nonWorkingDay(this.nonWorkingDays, workCalendar(this.plugin.settings).exceptions()),
       minWidth: this.container.clientWidth - this.labelWidth
     })
 
@@ -260,11 +296,15 @@ export class GanttView implements SubView {
     this.renderTaskRows(leftBody, ctx)
     renderDependencyArrows(ctx)
     renderMilestoneLabels(ctx)
+    adoptSvgTitles(this.svgEl)
+    adoptSvgTitles(this.headerSvgEl)
+    this.cleanupFns.push(attachJumpArrows(rightPanel, leftBody, ctx, this.rows.tasks))
 
     // The left panel is overflow:hidden, so its wheel events would be swallowed.
+    const along = wheelAxis()
     const onLeftWheel = (e: WheelEvent) => {
-      rightPanel.scrollTop += e.deltaY
-      rightPanel.scrollLeft += e.deltaX
+      if (along(e) === 'y') rightPanel.scrollTop += e.deltaY
+      else rightPanel.scrollLeft += e.deltaX
       e.preventDefault()
     }
     leftPanel.addEventListener('wheel', onLeftWheel, { passive: false })
@@ -290,17 +330,22 @@ export class GanttView implements SubView {
       leftBody.scrollTop = rightPanel.scrollTop
     })
 
-    window.requestAnimationFrame(() => {
+    const place = (): void => {
       syncSpacer()
       if (this.pendingScroll) {
-        this.scrollEl.scrollTop = this.pendingScroll.top
-        const { anchorDate, offset = 0 } = this.pendingScroll
-        this.scrollEl.scrollLeft = Math.max(0, dateToX(this.cfg, anchorDate) - offset)
+        const { top, anchorDate, offset = 0 } = this.pendingScroll
+        rightPanel.scrollTop = top
+        rightPanel.scrollLeft = Math.max(0, dateToX(this.cfg, anchorDate) - offset)
         this.pendingScroll = null
       } else {
         this.scrollToToday()
       }
-    })
+      // The scroll event comes a frame late, which would show the names at the top for that long.
+      leftBody.scrollTop = rightPanel.scrollTop
+    }
+    // Right away when there is a size to scroll in, so that a redraw never paints the wrong place.
+    if (rightPanel.clientWidth) place()
+    else window.requestAnimationFrame(place)
   }
 
   private renderTaskRows(leftBody: HTMLElement, ctx: RendererContext): void {
@@ -312,6 +357,7 @@ export class GanttView implements SubView {
       scope: this.scope,
       statuses: this.scope.config.statuses,
       collapsedIds: this.collapsedIds,
+      canReorder: !this.sort.length,
       onRefresh: this.onRefresh
     }
     inOrder(
@@ -333,6 +379,8 @@ export class GanttView implements SubView {
       headerSvgEl: this.headerSvgEl,
       cfg: this.cfg,
       weekLabel: this.plugin.settings.ganttWeekLabel,
+      gridLines: this.plugin.settings.ganttGridLines,
+      isOff: (date) => workCalendar(this.plugin.settings).isOff(date),
       plugin: this.plugin,
       scope: this.scope,
       statuses: this.scope.config.statuses,
@@ -351,13 +399,29 @@ export class GanttView implements SubView {
     }
   }
 
-  /** Each project in scope with the tasks the filter leaves it. */
+  private setup(): FilterSetup {
+    return this.scope.filterSetup(this.query.filter, personKeyer(this.plugin.app))
+  }
+
+  private groupField(): string {
+    return tableGroupField(this.setup(), this.group)
+  }
+
+  /** The tasks the filter leaves, sorted, under the headings the view groups by. */
   private visibleGroups(): GanttGroup[] {
     const context = this.scope.filterContext(personKeyer(this.plugin.app))
-    return projectGroups(this.plugin, this.scope).map(({ project, ...group }) => ({
+    const { statuses, priorities } = this.scope.config
+    const compare = (a: Task, b: Task): number =>
+      compareTasks(a, b, this.sort, statuses, priorities, (task) => this.scope.progressOf(task.id))
+    const field = this.groupField()
+    const sorted = (tasks: Task[]): Task[] => (this.sort.length ? sortTaskTree(tasks, compare) : tasks)
+    const projects = projectGroups(this.plugin, this.scope).map(({ project, ...group }) => ({
       ...group,
-      tasks: applyTaskFilterPromote(project.tasks, this.query, context)
+      tasks: sorted(applyTaskFilterPromote(project.tasks, this.query, context))
     }))
+    if (field === 'project') return projects
+    // Without their headings the projects' tasks are in one list, so they sort as one.
+    return headGanttGroups(projects, field, this.setup()).map((group) => ({ ...group, tasks: sorted(group.tasks) }))
   }
 
   scrollToToday(): void {

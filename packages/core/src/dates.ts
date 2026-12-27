@@ -41,10 +41,30 @@ const DATE_TOKENS: Record<string, (date: Temporal.PlainDate) => string> = {
 /** Text in square brackets is kept as written. */
 const DATE_PATTERN = /\[([^[\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd/g
 
+let digits: { locale: string; months: boolean } | null = null
+
+function monthsAreNumbers(): boolean {
+  const active = locale()
+  if (digits?.locale !== active) {
+    const january = Temporal.PlainDate.from('2024-01-01').toLocaleString(active, { month: 'short' })
+    digits = { locale: active, months: /\d/.test(january) }
+  }
+  return digits.months
+}
+
+/**
+ * Two digits for every month and day in languages that write months as numbers, so that dates
+ * are equally wide and what stands beside them stays put as they change. Written over the text,
+ * as the languages' own patterns ignore being asked for two digits.
+ */
+function even(text: string): string {
+  return monthsAreNumbers() ? text.replace(/\d+/g, (number) => number.padStart(2, '0')) : text
+}
+
 function formatPlainDate(iso: string, options: Intl.DateTimeFormatOptions): string {
   const date = parsePlainDate(iso)
   if (!date) return ''
-  if (!dateFormat) return date.toLocaleString(locale(), options)
+  if (!dateFormat) return even(date.toLocaleString(locale(), options))
   return dateFormat.replace(DATE_PATTERN, (token, literal: string | undefined) => literal ?? DATE_TOKENS[token](date))
 }
 
@@ -63,10 +83,33 @@ export function formatDateLong(iso: string): string {
   return formatPlainDate(iso, { month: 'short', day: 'numeric', year: '2-digit' })
 }
 
+/** "December 2026" as the active language writes it. */
+export function formatMonth(date: Temporal.PlainDate): string {
+  const format = new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'long', timeZone: 'UTC' })
+  return even(format.format(utcDate(date)))
+}
+
+/** "Dec", or "Dec 26" with the year. */
+export function formatMonthShort(date: Temporal.PlainDate, year = false): string {
+  return even(date.toLocaleString(locale(), { month: 'short', ...(year ? { year: '2-digit' } : {}) }))
+}
+
+/** The shortest names of the days of a week, Monday first as everywhere in the plugin. */
+export function weekdayNames(): string[] {
+  const monday = Temporal.PlainDate.from('2024-01-01')
+  return Array.from({ length: 7 }, (_, days) => monday.add({ days }).toLocaleString(locale(), { weekday: 'narrow' }))
+}
+
 /** "Mar 28 - 31" in the order and punctuation the active language uses for a date range. */
 export function formatDateRange(start: Temporal.PlainDate, end: Temporal.PlainDate): string {
   const format = new Intl.DateTimeFormat(locale(), { month: 'short', day: 'numeric', timeZone: 'UTC' })
-  return format.formatRange(utcDate(start), utcDate(end))
+  // The language would add both years to a range across them, and only to that one.
+  if (start.year !== end.year) {
+    const side = (date: Temporal.PlainDate): string =>
+      monthsAreNumbers() ? `${pad(date.month, 2)}/${pad(date.day, 2)}` : format.format(utcDate(date))
+    return `${side(start)} – ${side(end)}`
+  }
+  return even(format.formatRange(utcDate(start), utcDate(end)))
 }
 
 function utcDate(date: Temporal.PlainDate): Date {

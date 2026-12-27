@@ -1,4 +1,5 @@
 import type PMPlugin from '#main'
+import { attachColumnResize } from '../columnResize'
 import {
   type TaskQuery,
   type SortKey,
@@ -12,6 +13,8 @@ import {
   type ViewFields,
   SORT_KEYS,
   columnWidth,
+  arrangedFields,
+  setFields,
   tidyFields,
   viewFieldLabel,
   flattenTasks,
@@ -102,7 +105,6 @@ export interface TableContext {
 }
 
 /** A column dragged narrower than this hides instead. */
-const HIDE_BELOW = 24
 /** Matches the title cell's `min-width` in table.css. */
 const TITLE_MIN_WIDTH = 240
 
@@ -188,12 +190,9 @@ export function renderTable(ctx: TableContext): void {
     } else {
       th.setText(label)
     }
-    attachColumnResize(th, id, ctx)
+    resizable(th, id, ctx)
   }
   paintSortIndicators()
-
-  // Actions column, which must stay last.
-  hrow.createEl('th', { cls: 'pm-table-cell-actions' })
 
   ctx.state.tableBody = table.createEl('tbody')
   fillTableBody(ctx)
@@ -214,56 +213,22 @@ export function renderTable(ctx: TableContext): void {
 }
 
 /**
- * Dragging a header's right edge sets that column's width in the view; letting go below
- * `HIDE_BELOW` hides the column instead. The title's width is only a minimum, since it
- * fills whatever the other columns leave, and it never hides.
+ * Dragging a header's right edge sets that column's width in the view, or hides it. The
+ * title's width is only a minimum, since it fills whatever the other columns leave.
  */
-function attachColumnResize(th: HTMLElement, id: string, ctx: TableContext): void {
-  th.addClass('pm-table-th-resizable')
-  const handle = th.createDiv({ cls: 'pm-table-resize', attr: { 'aria-label': t('table.resizeColumn') } })
-  handle.addEventListener('click', (e) => e.stopPropagation())
-  handle.addEventListener('pointerdown', (down: PointerEvent) => {
-    down.preventDefault()
-    down.stopPropagation()
-    handle.setPointerCapture(down.pointerId)
-    const table = th.closest('table')
-    const headers = Array.from(th.parentElement?.children ?? []).filter((cell) => cell.instanceOf(HTMLElement))
-    const startStyles = headers.map((cell) => ({ width: cell.style.width, minWidth: cell.style.minWidth }))
-    const startTableWidth = table?.offsetWidth ?? 0
-    for (const cell of headers) cell.setCssStyles({ width: `${cell.offsetWidth}px`, minWidth: `${cell.offsetWidth}px` })
-    const startWidth = th.offsetWidth
-    const isTitle = id === 'title'
-    let width = startWidth
-    th.addClass('is-resizing')
-    const move = (e: PointerEvent): void => {
-      width = Math.max(isTitle ? TITLE_MIN_WIDTH : 0, Math.round(startWidth + e.clientX - down.clientX))
-      th.setCssStyles({ width: `${width}px`, minWidth: `${width}px` })
-      table?.setCssStyles({ width: `${startTableWidth + width - startWidth}px` })
-      th.toggleClass('is-hiding', width < HIDE_BELOW)
+function resizable(th: HTMLElement, id: string, ctx: TableContext): void {
+  const isTitle = id === 'title'
+  attachColumnResize(th, isTitle ? TITLE_MIN_WIDTH : null, (width) => {
+    const list = (ctx.fields.table ??= { visible: [...ctx.columns] })
+    if (width === null) {
+      const catalog = ctx.scope.fieldCatalog()
+      const order = arrangedFields(ctx.fields, 'table', catalog)
+      setFields(ctx.fields, 'table', catalog, order, (column) => column !== id && ctx.columns.includes(column))
     }
-    const up = (): void => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      th.removeClass('is-resizing', 'is-hiding')
-      headers.forEach((cell, i) => cell.setCssStyles(startStyles[i]))
-      table?.setCssStyles({ width: '' })
-      if (width === startWidth) return
-      const list = (ctx.fields.table ??= { visible: [...ctx.columns] })
-      if (!isTitle && width < HIDE_BELOW) {
-        list.visible = ctx.columns.filter((column) => column !== id)
-        if (list.widths) Reflect.deleteProperty(list.widths, id)
-      } else if (isTitle && width === TITLE_MIN_WIDTH) {
-        if (list.widths) Reflect.deleteProperty(list.widths, id)
-      } else {
-        list.widths = { ...list.widths, [id]: width }
-      }
-      tidyFields(ctx.fields, ctx.scope.fieldCatalog())
-      ctx.onFieldsChange()
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
+    if (width !== null && !(isTitle && width === TITLE_MIN_WIDTH)) list.widths = { ...list.widths, [id]: width }
+    else if (list.widths) Reflect.deleteProperty(list.widths, id)
+    tidyFields(ctx.fields, ctx.scope.fieldCatalog())
+    ctx.onFieldsChange()
   })
 }
 
@@ -403,7 +368,7 @@ function renderWindowRows(ctx: TableContext): void {
   if (!tbody) return
 
   const rows = state.visibleRows
-  const colCount = ctx.columns.length + 2
+  const colCount = ctx.columns.length + 1
   const { start, end } = computeWindow(state)
   state.windowStart = start
   state.windowEnd = end

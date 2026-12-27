@@ -5,6 +5,9 @@
 @import './table.css';
 @import './gantt.css';
 @import './kanban.css';
+@import './calendar.css';
+@import './work-calendar.css';
+@import './matrix.css';
 @import './overview.css';
 @import './plan.css';
 @import './heatmap.css';

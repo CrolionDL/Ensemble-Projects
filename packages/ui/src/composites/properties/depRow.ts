@@ -1,5 +1,6 @@
 import { t } from '@dotpm/core'
 import { setIcon, setTooltip } from '#platform'
+import { AvatarStack, type AvatarPerson } from '#primitives/AvatarStack'
 import { IconButton } from '#primitives/IconButton'
 import { renderNoteLink } from '../noteLink'
 
@@ -14,7 +15,11 @@ export interface DepRowProps {
   title: string
   link?: DepLink | null
   tooltip?: string
+  /** Who has it, right after its title. */
+  people?: AvatarPerson[]
   onRemove?: () => void
+  /** What removing does, where the row is no dependency. */
+  removeLabel?: string
 }
 
 /**
@@ -31,9 +36,16 @@ export function renderDepRow(parent: HTMLElement, props: DepRowProps): HTMLEleme
   } else {
     renderNoteLink(row, { label: props.title, path: link.path, open: link.open, cls: 'pm-dep-title' })
   }
+  if (props.people) {
+    row.addClass('pm-dep-row--people')
+    new AvatarStack(row).setPeople(props.people).setMax(4).setSize('sm')
+  }
   if (props.tooltip) setTooltip(row, props.tooltip)
   if (props.onRemove) {
-    new IconButton(row).setIcon('x').setTooltip(t('taskForm.removeDependency')).onClick(props.onRemove)
+    new IconButton(row)
+      .setIcon('x')
+      .setTooltip(props.removeLabel ?? t('taskForm.removeDependency'))
+      .onClick(props.onRemove)
   }
   return row
 }

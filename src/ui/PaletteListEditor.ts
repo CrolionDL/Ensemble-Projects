@@ -8,7 +8,7 @@ import {
   statusCategory,
   t
 } from '@dotpm/core'
-import { IconButton, renderIconControl } from '@dotpm/ui'
+import { IconButton, dressSelect, renderIconControl } from '@dotpm/ui'
 
 /** On drop, moves the dragged item to this row's index. */
 export function wireRowDragReorder<T>(row: HTMLElement, index: number, items: T[], onChanged: () => void): void {
@@ -80,6 +80,7 @@ export function renderStatusCategory(parent: HTMLElement, status: StatusConfig, 
   const labels = categoryLabels()
   for (const category of STATUS_CATEGORIES) select.createEl('option', { value: category, text: labels[category] })
   select.value = statusCategory(status)
+  dressSelect(select)
   select.addEventListener('change', () => {
     const category = STATUS_CATEGORIES.find((known) => known === select.value)
     if (!category) return

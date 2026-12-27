@@ -25,6 +25,13 @@ export function compareTasks(
   return 0
 }
 
+/** The tasks with each level sorted on its own, so that subtasks stay with their parent. */
+export function sortTaskTree(tasks: Task[], compare: (a: Task, b: Task) => number): Task[] {
+  return tasks
+    .map((task) => (task.subtasks.length ? { ...task, subtasks: sortTaskTree(task.subtasks, compare) } : task))
+    .sort(compare)
+}
+
 function compareBy(
   a: Task,
   b: Task,
@@ -41,6 +48,11 @@ function compareBy(
       return dir * (statusSortOrder(a.status, statuses) - statusSortOrder(b.status, statuses))
     case 'priority':
       return dir * (priorityOrder(a.priority, priorities) - priorityOrder(b.priority, priorities))
+    case 'start': {
+      // A milestone often has only its date. Whichever way the dates run, a task with neither comes last.
+      const [from, to] = [a.start || a.due, b.start || b.due]
+      return from && to ? dir * from.localeCompare(to) : Number(!from) - Number(!to)
+    }
     case 'due':
       return dir * (a.due || 'zzz').localeCompare(b.due || 'zzz')
     case 'assignees':

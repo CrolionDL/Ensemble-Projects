@@ -25,18 +25,22 @@ export interface GanttRows {
 }
 
 /**
- * What the timeline draws, top to bottom. With several projects each gets a heading, a
- * sub-project's under its parent's, and one without tasks to show gets none.
+ * What the timeline draws, top to bottom. Each group gets a heading, a sub-project's under its
+ * parent's, and one without tasks to show gets none. Without `headed` the tasks stand alone.
  */
-export function layoutRows(groups: GanttGroup[], collapsedIds: ReadonlySet<string>): GanttRows {
+export function layoutRows(
+  groups: GanttGroup[],
+  collapsedIds: ReadonlySet<string>,
+  headed = groups.length > 1
+): GanttRows {
   const rows: GanttRows = { tasks: [], groups: [], count: 0 }
   const addTasks = (tasks: Task[], indent: number): void => {
     for (const { task, depth, visible } of flattenTasks(tasks, collapsedIds)) {
       if (visible) rows.tasks.push({ task, depth: depth + indent, row: rows.count++ })
     }
   }
-  if (groups.length < 2) {
-    addTasks(groups[0]?.tasks ?? [], 0)
+  if (!headed) {
+    for (const group of groups) addTasks(group.tasks, 0)
     return rows
   }
 
@@ -53,7 +57,7 @@ export function layoutRows(groups: GanttGroup[], collapsedIds: ReadonlySet<strin
 
 export interface GroupLabelActions {
   onToggle: () => unknown
-  onOpen: (event: MouseEvent) => unknown
+  onOpen?: (event: MouseEvent) => unknown
 }
 
 /** A project's heading in the task list. Without actions it only names the project. */

@@ -13,12 +13,14 @@ import {
   deviationText,
   makeTask,
   percentText,
+  readProjectFields,
   setLocale
 } from '@dotpm/core'
 import { openBaseline } from '#modals/BaselineModal'
 import { parseLimit, renderThresholdFields } from '#ui/ThresholdFields'
 import { renderMilestones } from './panels'
-import { baselineSignature, planSignature, renderBaselineCard, renderPlanRows, renderPlanStrip } from './planPanels'
+import { baselineSignature, planSignature, renderBaselineCard, renderPlanStrip } from './planPanels'
+import { flatRows, renderProjectTable } from './projectTable'
 
 vi.mock('#ui/ModalFactory', () => ({ openTaskByPath: vi.fn<() => Promise<void>>() }))
 vi.mock('obsidian', async (original) => ({
@@ -26,6 +28,7 @@ vi.mock('obsidian', async (original) => ({
   Modal: class {
     modalEl = activeDocument.body.createDiv('modal')
     contentEl = this.modalEl.createDiv()
+    scope = { register: () => undefined }
     onOpen(): void {}
     onClose(): void {}
     setTitle(): void {}
@@ -36,6 +39,12 @@ vi.mock('obsidian', async (original) => ({
       this.onClose()
       this.modalEl.remove()
     }
+  },
+  ExtraButtonComponent: class {
+    setIcon = () => this
+    setTooltip = () => this
+    setDisabled = () => this
+    onClick = () => this
   },
   ButtonComponent: class {
     buttonEl: HTMLButtonElement
@@ -89,13 +98,23 @@ describe('plan panels', () => {
     found([...from.querySelectorAll('button')].find((el) => el.textContent === text))
   const texts = (selector: string): string[] => [...host.querySelectorAll(selector)].map((el) => el.textContent)
 
-  const rows = (refs: ProjectRef[], selected: string | null = null) => {
+  const rows = (refs: ProjectRef[], opened: string[] = [], over: Partial<ReturnType<typeof flatRows>[number]> = {}) => {
     host.empty()
-    const onSelect = vi.fn<(path: string | null) => void>()
+    const onOpen = vi.fn<(path: string, open: boolean) => void>()
+    const onFoldAll = vi.fn<(fold: boolean) => void>()
     const openProject = vi.fn<(path: string) => Promise<void>>(() => Promise.resolve())
-    const list = refs.map((entry) => ({ ref: entry }))
-    renderPlanRows(host, { plugin, rows: list, title: 'Rows', selected, onSelect, openProject })
-    return { onSelect, openProject }
+    renderProjectTable(host, {
+      plugin,
+      title: 'Rows',
+      fields: readProjectFields(undefined),
+      groups: [{ rows: flatRows(refs).map((row) => ({ ...row, ...over })) }],
+      opened: new Set(opened),
+      onOpen,
+      onFoldAll,
+      openProject,
+      redraw: () => {}
+    })
+    return { onOpen, onFoldAll, openProject }
   }
 
   beforeEach(() => {
@@ -132,15 +151,17 @@ describe('plan panels', () => {
     ]
     await baseline(root)
     rows(parts.map(ref))
-    const shown = [...host.querySelectorAll('.pm-plan-row--project')].map((row) =>
-      [...row.querySelectorAll('.pm-plan-figure')].map((el) => el.textContent)
+    const shown = [...host.querySelectorAll('.pm-project-row')].map((row) =>
+      ['actual', 'expected', 'deviation', 'state']
+        .map((field) => found(row.querySelector(`.pm-plan-cell--${field}`)))
+        .map((el) => el.textContent)
     )
     expect(shown).toEqual([
-      ['实际60%', '应完成50%', '领先 10 个百分点', '正常'],
-      ['实际43%', '应完成50%', '落后 7 个百分点', '关注'],
+      ['60%', '50%', '+10%', '正常'],
+      ['43%', '50%', '−7%', '关注'],
       // c2 runs 10-20: one of eleven days, so (50 + 9.09) / 2.
-      ['实际40%', '应完成29.5%', '领先 10.5 个百分点', '正常'],
-      ['实际45%', '应完成50%', '落后 5 个百分点', '正常']
+      ['40%', '29.5%', '+10.5%', '正常'],
+      ['45%', '50%', '−5%', '正常']
     ])
     for (const [i, part] of parts.entries()) {
       const plan = index.planOf(ref(part))
@@ -151,7 +172,7 @@ describe('plan panels', () => {
 
     host.empty()
     renderPlanStrip(host, plugin, ref(root))
-    expect(texts('.pm-metric-value')).toEqual(['47%', '44.9%', '领先 2.1 个百分点', '正常'])
+    expect(texts('.pm-metric-value')).toEqual(['47%', '44.9%', '+2.1%', '正常'])
   })
 
   it('says why, naming the lag and the late key milestone', async () => {
@@ -161,7 +182,7 @@ describe('plan panels', () => {
     await store.updateTask(p, '评审', { due: DAY(23) })
     renderPlanStrip(host, plugin, ref(p))
     expect(texts('.pm-plan-state')).toEqual(['关注'])
-    expect(texts('.pm-metric-sub').at(-1)).toBe('落后 9 个百分点 · 关键里程碑“评审”晚 3 天')
+    expect(texts('.pm-metric-sub').at(-1)).toBe('偏差 −9% · 关键里程碑“评审”晚 3 天')
 
     host.empty()
     renderMilestones(host, plugin, [ref(p)])
@@ -199,13 +220,16 @@ describe('plan panels', () => {
     expect(texts('.pm-metric-label')).toEqual(['实际', '状态'])
     expect(host.textContent).toContain('未定基线')
     expect(host.textContent).not.toMatch(/落后|领先|持平/)
-    rows([ref(p)], p.filePath)
-    expect(texts('.pm-plan-row:not(.pm-plan-row--axis), .pm-plan-facts').join(' ')).not.toMatch(/落后|领先|持平|应完成/)
-    expect(texts('.pm-plan-row--axis .pm-plan-column')).toEqual(['任务', '实际', '应完成', '偏差', '状态'])
+    rows([ref(p)], [p.filePath])
+    expect(texts('.pm-project-row, .pm-plan-row:not(.pm-plan-row--axis), .pm-plan-facts').join(' ')).not.toMatch(
+      /落后|领先|持平|应完成/
+    )
+    expect(texts('.pm-plan-row--axis .pm-plan-figure')).toEqual(['实际', '应完成', '偏差', '状态'])
     renderMilestones(host, plugin, [ref(p)])
     expect(texts('.pm-timeline-late')).toEqual([])
 
     button('定基线', host).click()
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal tbody')).not.toBeNull())
     button('定基线', found(activeDocument.querySelector('.modal'))).click()
     await vi.waitFor(() => expect(index.baselinesOf(ref(p))).toHaveLength(1))
   })
@@ -216,21 +240,21 @@ describe('plan panels', () => {
     await store.updateTask(p, 'late', { due: DAY(18) })
     let calls = rows([ref(p)])
     expect(host.querySelector('.pm-plan-detail')).toBeNull()
-    found(host.querySelector<HTMLElement>('.pm-plan-row--project')).click()
-    expect(calls.onSelect).toHaveBeenCalledExactlyOnceWith(p.filePath)
+    found(host.querySelector<HTMLElement>('.pm-project-row')).click()
+    expect(calls.onOpen).toHaveBeenCalledExactlyOnceWith(p.filePath, true)
 
-    calls = rows([ref(p)], p.filePath)
+    calls = rows([ref(p)], [p.filePath])
     const detail = found(host.querySelector('.pm-plan-detail'))
     expect(detail.textContent).toContain('Ann')
-    expect(detail.querySelectorAll('.pm-plan-list .pm-plan-row')).toHaveLength(2)
+    expect(detail.querySelectorAll('.pm-plan-list .pm-plan-row:not(.pm-plan-row--axis)')).toHaveLength(2)
     expect(texts('.pm-plan-list .pm-plan-late').sort()).toEqual(['', '晚 3 天'])
-    const columns = [...detail.querySelectorAll('.pm-plan-list .pm-plan-track')].map((track) =>
-      [...track.children].map((el) => el.className)
-    )
+    const columns = [
+      ...detail.querySelectorAll('.pm-plan-list .pm-plan-row:not(.pm-plan-row--axis) .pm-plan-track')
+    ].map((track) => [...track.children].map((el) => el.className))
     expect(columns).toEqual(Array(2).fill(['pm-plan-bar', 'pm-plan-due', 'pm-plan-late']))
     button('P', host).click()
     expect(calls.openProject).toHaveBeenCalledOnce()
-    expect(calls.onSelect).not.toHaveBeenCalled()
+    expect(calls.onOpen).not.toHaveBeenCalled()
   })
 
   it('counts the tasks of a project and those past due, and marks what is archived', async () => {
@@ -238,24 +262,96 @@ describe('plan panels', () => {
     const child = await project('C', [task('c', { due: DAY(6) })], top)
     const old = await project('Old', [task('d')], top)
     await store.updateProject(old, { archived: true })
-    rows([ref(top)], top.filePath)
-    const counts = (): string[] => texts('.pm-plan-side').filter((text) => /^任务\d/.test(text))
-    expect(counts()).toEqual(['任务1/32 项已逾期', '任务0/11 项已逾期'])
+    rows([ref(top)], [top.filePath])
+    const counts = (): string[] => texts('.pm-project-row td:nth-child(2), .pm-plan-list .pm-plan-tasks')
+    expect(counts()).toEqual(['1/3逾期 2', '任务0/1'])
     expect(button(child.title, host)).toBeDefined()
     expect(host.textContent).not.toContain('Old')
 
     settings.showArchivedProjects = true
-    rows([ref(top)], top.filePath)
+    rows([ref(top)], [top.filePath])
     expect(counts()).toHaveLength(3)
     const names = texts('.pm-plan-list .pm-plan-name')
     expect(names).toContain('Old已归档')
     expect(names).toContain('C')
   })
 
+  it('shows on the tasks of a project which ones its late count is about', async () => {
+    const p = await project('P', [
+      task('self', { due: DAY(5) }),
+      task('fine', {
+        due: DAY(28),
+        subtasks: [task('below', { due: DAY(5) }), task('done', { due: DAY(5), status: 'done' })]
+      })
+    ])
+    rows([ref(p)], [p.filePath])
+    expect(texts('.pm-project-row td:nth-child(2)')[0]).toContain('逾期 2')
+    const labels = [...host.querySelectorAll('.pm-plan-list .pm-plan-tasks, .pm-plan-list .pm-plan-row')]
+      .map((el) => el.textContent ?? '')
+      .join(' ')
+    expect(host.querySelectorAll('.pm-plan-list .pm-plan-row:not(.pm-plan-row--axis)')).toHaveLength(2)
+    expect(labels).toMatch(/逾期 \d+ 天/)
+    expect(labels).toContain('逾期 1')
+  })
+
+  it('lists sub-projects in the details only where they have no rows of their own', async () => {
+    const top = await project('P', [task('a')])
+    await project('C', [task('c')], top)
+    const [row] = flatRows([ref(top)])
+    const names = (over: Partial<typeof row>): string[] => {
+      host.empty()
+      renderProjectTable(host, {
+        plugin,
+        title: 'Rows',
+        fields: ['due'],
+        groups: [{ rows: [{ ...row, ...over }] }],
+        opened: new Set([top.filePath]),
+        onOpen: () => {},
+        openProject: () => Promise.resolve(),
+        redraw: () => {}
+      })
+      return texts('.pm-plan-list .pm-plan-title')
+    }
+    expect(names({ childCount: 1 })).toEqual(['a'])
+    expect(names({ childCount: 1, collapsed: true })).toEqual(['C', 'a'])
+    expect(texts('thead th')).toEqual(['项目', '截止'])
+  })
+
+  it('folds and unfolds every row from beside the title', async () => {
+    const { onFoldAll } = rows([ref(await project('P', [task('a')]))])
+    const buttons = host.querySelectorAll<HTMLElement>('.pm-card-folds button, .pm-card-folds .pm-icon-btn')
+    expect(buttons).toHaveLength(1)
+    buttons[0].click()
+    expect(onFoldAll).toHaveBeenLastCalledWith(false)
+    host.empty()
+    const open = rows([ref(await project('Q', [task('b')]))], [], { childCount: 1, collapsible: true })
+    host.querySelector<HTMLElement>('.pm-card-folds > *')?.click()
+    expect(open.onFoldAll).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps a dragged width, and goes back to fitting on a double click', async () => {
+    const p = await project('P', [task('a')])
+    plugin.saveSettings = vi.fn<() => Promise<void>>(() => Promise.resolve())
+    settings.projectColumnWidths = { actual: 90 }
+    rows([ref(p)])
+    const actual = found(host.querySelector<HTMLElement>('.pm-project-th--actual'))
+    expect(actual.style.width).toBe('90px')
+    const grip = found(actual.querySelector<HTMLElement>('.pm-table-resize'))
+    grip.setPointerCapture = () => {}
+    const at = (type: string, clientX: number): boolean => grip.dispatchEvent(new PointerEvent(type, { clientX }))
+    at('pointerdown', 0)
+    at('pointermove', 120)
+    at('pointerup', 120)
+    expect(settings.projectColumnWidths).toEqual({ actual: 120 })
+    grip.dispatchEvent(new MouseEvent('dblclick'))
+    expect(settings.projectColumnWidths).toEqual({})
+  })
+
   it('asks for a reason to set a baseline anew, and writes nothing when cancelled', async () => {
     const root = await project('Root', [task('a')])
     const child = await project('Child', [task('b')], root)
     openBaseline(plugin, root.filePath)
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal tbody')).not.toBeNull())
     const covered = [...activeDocument.querySelectorAll('.pm-baseline-name')].map((el) => el.textContent)
     expect(covered).toEqual(['Root', 'Child'])
     expect(button('定基线').disabled).toBe(false)
@@ -265,6 +361,7 @@ describe('plan panels', () => {
 
     await baseline(child)
     openBaseline(plugin, root.filePath)
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal tbody')).not.toBeNull())
     const confirm = button('重定基线')
     const reason = found(activeDocument.querySelector('textarea'))
     const type = (text: string): void => {
@@ -281,17 +378,48 @@ describe('plan panels', () => {
     expect(index.currentBaseline(ref(root))).toMatchObject({ version: 1 })
   })
 
-  it('lists every baseline and opens its note', async () => {
-    const p = await project('P', [task('a')])
-    const [first] = await baseline(p)
+  it('lists every baseline and opens it as it was agreed', async () => {
+    const p = await project('P', [task('a'), task('b')])
+    await baseline(p)
     const before = baselineSignature(plugin, ref(p))
+    await store.updateTask(p, 'a', { due: DAY(23) })
+    await store.deleteTask(p, 'b')
+    await store.insertTask(p, task('c'))
     await baseline(p, '客户变更')
     expect(baselineSignature(plugin, ref(p))).not.toBe(before)
     renderBaselineCard(host, plugin, ref(p))
     expect(texts('tbody tr').map((text) => text.slice(0, 2))).toEqual(['v2', 'v1'])
     expect(texts('tbody td:last-child')).toEqual(['客户变更', '首次定基线'])
-    button('v1', host).click()
-    expect(plugin.openAsMarkdown).toHaveBeenCalledWith(first.path, undefined)
+    button('v2', host).click()
+    const view = found(activeDocument.querySelector<HTMLElement>('.modal'))
+    expect(view.textContent).toContain('原因: 客户变更')
+    expect(view.textContent).toContain('1 个任务的完成日期有变，新增 1 个，移除 1 个')
+    expect(view.textContent).toContain('这一版移除了：b')
+    expect(plugin.openAsMarkdown).not.toHaveBeenCalled()
+  })
+
+  it('shows what a baseline would record, and how that differs from the one in force', async () => {
+    const p = await project('P', [task('a'), task('b')])
+    openBaseline(plugin, p.filePath)
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal tbody')).not.toBeNull())
+    const modal = (): HTMLElement => found(activeDocument.querySelector<HTMLElement>('.modal'))
+    expect(modal().textContent).toContain('还没有基线，这是第一版')
+    expect(modal().querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(modal().querySelectorAll('thead th')).toHaveLength(3)
+    button('取消').click()
+
+    await baseline(p)
+    await store.updateTask(p, 'a', { due: DAY(23) })
+    await store.deleteTask(p, 'b')
+    await store.insertTask(p, task('c'))
+    openBaseline(plugin, p.filePath)
+    await vi.waitFor(() => expect(activeDocument.querySelector('.modal tbody')).not.toBeNull())
+    expect(modal().textContent).toContain('现有基线：v1')
+    expect(modal().textContent).toContain('完成日期晚 3 天')
+    expect(modal().textContent).toContain('改期 1 · 新增 1 · 移除 1')
+    const last = [...modal().querySelectorAll('tbody tr')].map((row) => row.lastElementChild?.textContent)
+    expect(last).toEqual(['晚 3 天', '新增', '已移除'])
+    button('取消').click()
   })
 
   it('names the tasks the baseline lacks', async () => {

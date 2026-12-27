@@ -4,6 +4,7 @@ import { safeAsync } from '#dom'
 import { Popover } from '#primitives/Popover'
 import { Chip } from '#primitives/Chip'
 import { Avatar } from '#primitives/Avatar'
+import type { AvatarPerson } from '#primitives/AvatarStack'
 import { renderDepRow, type DepLink } from './depRow'
 import { renderOptionRow } from './optionList'
 
@@ -44,6 +45,10 @@ export interface MultiSelectOpts {
   depsList?: boolean
   /** The note a deps-list value stands for, turning its title into a link that opens it. */
   linkFor?: (id: string) => DepLink | null
+  /** Who a deps-list value is with, shown after its title. */
+  peopleFor?: (id: string) => AvatarPerson[]
+  /** What a deps-list row's remove button says, where it is no dependency. */
+  removeLabel?: string
 }
 
 /**
@@ -79,10 +84,8 @@ export function renderMultiSelect(opts: MultiSelectOpts): void {
       return
     }
     anchorBtn.className = 'pm-prop-inline pm-assignees-trigger'
-    const stack = anchorBtn.createSpan({ cls: 'pm-avatar-stack' })
-    for (const id of ids) new Avatar(stack).setColor(opts.colorFor?.(id)).setName(labelOf(id)).setSize('sm')
-    if (ids.length === 1) {
-      anchorBtn.createSpan({ cls: 'pm-assignees-label', text: labelOf(ids[0]) })
+    for (const id of ids) {
+      new Avatar(anchorBtn).setFull().setColor(opts.colorFor?.(id)).setName(labelOf(id)).setSize('sm')
     }
   }
 
@@ -112,6 +115,8 @@ export function renderMultiSelect(opts: MultiSelectOpts): void {
         id,
         title: labelOf(id),
         link: opts.linkFor?.(id),
+        people: opts.peopleFor?.(id),
+        removeLabel: opts.removeLabel,
         onRemove: () => {
           opts.remove(id)
           renderValues()

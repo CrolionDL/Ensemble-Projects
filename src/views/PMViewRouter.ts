@@ -1,6 +1,7 @@
 import { Keymap, type PaneType, TFile, type ViewState, type WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
 import type { ScopeSpec } from '#store'
+import type { ProjectPage, ViewMode } from '@dotpm/core'
 import { PM_DASHBOARD_VIEW_TYPE } from './DashboardView'
 import { PM_PROJECT_EDIT_VIEW_TYPE } from './ProjectEditView'
 import { PM_PROJECT_OVERVIEW_VIEW_TYPE } from './ProjectOverviewView'
@@ -54,28 +55,42 @@ export class PMViewRouter {
   }
 
   async openProject(file: TFile): Promise<void> {
-    await this.openScope({ kind: 'project', path: file.path })
+    await this.openScope(this.tasksScope(file.path))
   }
 
-  async openScope(scope: ScopeSpec, target?: OpenTarget): Promise<void> {
-    await this.open(PM_PROJECT_VIEW_TYPE, { scope }, target)
+  /** Without a mode, an open view keeps its own and a new one starts in the default. */
+  async openScope(scope: ScopeSpec, target?: OpenTarget, mode?: ViewMode): Promise<void> {
+    await this.open(PM_PROJECT_VIEW_TYPE, { scope, ...(mode && { mode }) }, target)
   }
 
-  /** A project's tasks, with those of its sub-projects when it has any. */
+  /** One of a project's pages, or of the page of all projects when `path` is null. */
+  async openPage(path: string | null, page: ProjectPage, target?: OpenTarget): Promise<void> {
+    if (page === 'overview') await (path === null ? this.openDashboard(target) : this.openProjectOverview(path, target))
+    else await this.openScope(path === null ? { kind: 'vault' } : this.tasksScope(path), target, page)
+  }
+
+  /** A project's tasks, with those of its sub-projects when it has any and they weren't left out. */
   tasksScope(path: string): ScopeSpec {
-    return { kind: this.plugin.index.childRefs(path).length ? 'subtree' : 'project', path }
+    const { index, settings } = this.plugin
+    const alone = settings.projectSets[path]?.alone || !index.childRefs(path, index.isArchived(path)).length
+    return { kind: alone ? 'project' : 'subtree', path }
   }
 
   async openProjectOverview(path: string, target?: OpenTarget): Promise<void> {
     await this.open(PM_PROJECT_OVERVIEW_VIEW_TYPE, { filePath: path }, target)
   }
 
-  /** Where a project link lands, per the open projects in setting. */
+  /** The page a project opens on: its own choice, else the one in the settings. */
+  defaultPage(path: string): ProjectPage {
+    const { index, settings } = this.plugin
+    const own = index.projectRef(path)?.config?.defaultView
+    return own ?? (settings.projectSurface === 'tasks' ? settings.defaultView : 'overview')
+  }
+
   projectLinkViewState(path: string): ViewState {
-    if (this.plugin.settings.projectSurface === 'tasks') {
-      return { type: PM_PROJECT_VIEW_TYPE, state: { scope: this.tasksScope(path) } }
-    }
-    return { type: PM_PROJECT_OVERVIEW_VIEW_TYPE, state: { filePath: path } }
+    const mode = this.defaultPage(path)
+    if (mode === 'overview') return { type: PM_PROJECT_OVERVIEW_VIEW_TYPE, state: { filePath: path } }
+    return { type: PM_PROJECT_VIEW_TYPE, state: { scope: this.tasksScope(path), mode } }
   }
 
   async openProjectLink(path: string, target?: OpenTarget): Promise<void> {

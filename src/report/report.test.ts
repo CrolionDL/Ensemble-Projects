@@ -2,9 +2,10 @@ import type { App, Plugin } from 'obsidian'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFakeApp, type FakeAppLike, type FakeVault } from '#test/fakeVault'
 import { DEFAULT_SETTINGS, type PMSettings, type Project, type Task, makeTask, setLocale } from '@dotpm/core'
-import { setBaseline, takeSnapshot, type ProjectRef, ProjectStore, VaultIndex } from '#store'
+import { saveSnapshots, setBaseline, takeSnapshot, type ProjectRef, ProjectStore, VaultIndex } from '#store'
 import { exportReport } from './exportReport'
 import { htmlToPdf } from './pdf'
+import { periodChanges } from './changes'
 import { type Report, buildReport, defaultPeriod, reportCandidates } from './reportData'
 import { renderReportHtml } from './reportHtml'
 
@@ -80,6 +81,60 @@ describe('reports', () => {
     )
   })
 
+  it('says how many tasks behind the figures go by their dates', async () => {
+    expect(renderReportHtml(report(root))).not.toContain('按日期推算')
+    await store.updateTask(child, '秘密计划', { progressMode: 'by-date' })
+    expect(renderReportHtml(report(root))).toContain('其中 1 个任务按日期推算')
+  })
+
+  describe('against the snapshot before', () => {
+    const PERIOD = { from: JAN(8), next: JAN(20) }
+    const compare = (over = NONE) => {
+      const snapshot = takeSnapshot(index, ref(root), JAN(14))
+      return expectDefined(buildReport(index, ref(root), snapshot, PERIOD, over))
+    }
+    const save = async (strip = false): Promise<void> => {
+      const { dues, ...rest } = takeSnapshot(index, ref(root), JAN(7))
+      await saveSnapshots({ app: app(), index }, [strip ? rest : { ...rest, dues }])
+    }
+
+    it('tells what slipped, moved and was finished, and names only what is open to others', async () => {
+      await store.updateTask(child, '公开计划', { due: JAN(12) })
+      await save()
+      await store.updateTask(child, '以后', { due: JAN(28) })
+      await store.updateTask(child, '秘密计划', { due: JAN(26) })
+      const made = compare()
+      expect(made.changes).toEqual([
+        { kind: 'late', title: '公开评审', project: '订单', from: JAN(8), date: JAN(8) },
+        { kind: 'late', title: '公开计划', project: '订单', from: JAN(12), date: JAN(12) },
+        { kind: 'moved', title: '以后', project: '订单', from: JAN(30), date: JAN(28) }
+      ])
+      const html = renderReportHtml(made)
+      expect(html).toContain('新延期 2 项，改期 2 项')
+      expect(html).not.toContain('秘密')
+    })
+
+    it('opens with sentences made from the figures, and remarks after them', async () => {
+      await save()
+      await store.updateTask(child, '公开计划', { progress: 80 })
+      const made = compare({ ...NONE, conclusion: '补一句' })
+      expect(made.overall.points).toBeGreaterThan(0)
+      expect(made.conclusion[0]).toMatch(/^总体进度 .+增加 [\d.]+%。$/)
+      expect(made.conclusion.at(-1)).toBe('补一句')
+      expect(renderReportHtml(made)).toContain('较上期')
+    })
+
+    it('compares nothing without an earlier snapshot, and no dates with one that kept none', async () => {
+      const changes = () => periodChanges(index, ref(root), takeSnapshot(index, ref(root), JAN(14)), PERIOD)
+      expect(changes()).toMatchObject({ previous: null, datesKnown: false })
+      expect(renderReportHtml(compare())).not.toContain('较上期')
+      await save(true)
+      await store.updateTask(child, '以后', { due: JAN(28) })
+      expect(changes()).toMatchObject({ previous: { date: JAN(7) }, datesKnown: false })
+      expect(changes().list.filter(({ kind }) => kind === 'moved')).toEqual([])
+    })
+  })
+
   it('keeps the mark in the note and drops it with the setting', async () => {
     await store.updateTask(child, '秘密计划', { external: true })
     expect(report(root).ahead.map((entry) => entry.title)).toEqual(['公开计划', '秘密计划'])
@@ -104,8 +159,8 @@ describe('reports', () => {
     await store.updateProject(child, { config: { delayedLag: 7 } })
     const html = renderReportHtml(report(root))
     expect(html).toContain('订单 *')
-    expect(html).toContain('订单: 落后 5 / 7 个百分点')
-    expect(html).toContain('其余项目：落后 5 / 10 个百分点')
+    expect(html).toContain('订单: 落后 5% 以内算正常，超过算关注，超过 7% 算延期')
+    expect(html).toContain('其余项目：落后 5% 以内算正常，超过算关注，超过 10% 算延期')
   })
 
   it('takes its figures from the snapshot, whatever happened since', async () => {

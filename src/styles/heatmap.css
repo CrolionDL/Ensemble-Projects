@@ -11,7 +11,7 @@ button.pm-plan-link.pm-heat-save {
 }
 .pm-heat {
   width: 100%;
-  min-width: 780px;
+  min-width: 880px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 2px;
@@ -49,7 +49,16 @@ button.pm-plan-link.pm-heat-save {
   font-weight: 600;
 }
 .pm-heat-row--child .pm-heat-name {
-  padding-left: 16px;
+  padding-left: 40px;
+}
+.pm-heat-name .pm-collapse-toggle,
+.pm-heat-fold-space {
+  flex: none;
+  width: 16px;
+}
+.pm-card-folds {
+  display: inline-flex;
+  gap: 2px;
 }
 .pm-heat-title {
   overflow: hidden;
@@ -61,7 +70,7 @@ button.pm-heat-cell {
   display: block;
   width: 100%;
   height: 26px;
-  padding: 0 4px;
+  padding: 0 2px;
   border-radius: 4px;
   box-shadow: none;
   background: color-mix(in srgb, var(--pm-heat-color, var(--text-muted)) 22%, var(--background-primary));
@@ -311,7 +320,7 @@ button.pm-week-row:focus-visible {
   gap: 4px;
   min-width: 0;
 }
-.pm-report-field select {
+.pm-report-field .pm-select-box {
   width: 100%;
 }
 .pm-report-tasks-head {
@@ -362,4 +371,72 @@ button.pm-week-row:focus-visible {
   left: -10000px;
   width: 1000px;
   height: 1400px;
+}
+
+.pm-report-auto {
+  margin: 4px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+}
+.pm-report-more .pm-baseline-reason {
+  margin-top: 8px;
+}
+.pm-report-more > summary {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+
+/* What counts as on track, at risk and delayed, one to a line. */
+.pm-week-rules {
+  flex: 1;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.pm-week-rule {
+  display: flex;
+  gap: 8px;
+}
+.pm-week-rule-name {
+  flex: none;
+  font-weight: 600;
+}
+.pm-week-rule-name--on-track {
+  color: var(--color-green);
+}
+.pm-week-rule-name--attention {
+  color: var(--color-orange);
+}
+.pm-week-rule-name--delayed {
+  color: var(--color-red);
+}
+
+/* An agreed plan, read back. */
+.pm-week-foot > .pm-card-note {
+  flex: 1;
+}
+.pm-baseline-scroll {
+  max-height: 50vh;
+  margin-top: 12px;
+  overflow: auto;
+}
+.pm-baseline-view td:nth-child(2) {
+  white-space: nowrap;
+}
+.pm-baseline-stone {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 3px;
+  border-radius: 1px;
+  background: var(--color-purple);
+  transform: rotate(45deg);
+}
+.pm-baseline-stone--key {
+  outline: 1.5px solid var(--color-purple);
+  outline-offset: 1.5px;
 }

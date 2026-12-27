@@ -12,3 +12,7 @@ export function renderDueChip(parent: HTMLElement, label: string, urgency: DueUr
   }
   return chip
 }
+
+/** Says that work is late, with a count or the days. The same on a project and on its tasks. */
+export const renderOverdueChip = (parent: HTMLElement, label: string): Chip =>
+  new Chip(parent).setLabel(label).setVariant('solid').setColor('var(--color-red)').setSize('sm').setStrong()

@@ -1,3 +1,4 @@
+import { renderTaskLayoutEditor } from '#ui/taskLayout'
 import type { ViewStateResult } from 'obsidian'
 import { ButtonComponent, Menu, ItemView, Notice, WorkspaceLeaf } from 'obsidian'
 import type PMPlugin from '#main'
@@ -16,24 +17,30 @@ import {
   type StatusConfig,
   DEFAULT_PALETTE_COLOR,
   makeId,
+  PROJECT_PAGES,
   priorityIconSetLabels,
   collectAllAssignees,
   evenWeight,
   flattenTasks,
+  formatDateLong,
   formatScale,
   mergeById,
   nearestPalette,
+  nearestTaskLayout,
   resolveProgressRules,
+  PROGRESS_MODES,
   PROGRESS_ROLLUPS,
   t,
   tn
 } from '@dotpm/core'
 import {
+  Checkbox,
   Chip,
   safeAsync,
   renderAddButton,
   renderPropRow,
   renderGlyph,
+  renderDateControl,
   renderIconControl,
   renderInputControl,
   renderSelectControl,
@@ -44,10 +51,10 @@ import {
   type ViewHeader
 } from '@dotpm/ui'
 import { confirmDialog } from '#ui/ModalFactory'
-import { RULE_TEXT, renderRuleInput, rollupLabels, ruleSource } from '#ui/ProgressRuleFields'
+import { RULE_TEXT, renderRuleInput, rollupLabels, ruleSource, checkText, modeLabels } from '#ui/ProgressRuleFields'
 import { renderThresholdFields } from '#ui/ThresholdFields'
 import { renderCard } from './panels'
-import { baselineSignature, renderBaselineCard } from './planPanels'
+import { baselineSignature, overrunText, renderBaselineCard } from './planPanels'
 import { renderShareBar, renderWeightBar } from '#ui/ShareBar'
 import { renderPersonPicker } from '#ui/PersonPicker'
 import { renderPriorityListEditor, renderStatusListEditor } from '#ui/PaletteListEditor'
@@ -74,6 +81,8 @@ export class ProjectEditView extends ItemView {
   private column!: HTMLElement
   private baselineEl: HTMLElement | null = null
   private baselineSignature = ''
+  private datesEl: HTMLElement | null = null
+  private datesSignature = ''
   private weightsEl: HTMLElement | null = null
   private weightsSignature = ''
   /** Weight changes still being written. The bar is ahead of the index until they land. */
@@ -100,7 +109,7 @@ export class ProjectEditView extends ItemView {
     if (source === 'more-options') dressMenu(menu)
     const project = this.project
     if (!project) return
-    addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['overview', 'tasks', 'note'])
+    addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['overview', 'note'])
   }
 
   async setState(state: ProjectEditState, result: ViewStateResult): Promise<void> {
@@ -127,6 +136,7 @@ export class ProjectEditView extends ItemView {
     this.container = this.contentEl.createDiv('pm-edit')
     this.register(
       this.plugin.index.onChange(() => {
+        this.drawDates()
         this.drawWeights()
         this.drawBaseline()
       })
@@ -199,6 +209,7 @@ export class ProjectEditView extends ItemView {
     this.renderProgress(project)
     this.renderThresholds(project)
     this.renderCustomFields(project)
+    this.renderTaskLayout(project)
     this.column = grid.createDiv('pm-edit-column')
     this.renderStatuses(project)
     this.renderPriorities(project)
@@ -210,11 +221,13 @@ export class ProjectEditView extends ItemView {
     const above = project
       ? crumbsAbove(this.plugin, project.filePath, 'overview', this.leaf)
       : [homeCrumb(this.plugin, this.leaf)]
-    if (project) above.push(crumb({ title: project.title, path: project.filePath }, this.plugin, 'overview', this.leaf))
+    if (project) {
+      const { title, icon, color, filePath: path } = project
+      above.push(crumb({ title, path, icon, color }, this.plugin, 'overview', this.leaf))
+    }
     this.header?.destroy()
     this.header = renderPageHeader(this.headerEl, this.native, {
-      icon: project?.icon,
-      color: project?.color,
+      icon: project ? 'settings-2' : undefined,
       title: project ? t('project.settings') : t('common.project'),
       above
     })
@@ -232,6 +245,41 @@ export class ProjectEditView extends ItemView {
       .setButtonText(t('projectEdit.done'))
       .setCta()
       .onClick(safeAsync(() => this.plugin.router.openProjectOverview(project.filePath, this.leaf)))
+  }
+
+  /** The project's own days. What its tasks come to stands in for one that isn't set. */
+  private drawDates(): void {
+    const { project, datesEl: host } = this
+    const ref = project && this.plugin.index.projectRef(project.filePath)
+    if (!project || !host) return
+    const span = ref ? this.plugin.index.spanOf(ref) : null
+    const signature = JSON.stringify([project.start, project.due, span])
+    if (signature === this.datesSignature) return
+    this.datesSignature = signature
+    host.empty()
+    const row = (key: 'start' | 'due', label: string, fromTasks: string | undefined): HTMLElement => {
+      const cell = createDiv('pm-prop-value')
+      renderPropRow(host, label, () => cell)
+      renderDateControl({
+        container: cell,
+        value: project[key] ?? '',
+        emptyLabel: fromTasks ? t('project.dateFromTasks', { date: formatDateLong(fromTasks) }) : undefined,
+        onChange: (value) => {
+          const next = { start: project.start, due: project.due, [key]: value }
+          if (next.start && next.due && next.start > next.due) {
+            new Notice(t('project.datesReversed'))
+            return
+          }
+          this.save({ [key]: value })
+          this.drawDates()
+        }
+      })
+      return cell
+    }
+    row('start', t('project.start'), span?.start)
+    const due = row('due', t('project.due'), span?.finish)
+    const over = overrunText(span)
+    if (over) due.createSpan({ cls: 'pm-plan-late', text: over })
   }
 
   private renderGeneral(project: Project): void {
@@ -308,6 +356,40 @@ export class ProjectEditView extends ItemView {
       return cell
     })
 
+    renderPropRow(props, t('project.owners'), () => {
+      const cell = createDiv('pm-prop-value')
+      renderPersonPicker({
+        container: cell,
+        plugin: this.plugin,
+        sourcePath: project.filePath,
+        extra: () => [...project.teamMembers, ...collectAllAssignees(project.tasks)],
+        addLabel: t('people.addOwner'),
+        selected: () => project.owners ?? [],
+        add: (value) => this.save({ owners: [...(project.owners ?? []), value] }),
+        remove: (value) => this.save({ owners: (project.owners ?? []).filter((name) => name !== value) })
+      })
+      return cell
+    })
+
+    renderPropRow(props, t('project.members'), () => {
+      const cell = createDiv('pm-prop-value')
+      renderPersonPicker({
+        container: cell,
+        plugin: this.plugin,
+        sourcePath: project.filePath,
+        extra: () => collectAllAssignees(project.tasks),
+        addLabel: t('people.addMember'),
+        selected: () => project.teamMembers,
+        add: (value) => this.save({ teamMembers: [...project.teamMembers, value] }),
+        remove: (value) => this.save({ teamMembers: project.teamMembers.filter((name) => name !== value) })
+      })
+      return cell
+    })
+
+    this.datesEl = props.createDiv('pm-edit-props')
+    this.datesSignature = ''
+    this.drawDates()
+
     renderPropRow(props, t('common.archived'), () => {
       const cell = createDiv('pm-prop-value')
       const ancestor = this.plugin.index.ancestorRefs(project.filePath).find((ref) => ref.archived)
@@ -330,21 +412,6 @@ export class ProjectEditView extends ItemView {
       return cell
     })
 
-    renderPropRow(props, t('project.members'), () => {
-      const cell = createDiv('pm-prop-value')
-      renderPersonPicker({
-        container: cell,
-        plugin: this.plugin,
-        sourcePath: project.filePath,
-        extra: () => collectAllAssignees(project.tasks),
-        addLabel: t('people.addMember'),
-        selected: () => project.teamMembers,
-        add: (value) => this.save({ teamMembers: [...project.teamMembers, value] }),
-        remove: (value) => this.save({ teamMembers: project.teamMembers.filter((name) => name !== value) })
-      })
-      return cell
-    })
-
     const cell = createDiv('pm-prop-value')
     renderPropRow(props, t('common.description'), () => cell).addClass('pm-prop-row--top')
     const area = cell.createEl('textarea', { cls: 'pm-input pm-edit-desc' })
@@ -353,6 +420,23 @@ export class ProjectEditView extends ItemView {
     area.addEventListener('change', () => {
       this.save({ description: area.value })
     })
+  }
+
+  private renderTaskLayout(project: Project): void {
+    const section = this.section(t('taskLayout.name'), t('taskLayout.hint'))
+    const toggle = section.createEl('label', { cls: 'pm-status-toggle' })
+    const own = project.config?.taskLayout
+    new Checkbox(toggle).setChecked(!!own).onChange((on) => {
+      const above = nearestTaskLayout(this.inheritedConfigs(project)) ?? this.plugin.settings.taskLayout
+      this.patchConfig('taskLayout', on ? structuredClone(above) : undefined)
+      this.render()
+    })
+    toggle.createSpan({ text: t('taskLayout.own') })
+    if (own) {
+      renderTaskLayoutEditor(section, own, this.plugin.store.configFor(project), (layout) =>
+        this.patchConfig('taskLayout', layout)
+      )
+    }
   }
 
   private renderStatuses(project: Project): void {
@@ -663,6 +747,37 @@ export class ProjectEditView extends ItemView {
       })
       return cell
     })
+    renderPropRow(props, t('progress.mode'), () => {
+      const cell = createDiv('pm-prop-value')
+      const labels = modeLabels()
+      renderSelectControl({
+        container: cell,
+        value: project.config?.progressMode ?? 'inherit',
+        options: [
+          { id: 'inherit', label: from('progressMode', labels[inherited.progressMode]) },
+          ...PROGRESS_MODES.map((id) => ({ id, label: labels[id] }))
+        ],
+        onChange: (id) =>
+          patch(
+            'progressMode',
+            PROGRESS_MODES.find((known) => known === id)
+          )
+      })
+      return cell
+    })
+    props.createDiv({ cls: 'pm-modal-hint', text: t('progress.modeDesc') })
+    renderPropRow(props, t('progress.check'), () => {
+      const cell = createDiv('pm-prop-value')
+      renderRuleInput<number>({
+        container: cell,
+        value: project.config?.checkEvery,
+        inherited: from('checkEvery', checkText(inherited.checkEvery)),
+        rule: RULE_TEXT.check,
+        onChange: (value) => patch('checkEvery', value)
+      })
+      return cell
+    })
+    props.createDiv({ cls: 'pm-modal-hint', text: t('progress.checkDesc') })
   }
 
   private renderThresholds(project: Project): void {
@@ -717,9 +832,7 @@ export class ProjectEditView extends ItemView {
     }
 
     row(t('settings.defaultView.name'), 'defaultView', [
-      { value: 'table', label: t('views.table') },
-      { value: 'gantt', label: t('views.gantt') },
-      { value: 'kanban', label: t('views.kanban') }
+      ...PROJECT_PAGES.map((value) => ({ value, label: t(`views.${value}`) }))
     ])
     row(
       t('settings.priorityIcons.name'),

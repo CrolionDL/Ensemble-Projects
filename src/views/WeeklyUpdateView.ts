@@ -1,6 +1,7 @@
 import { ItemView, type Menu, Notice, Scope, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
 import { KEY_MILESTONE_ICON, MILESTONE_ICON } from '#ui/icons'
 import type PMPlugin from '#main'
+import { renderCheckActions } from './checks'
 import {
   isKeyMilestone,
   type FlatTask,
@@ -36,6 +37,7 @@ import {
 import type { ProjectRef } from '#store'
 import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
 import { NativeHeader, homeCrumb, renderUpButton } from '#ui/pageNav'
+import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { openSnapshot } from '#modals/SnapshotModal'
 import { UpdateResultModal, reviewUpdate } from '#modals/UpdateReviewModal'
 import type { DraftEntry, UpdateField } from '../update/UpdateDraft'
@@ -70,6 +72,13 @@ interface Group {
 }
 
 const RELOAD_MS = 150
+
+const FIXED_LABEL = {
+  done: 'update.byStatus',
+  copies: 'update.byCopies',
+  subtasks: 'update.bySubtasks',
+  'by-date': 'update.byDate'
+} as const
 
 /** Every sub-project's tasks on one page, for entering a week's progress in one go. */
 export class WeeklyUpdateView extends ItemView {
@@ -371,6 +380,7 @@ export class WeeklyUpdateView extends ItemView {
     const groups = refs.map((ref) => this.group(ref)).filter((group) => group !== null)
     const shown = groups.filter((group) => group.rows.length)
     this.renderElsewhere(groups)
+    this.renderChecks(refs)
     this.syncHeader()
     if (!shown.length) {
       this.renderNothing(refs.length > 0)
@@ -432,6 +442,32 @@ export class WeeklyUpdateView extends ItemView {
       row.createSpan({ text: `${fieldLabel(change.field)}: ${change.fromText} → ${change.toText}` })
       this.renderUndo(row, change.entry)
       if (change.issue) this.renderIssue(row, change)
+    }
+  }
+
+  /** Work kept by hand that has gone long enough without a change to ask about. */
+  private renderChecks(refs: ProjectRef[]): void {
+    // A change waiting to be saved answers the question.
+    const due = this.plugin.index.checksDue(refs).filter(({ task, project }) => {
+      const next = this.draft.get(project.id, task.id)?.next
+      return next?.progress === undefined && next?.status === undefined
+    })
+    if (!due.length) return
+    const card = this.bodyEl.createDiv('pm-card pm-card--flush pm-update-elsewhere')
+    const head = card.createDiv('pm-card-head pm-update-head')
+    head.createSpan({ cls: 'pm-card-title', text: t('check.title') })
+    head.createSpan({ cls: 'pm-card-note pm-update-note', text: t('check.updateHint') })
+    for (const { task, project, days, progress } of due) {
+      const row = card.createDiv('pm-update-row')
+      const name = row.createDiv('pm-update-name')
+      const title = name.createEl('button', { cls: 'pm-update-link pm-update-title', text: task.title })
+      title.addEventListener(
+        'click',
+        safeAsync(() => openTaskByPath(this.plugin, task.path))
+      )
+      name.createSpan({ cls: 'pm-update-reason', text: project.title })
+      row.createSpan({ cls: 'pm-update-total', text: `${progress}%` })
+      renderCheckActions(row, this.plugin, project, task, days)
     }
   }
 
@@ -545,9 +581,9 @@ export class WeeklyUpdateView extends ItemView {
       cell.createSpan({ cls: 'pm-update-fixed', text: `${shownProgress(task, config)}%` })
       cell.createSpan({
         cls: 'pm-update-reason',
-        text: t(source === 'done' ? 'update.byStatus' : 'update.bySubtasks')
+        text: t(FIXED_LABEL[source])
       })
-      setTooltip(cell, t(source === 'done' ? 'progress.fromStatus' : 'progress.fromSubtasks'))
+      setTooltip(cell, progressFixedReason(task, config) ?? '')
       return
     }
     const value = entry?.next.progress ?? shownProgress(task, config)

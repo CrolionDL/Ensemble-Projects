@@ -11,38 +11,28 @@ import {
   type ViewStateResult
 } from 'obsidian'
 import type PMPlugin from '#main'
-import { NativeHeader, crumbsAbove, homeCrumb, renderPageHeader } from '#ui/pageNav'
+import { NativeHeader, crumbsAbove, homeCrumb, renderPageHeader, siblingPicker } from '#ui/pageNav'
+import { renderPageTabs, renderProjectActions } from '#ui/pageHead'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import { handleMarkdownLinks } from '#ui/markdownLinks'
-import {
-  type Project,
-  type Task,
-  collectAllTags,
-  flattenTasks,
-  formatDateLong,
-  today,
-  dedupePeople,
-  t,
-  tn
-} from '@dotpm/core'
-import { personKeyer, type ProjectRef, type ProjectRollup } from '#store'
+import { type Project, collectAllTags, formatDateLong, today, t, DEFAULT_PROJECT_LIST_FIELDS } from '@dotpm/core'
+import type { ProjectRef, ProjectRollup } from '#store'
 import {
   safeAsync,
   Avatar,
   EmptyState,
   renderPropRow,
-  renderMetricStrip,
   type MetricStat,
   type ViewHeader,
   renderTagChip,
-  renderTimeChip,
-  renderGlyph
+  renderTimeChip
 } from '@dotpm/ui'
 import { linkedRefs } from './linkedRefs'
+import { checksSignature } from './checks'
 import { renderAttention, renderCard, renderMilestones } from './panels'
-import { openReport } from '#modals/ReportModal'
 import { heatmapSignature, renderHeatmap } from './heatmap'
-import { planSignature, renderPlanRows, renderPlanStrip } from './planPanels'
+import { planSignature, projectDaysLeft, renderPlanStrip, renderProjectDates } from './planPanels'
+import { flatRows, renderProjectTable } from './projectTable'
 import { dressMenu } from '#ui/PluginMenu'
 
 export const PM_PROJECT_OVERVIEW_VIEW_TYPE = 'ensemble-project-overview'
@@ -61,13 +51,15 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
   private project: Project | null = null
   private description = new Component()
   private headerEl!: HTMLElement
+  private topEl!: HTMLElement
   private header: ViewHeader | null = null
   private native!: NativeHeader
   private container!: HTMLElement
   /** Parent, sub-projects and task totals as last drawn, so an unrelated index change doesn't repaint. */
   private signature = ''
   /** The sub-project whose details are open. */
-  private selected: string | null = null
+  /** The projects whose details are open. */
+  private opened = new Set<string>()
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -90,7 +82,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     if (source === 'more-options') dressMenu(menu)
     const project = this.project
     if (!project) return
-    addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['tasks', 'edit', 'note'])
+    addTabPageItems(menu, this.plugin, this.leaf, project.filePath, ['edit', 'note'])
   }
 
   async setState(state: ProjectOverviewState, result: ViewStateResult): Promise<void> {
@@ -110,14 +102,14 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
 
   /** Kept with the tab's history, so going back lands where the reader left off. */
   getEphemeralState(): Record<string, unknown> {
-    return { ...super.getEphemeralState(), scroll: this.container.scrollTop, selected: this.selected }
+    return { ...super.getEphemeralState(), scroll: this.container.scrollTop, opened: [...this.opened] }
   }
 
   setEphemeralState(state: unknown): void {
     super.setEphemeralState(state)
-    const { scroll, selected } = (state ?? {}) as { scroll?: unknown; selected?: unknown }
-    if (typeof selected === 'string' && selected !== this.selected) {
-      this.selected = selected
+    const { scroll, opened } = (state ?? {}) as { scroll?: unknown; opened?: unknown }
+    if (Array.isArray(opened) && opened.join() !== [...this.opened].join()) {
+      this.opened = new Set(opened.filter((path) => typeof path === 'string'))
       this.render()
     }
     if (typeof scroll === 'number') this.container.scrollTop = scroll
@@ -128,6 +120,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.contentEl.empty()
     this.contentEl.addClass('pm-root')
     this.headerEl = this.contentEl.createDiv('pm-vh-mount')
+    this.topEl = this.headerEl.createDiv()
     this.native = new NativeHeader(this, this.plugin)
     this.container = this.contentEl.createDiv('pm-overview')
     this.register(
@@ -177,18 +170,13 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.container.empty()
     this.signature = this.sign(project)
 
-    const tasks = flattenTasks(project.tasks)
-      .map((entry) => entry.task)
-      .filter((task) => !task.archived)
     const rollup = this.totals(project)
     const refs = this.subtree(project)
 
     this.renderPageHeader(project)
     this.renderArchivedBanner(project)
-    this.renderHeader(project, rollup)
-    const ref = this.plugin.index.projectRef(project.filePath)
-    if (ref) renderPlanStrip(this.container, this.plugin, ref)
-    this.renderMetrics(this.container, rollup, refs)
+    const ref = this.plugin.index.projectRef(project.filePath) ?? null
+    if (ref) renderPlanStrip(this.container, this.plugin, ref, this.metrics(rollup, refs), this.leaf)
     const grid = this.container.createDiv('pm-page-grid')
     const main = grid.createDiv('pm-page-main')
     const side = grid.createDiv('pm-page-side')
@@ -196,12 +184,15 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.renderProgress(main, project)
     if (ref) {
       const children = this.children(project).map((child) => ({ ref: child, level: 'child' as const }))
-      renderHeatmap(main, this.plugin, [{ ref, level: 'head' as const }, ...children], this.leaf, ref.path)
+      renderHeatmap(main, this.plugin, [{ ref, level: 'head' as const }, ...children], this.leaf, {
+        scopePath: ref.path,
+        redraw: () => this.render()
+      })
     }
     renderMilestones(main, this.plugin, refs)
     this.renderDescription(main, project)
     renderAttention(side, this.plugin, refs)
-    this.renderProperties(side, project, tasks, rollup)
+    this.renderProperties(side, project, rollup)
   }
 
   /** The project and everything under it that its totals count. */
@@ -229,6 +220,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
         })
       ]),
       heatmapSignature(this.plugin, this.subtree(project)),
+      checksSignature(this.plugin, this.subtree(project)),
       this.children(project).map((child) => {
         const { total, done, overdue, progress } = index.rollupSummary(child)
         return [child.path, index.isArchived(child.path), total, done, overdue, progress]
@@ -278,57 +270,29 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
       ? crumbsAbove(this.plugin, project.filePath, 'overview', this.leaf)
       : [homeCrumb(this.plugin, this.leaf)]
     this.header?.destroy()
-    this.header = renderPageHeader(this.headerEl, this.native, {
+    this.header = renderPageHeader(this.topEl, this.native, {
       icon: project?.icon,
       color: project?.color,
       title: project?.title ?? t('common.project'),
-      above
+      above,
+      onPick: project ? siblingPicker(this.plugin, project.filePath, 'overview', this.leaf) : undefined,
+      tabs: (header) => {
+        if (project) {
+          renderPageTabs(header, this.plugin, { path: project.filePath, active: 'overview', leaf: this.leaf })
+        }
+      },
+      actions: (header) => {
+        if (project) renderProjectActions(header, this.plugin, project.filePath, this.leaf)
+      }
     })
   }
 
-  private renderHeader(project: Project, rollup: ProjectRollup): void {
-    const header = this.container.createDiv('pm-overview-header')
-    const tile = header.createDiv({ cls: 'pm-overview-icon' })
-    tile.style.setProperty('--pm-overview-tint', project.color)
-    renderGlyph(tile, { icon: project.icon, color: project.color })
-
-    const identity = header.createDiv('pm-overview-identity')
-    identity.createDiv({ cls: 'pm-overview-title', text: project.title })
-    const children = this.children(project).length
-    const bits = [tn('overview.tasksDone', rollup.total, { done: rollup.done })]
-    if (children) bits.push(tn('overview.subProjects', children))
-    if (project.teamMembers.length) bits.push(tn('overview.members', project.teamMembers.length))
-    identity.createDiv({ cls: 'pm-overview-subline', text: bits.join(' · ') })
-
-    const actions = header.createDiv('pm-overview-actions')
-    if (!this.plugin.index.isArchived(project.filePath)) {
-      new ButtonComponent(actions)
-        .setButtonText(t('common.archive'))
-        .setTooltip(t('overview.archiveTooltip'))
-        .onClick(safeAsync(() => this.plugin.setProjectArchived(project.filePath, true)))
-    }
-    new ButtonComponent(actions)
-      .setButtonText(t('report.export'))
-      .setTooltip(t('report.hint'))
-      .onClick(() => openReport(this.plugin, project.filePath))
-    new ButtonComponent(actions)
-      .setButtonText(t('project.edit'))
-      .onClick(safeAsync(() => this.plugin.router.openProjectEdit(project.filePath, this.leaf)))
-    new ButtonComponent(actions)
-      .setButtonText(t('project.openAsNote'))
-      .onClick(safeAsync(() => this.plugin.openAsMarkdown(project.filePath, this.leaf)))
-    new ButtonComponent(actions)
-      .setButtonText(t('project.openTasks'))
-      .setCta()
-      .onClick(
-        safeAsync(() => this.plugin.router.openScope(this.plugin.router.tasksScope(project.filePath), this.leaf))
-      )
-  }
-
-  private renderMetrics(parent: HTMLElement, rollup: ProjectRollup, refs: ProjectRef[]): void {
+  /** The tasks in figures, for the end of the plan's row. */
+  private metrics(rollup: ProjectRollup, refs: ProjectRef[]): MetricStat[] {
+    const [own] = refs
     const now = today().toString()
     const upcoming = this.plugin.index.openTasksDue(refs, 7).filter(({ task }) => task.due >= now).length
-    const stats: MetricStat[] = [
+    return [
       {
         label: t('overview.tasks'),
         value: t('overview.doneOfTotal', { done: rollup.done, total: rollup.total }),
@@ -344,10 +308,9 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
       {
         label: t('overview.latestDue'),
         value: formatDateLong(rollup.latestDue) || '—',
-        sub: t('panel.latestDueSub')
+        sub: (own && projectDaysLeft(this.plugin, own)) || t('panel.latestDueSub')
       }
     ]
-    renderMetricStrip(parent, stats)
   }
 
   private renderDescription(parent: HTMLElement, project: Project): void {
@@ -378,20 +341,29 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     if (!ref) return
     const children = this.children(project)
     if (!children.length && !plugin.index.deliverablesOf(ref).length) return
-    renderPlanRows(parent, {
+    renderProjectTable(parent, {
       plugin,
-      rows: (children.length ? children : [ref]).map((row) => ({ ref: row })),
+      fields: [...DEFAULT_PROJECT_LIST_FIELDS],
+      groups: [{ rows: flatRows(children.length ? children : [ref]) }],
       title: t(children.length ? 'plan.subProgress' : 'plan.projectProgress'),
-      selected: children.length ? this.selected : ref.path,
-      onSelect: (path) => {
-        this.selected = path
+      opened: children.length ? this.opened : new Set([ref.path]),
+      onOpen: (path, open) => {
+        if (open) this.opened.add(path)
+        else this.opened.delete(path)
         this.render()
       },
-      openProject: (path, event) => plugin.router.openProjectOverview(path, clickTarget(event, this.leaf))
+      ...(children.length && {
+        onFoldAll: (fold: boolean) => {
+          this.opened = new Set(fold ? [] : children.map((child) => child.path))
+          this.render()
+        }
+      }),
+      openProject: (path, event) => plugin.router.openProjectOverview(path, clickTarget(event, this.leaf)),
+      redraw: () => this.render()
     })
   }
 
-  private renderProperties(parent: HTMLElement, project: Project, tasks: Task[], rollup: ProjectRollup): void {
+  private renderProperties(parent: HTMLElement, project: Project, rollup: ProjectRollup): void {
     const section = renderCard(parent, t('overview.properties'))
     const list = section.createDiv('pm-overview-props')
     const prop = (label: string, empty: boolean, fill: (value: HTMLElement) => void): void => {
@@ -405,14 +377,25 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
 
     const people = (value: HTMLElement, values: string[]): void => {
       for (const person of linkedRefs(this.app, values, project.filePath)) {
-        const holder = value.createSpan({ cls: 'pm-overview-member' })
-        const avatar = new Avatar(holder).setColor(person.color).setName(person.name).setSize('sm')
+        const avatar = new Avatar(value).setFull().setColor(person.color).setName(person.name).setSize('sm')
         if (person.unresolved) avatar.setUnresolved(true)
         if (person.onClick) avatar.onClick(person.onClick)
-        holder.createSpan({ text: person.name })
       }
     }
 
+    const parentRef = this.plugin.index.parentOf(project.filePath)
+    prop(t('project.parent'), !parentRef, (value) => {
+      if (!parentRef) return
+      const link = value.createSpan({ cls: 'pm-overview-crumb', text: parentRef.title })
+      link.addEventListener(
+        'click',
+        safeAsync((e: MouseEvent) => this.plugin.router.openProjectOverview(parentRef.path, clickTarget(e, this.leaf)))
+      )
+    })
+
+    prop(t('project.owners'), !project.owners?.length, (value) => {
+      people(value, project.owners ?? [])
+    })
     prop(t('project.members'), project.teamMembers.length === 0, (value) => {
       people(value, project.teamMembers)
     })
@@ -425,23 +408,14 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
       }
     })
 
+    const own = this.plugin.index.projectRef(project.filePath)
+    const span = own && this.plugin.index.spanOf(own)
+    prop(t('project.dates'), !span?.own, (value) => {
+      if (span) renderProjectDates(value, span)
+    })
+
     prop(t('overview.time'), !rollup.logged && !rollup.estimate, (value) => {
       renderTimeChip(value, rollup.logged, rollup.estimate)
-    })
-
-    const parentRef = this.plugin.index.parentOf(project.filePath)
-    prop(t('project.parent'), !parentRef, (value) => {
-      if (!parentRef) return
-      const link = value.createSpan({ cls: 'pm-overview-crumb', text: parentRef.title })
-      link.addEventListener(
-        'click',
-        safeAsync((e: MouseEvent) => this.plugin.router.openProjectOverview(parentRef.path, clickTarget(e, this.leaf)))
-      )
-    })
-
-    const assignees = dedupePeople(tasks.flatMap((task) => task.assignees).filter(Boolean), personKeyer(this.app))
-    prop(t('taskForm.assignees'), assignees.length === 0, (value) => {
-      people(value, assignees)
     })
 
     const customFields = this.plugin.store.configFor(project).customFields

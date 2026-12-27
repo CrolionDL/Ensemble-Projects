@@ -20,7 +20,8 @@ const HEADER =
 
 describe('NativeHeader', () => {
   const openSettings = vi.fn<() => void>()
-  const plugin = { openSettings } as unknown as PMPlugin
+  const reminders = { renderBell: (el: HTMLElement) => el.createEl('button', { cls: 'pm-bell' }) }
+  const plugin = { openSettings, reminders } as unknown as PMPlugin
 
   afterEach(() => {
     Object.assign(Platform, { isMobile: false })
@@ -39,6 +40,7 @@ describe('NativeHeader', () => {
       expect(end.querySelector('.view-actions')).not.toBeNull()
       const settings = end.querySelectorAll<HTMLElement>('.pm-icon-btn')
       expect(settings).toHaveLength(1)
+      expect(settings[0].previousElementSibling?.classList.contains('pm-bell')).toBe(true)
       expect(settings[0].nextElementSibling?.classList.contains('view-actions')).toBe(true)
       settings[0].click()
       expect(openSettings).toHaveBeenCalledTimes(i + 1)

@@ -1,10 +1,11 @@
 import { type App, ButtonComponent, Modal, Setting } from 'obsidian'
 import { t, tn } from '@dotpm/core'
+import { dressSelect } from '@dotpm/ui'
 import { type ReplacementGroup, groupCount } from '../components/OptionReplacement'
 
 const MAX_NAMED = 5
 
-/** Obsidian's own controls throughout, since it opens over the settings as well as over a page. */
+/** Opens over the settings as well as over a page. */
 export class ReplaceOptionModal extends Modal {
   private picks: (string | null)[]
   private confirmed = false
@@ -30,6 +31,7 @@ export class ReplaceOptionModal extends Modal {
         dropdown.addOption('', t('replace.pick'))
         for (const option of group.options) dropdown.addOption(option.id, option.label)
         dropdown.selectEl.setAttribute('aria-label', t('replace.pickFor', { option: group.from.label }))
+        dressSelect(dropdown.selectEl)
         dropdown.onChange((id) => {
           this.picks[i] = id || null
           setting.setDesc([this.where(group), this.consequence(group, id)].filter(Boolean).join(' '))

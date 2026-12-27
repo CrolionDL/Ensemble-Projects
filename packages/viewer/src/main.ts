@@ -2,7 +2,7 @@ import '@dotpm/ui/dom-shim'
 import { domPlatform } from '@dotpm/ui/dom-platform'
 import { isSnapshot, tasksFromResources, type Snapshot } from '@dotpm/api'
 import {
-  type ViewMode,
+  type ExportMode,
   hydrateFilter,
   hydrateFields,
   hydrateGroup,
@@ -26,9 +26,9 @@ import {
   type ViewModel
 } from '@dotpm/ui'
 
-const MODE_IDS: ViewMode[] = ['table', 'gantt', 'kanban']
+const MODE_IDS: ExportMode[] = ['table', 'gantt', 'kanban']
 
-const modes = (): { id: ViewMode; icon: string; label: string }[] => [
+const modes = (): { id: ExportMode; icon: string; label: string }[] => [
   { id: 'table', icon: 'table', label: t('views.table') },
   { id: 'gantt', icon: 'git-fork', label: t('views.gantt') },
   { id: 'kanban', icon: 'layout-dashboard', label: t('views.kanban') }
@@ -60,14 +60,18 @@ export function viewModelFromSnapshot(snapshot: Snapshot): ViewModel {
         progressRollup: 'weight',
         defaultTaskWeight: 1,
         progressScale: 1,
-        progressCeiling: 100
+        progressCeiling: 100,
+        progressMode: 'manual',
+        checkEvery: 0
       }
     })),
     settings: {
       ...snapshot.settings,
       ganttGranularity: snapshot.view.ganttGranularity,
-      holidays: snapshot.settings.holidays ?? []
+      holidays: snapshot.settings.holidays ?? [],
+      workdays: snapshot.settings.workdays ?? []
     },
+    ganttSort: hydrateSort({ sort: snapshot.view.ganttSort ?? [] }),
     nonWorkingDays: hydrateNonWorkingDays(snapshot.view.nonWorkingDays),
     filter: hydrateFilter(snapshot.view.filter),
     sort: hydrateSort(snapshot.view as unknown as Record<string, unknown>),
@@ -154,11 +158,11 @@ function followSystemTheme(): void {
 
 export interface MountOptions {
   /** Where to start; the snapshot's own mode when absent. */
-  mode?: ViewMode
-  onModeChange?: (mode: ViewMode) => void
+  mode?: ExportMode
+  onModeChange?: (mode: ExportMode) => void
 }
 
-export function isViewMode(value: string): value is ViewMode {
+export function isViewMode(value: string): value is ExportMode {
   return MODE_IDS.some((id) => id === value)
 }
 
@@ -199,7 +203,7 @@ export function mount(root: HTMLElement, snapshot: Snapshot, options: MountOptio
     else if (mode === 'gantt') renderSnapshotGantt(body, model)
     else renderSnapshotKanban(body, model)
   }
-  new ViewSwitcher<ViewMode>(header, {
+  new ViewSwitcher<ExportMode>(header, {
     options: modes(),
     active: mode,
     onChange: (next) => {

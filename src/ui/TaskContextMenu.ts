@@ -3,6 +3,7 @@ import type PMPlugin from '#main'
 import { type Task, type Project, findTaskById, t } from '@dotpm/core'
 import { safeAsync } from '@dotpm/ui'
 import { openTaskModal, confirmDialog, confirmDuplicateSubtasks, openProjectPicker } from './ModalFactory'
+import { openDistributionSync } from '#modals/DistributionModal'
 import { PluginMenu } from './PluginMenu'
 
 export interface TaskMenuContext {
@@ -78,6 +79,14 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
         )
       })
   )
+  if (ctx.plugin.index.copiesOf(task.id).length) {
+    menu.addItem((item) =>
+      item
+        .setTitle(t('distribution.sync'))
+        .setIcon('split')
+        .onClick(safeAsync(() => openDistributionSync(ctx.plugin, task)))
+    )
+  }
   menu.addSeparator()
   if (task.archived) {
     menu.addItem((item) =>

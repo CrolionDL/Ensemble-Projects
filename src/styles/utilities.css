@@ -7,11 +7,6 @@
 .pm-dragging {
   opacity: 0.5;
 }
-.pm-offscreen {
-  position: fixed;
-  opacity: 0;
-  pointer-events: none;
-}
 .pm-no-shrink {
   flex-shrink: 0;
 }
@@ -143,15 +138,7 @@ body.pm-resize-active * {
   font-weight: 600;
   color: var(--text-normal);
 }
-.import-option-group select {
-  padding: 0.5rem;
-  height: 2.25rem;
-  line-height: 1.25rem;
-  border-radius: 0.25rem;
-  border: 1px solid var(--background-modifier-border);
-  background-color: var(--background-primary);
-  color: var(--text-normal);
-  cursor: pointer;
+.import-option-group .pm-select-box {
   width: 100%;
 }
 .import-radio-group {

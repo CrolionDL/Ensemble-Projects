@@ -29,7 +29,9 @@ const CONFIG: ResolvedProjectConfig = {
   progressRollup: 'weight',
   defaultTaskWeight: 1,
   progressScale: 10,
-  progressCeiling: 90
+  progressCeiling: 90,
+  progressMode: 'manual',
+  checkEvery: 0
 }
 
 function model(overrides: Partial<ViewModel> = {}): ViewModel {
@@ -79,7 +81,8 @@ function model(overrides: Partial<ViewModel> = {}): ViewModel {
       lineBorders: 'none',
       ganttWeekLabel: 'weekNumber',
       ganttGranularity: 'week',
-      holidays: []
+      holidays: [],
+      workdays: []
     },
     filter: makeDefaultFilter(),
     sort: [{ key: 'title', dir: 'asc' }],

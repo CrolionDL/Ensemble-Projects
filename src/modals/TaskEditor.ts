@@ -18,6 +18,11 @@ import type PMPlugin from '#main'
 import {
   type Project,
   type Task,
+  type TaskModule,
+  DEFAULT_TASK_LAYOUT,
+  TASK_MODULES,
+  collectAllAssignees,
+  formatDateShort,
   makeTask,
   findTaskById,
   flattenTasks,
@@ -27,12 +32,15 @@ import {
   t,
   today
 } from '@dotpm/core'
-import { TaskFileNameConflictError } from '#store'
+import { distributeTask, TaskFileNameConflictError } from '#store'
 import { type CrumbAncestor, renderBreadcrumb, safeAsync } from '@dotpm/ui'
 import { saveShortcutLabel } from '../utils'
 import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
 import { renderUpButton, taskCrumbs } from '#ui/pageNav'
-import { renderTaskFormFields } from './TaskFormFields'
+import { renderPersonPicker } from '#ui/PersonPicker'
+import { inheritedDue, renderTaskFormFields } from './TaskFormFields'
+import { openDistributionSync } from './DistributionModal'
+import { renderRepeatPanel } from './RepeatPanel'
 import { renderTimeTrackingPanel } from './TimeTrackingPanel'
 import { renderSubtasksPanel } from './SubtasksPanel'
 import { NoteLinkSuggest } from './NoteLinkSuggest'
@@ -51,6 +59,9 @@ export interface TaskEditorHost {
   onHeader?: (start: HTMLElement, end: HTMLElement) => void
 }
 
+const differ = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size !== b.size || [...a].some((entry) => !b.has(entry))
+
 export class TaskEditor implements HoverParent {
   hoverPopover: HoverPopover | null = null
   private task: Task
@@ -66,9 +77,14 @@ export class TaskEditor implements HoverParent {
   private noteSuggest: NoteLinkSuggest | null = null
   private descResizeObserver: ResizeObserver | null = null
   private shownExtras = new Set<string>()
+  /** Adds a subtask typed in without Enter, so saving doesn't lose it. */
+  private addTypedSubtask: (() => void) | null = null
   /** Tasks waiting for this one, as they were and as edited. */
   private readonly originalBlocks: ReadonlySet<string>
   private readonly blocks: Set<string>
+  /** The projects the task is handed down to, by path, as they were and as edited. */
+  private readonly originalTargets: ReadonlySet<string>
+  private readonly targets: Set<string>
   private saveKeyHandler: KeymapEventHandler | null = null
   private containerEl: HTMLElement | null = null
   private titleInput: HTMLTextAreaElement | null = null
@@ -108,6 +124,8 @@ export class TaskEditor implements HoverParent {
     this.originalParentId = this.parentId
     this.originalBlocks = new Set(plugin.index.dependents(this.task.id).map((ref) => ref.id))
     this.blocks = new Set(this.originalBlocks)
+    this.originalTargets = new Set(plugin.index.copiesOf(this.task.id).flatMap(({ projectPath }) => projectPath ?? []))
+    this.targets = new Set(this.originalTargets)
   }
 
   /** Another project for a new task, which keeps all that was filled in but what only the old one knows. */
@@ -116,6 +134,7 @@ export class TaskEditor implements HoverParent {
     if (!project || project === this.project || !this.containerEl) return
     this.project = project
     this.parentId = null
+    this.targets.clear()
     if (this.task.type === 'subtask') this.task.type = 'task'
     const { statuses, priorities, customFields } = this.plugin.store.configFor(project)
     if (!statuses.some(({ id }) => id === this.task.status)) this.task.status = getDefaultStatusId(statuses)
@@ -219,20 +238,21 @@ export class TaskEditor implements HoverParent {
   }
 
   private async runPersist(): Promise<void> {
+    this.addTypedSubtask?.()
     if (this.isNew) {
       await this.plugin.store.insertTask(this.project, this.task, this.parentId)
       this.plugin.lastTaskProject = this.project.filePath
     } else {
       const patch = this.changedFields()
       const moved = this.parentId !== this.originalParentId
-      const relinked =
-        this.blocks.size !== this.originalBlocks.size || [...this.blocks].some((id) => !this.originalBlocks.has(id))
+      const relinked = differ(this.blocks, this.originalBlocks) || differ(this.targets, this.originalTargets)
       if (Object.keys(patch).length === 0 && !moved && !relinked) return
       if (Object.keys(patch).length > 0) await this.plugin.store.updateTask(this.project, this.task.id, patch)
       if (moved) await this.plugin.store.moveTask(this.project, this.task.id, this.parentId)
     }
     await this.plugin.store.scheduleAfterChange(this.project, this.task.id)
     await this.saveBlocks()
+    await this.saveTargets()
     await this.onSave(this.task, this.project)
   }
 
@@ -250,6 +270,34 @@ export class TaskEditor implements HoverParent {
       await store.updateTask(owner, id, { dependencies: added ? [...others, this.task.id] : others })
       if (added) await store.scheduleAfterChange(owner, id)
     }
+  }
+
+  /** Hands the task down to the sub-projects added, and lets go of it in those taken off. */
+  private async saveTargets(): Promise<void> {
+    const { index, store } = this.plugin
+    const dropped = index
+      .copiesOf(this.task.id)
+      .filter(
+        ({ projectPath }) => projectPath && this.originalTargets.has(projectPath) && !this.targets.has(projectPath)
+      )
+    await store.detachCopies(dropped)
+    const added = [...this.targets].filter((path) => !this.originalTargets.has(path))
+    const source = findTaskById(this.project, this.task.id)
+    if (!added.length || !source) return
+    const refused = await distributeTask({ store, index }, this.project, source, added)
+    if (!refused.length) return
+    const names = refused.map(({ title }) => title).join(t('milestone.separator'))
+    new Notice(t('distribution.refused', { names }))
+  }
+
+  /** What the sub-projects get is the task as saved, so the edits are kept first. */
+  private async syncCopies(): Promise<void> {
+    if (!this.task.title.trim()) return
+    await this.persistTask()
+    this.saved = true
+    this.host.close()
+    const source = findTaskById(this.project, this.task.id)
+    if (source) await openDistributionSync(this.plugin, source)
   }
 
   /**
@@ -280,11 +328,11 @@ export class TaskEditor implements HoverParent {
       if (leaf) void this.plugin.router.openTask({ filePath: path }, newTab ? 'tab' : leaf)
       else void openTaskByPath(this.plugin, path)
     }
-    return taskCrumbs(this.plugin, this.project, this.parentId, openTask, leaf).map(({ title, onOpen }) => ({
-      title,
+    return taskCrumbs(this.plugin, this.project, this.parentId, openTask, leaf).map((level) => ({
+      ...level,
       onOpen: (newTab) => {
         if (!leaf) this.leave()
-        onOpen(newTab)
+        level.onOpen(newTab)
       }
     }))
   }
@@ -379,106 +427,7 @@ export class TaskEditor implements HoverParent {
     menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 })
   }
 
-  private render(): void {
-    const contentEl = this.containerEl
-    if (!contentEl) return
-    contentEl.empty()
-
-    const header = contentEl.createDiv('pm-te-header')
-    const prio = getPriorityConfig(this.plugin.store.configFor(this.project).priorities, this.task.priority)
-    if (prio?.color) header.setCssProps({ '--pm-accent-strip': prio.color })
-    const above = this.levelsAbove()
-    const start = header.createDiv('pm-te-header-start')
-    renderUpButton(start, above)
-    const crumbs = renderBreadcrumb(header, {
-      icon: this.project.icon,
-      color: this.project.color,
-      ancestors: above,
-      title: this.isNew ? t('taskView.newTask') : this.original.title,
-      foldLabel: t('header.parentProjects')
-    })
-    const idEl = crumbs.createSpan({ cls: 'pm-te-crumb-id pm-te-copyable', text: this.task.id })
-    setTooltip(idEl, t('taskEditor.copyId'))
-    idEl.addEventListener(
-      'click',
-      safeAsync(async () => {
-        await navigator.clipboard.writeText(this.task.id)
-        new Notice(t('taskEditor.copiedId'))
-      })
-    )
-
-    header.createDiv('pm-te-header-spacer')
-
-    if (!this.isNew) {
-      const moreBtn = new ExtraButtonComponent(header)
-        .setIcon('more-horizontal')
-        .setTooltip(t('taskEditor.moreActions'))
-      moreBtn.extraSettingsEl.addClass('pm-te-header-btn')
-      moreBtn.onClick(() => this.openOverflowMenu(moreBtn.extraSettingsEl))
-    }
-    const closeBtn = new ExtraButtonComponent(header).setIcon('x').setTooltip(t('common.close'))
-    closeBtn.extraSettingsEl.addClass('pm-te-header-btn')
-    closeBtn.onClick(() => {
-      this.cancelled = true
-      this.host.close()
-    })
-    this.host.onHeader?.(start, header.createDiv('pm-te-header-end'))
-
-    const body = contentEl.createDiv('pm-te-body')
-
-    const titleWrap = body.createDiv('pm-te-title-wrap')
-    const titleInput = titleWrap.createEl('textarea', { cls: 'pm-te-title' })
-    this.titleInput = titleInput
-    titleInput.rows = 1
-    titleInput.value = this.task.title
-    titleInput.placeholder = t('taskEditor.titlePlaceholder')
-    titleInput.spellcheck = false
-    const autosizeTitle = () => {
-      titleInput.setCssProps({ '--te-title-height': 'auto' })
-      titleInput.setCssProps({ '--te-title-height': titleInput.scrollHeight + 'px' })
-    }
-    const titleError = titleWrap.createDiv({ cls: 'pm-modal-title-error', attr: { hidden: '' } })
-    const clearTitleError = () => {
-      if (titleError.hasAttribute('hidden')) return
-      titleError.setAttribute('hidden', '')
-      titleError.setText('')
-      titleInput.classList.remove('pm-input-error')
-    }
-    const showTitleError = (message: string) => {
-      titleError.setText(message)
-      titleError.removeAttribute('hidden')
-      titleInput.classList.add('pm-input-error')
-      titleInput.focus()
-      titleInput.select()
-    }
-    titleInput.addEventListener('input', () => {
-      this.task.title = titleInput.value
-      clearTitleError()
-      autosizeTitle()
-    })
-    titleInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !Keymap.isModifier(e, this.plugin.settings.editorSaveModifier)) e.preventDefault()
-    })
-    window.setTimeout(autosizeTitle, 0)
-
-    const props = body.createDiv('pm-te-props')
-    renderTaskFormFields(props, {
-      task: this.task,
-      project: this.project,
-      plugin: this.plugin,
-      parentId: this.parentId,
-      setProject: this.choosesProject ? safeAsync((path: string) => this.setProject(path)) : undefined,
-      setParentId: (id) => {
-        // The day a new task starts out with would stand in the way of its parent's.
-        if (this.isNew && id && !this.parentId && this.task.due === today().toString()) this.task.due = ''
-        this.parentId = id
-      },
-      rerender: () => this.render(),
-      shownExtras: this.shownExtras,
-      blocks: this.blocks,
-      openTask: (path) => this.openLinkedTask(path)
-    })
-
+  private renderDescription(body: HTMLElement): void {
     const descSection = body.createDiv('pm-modal-section pm-modal-desc-section')
     descSection.createEl('h4', { text: t('common.description'), cls: 'pm-modal-section-title' })
 
@@ -672,15 +621,149 @@ export class TaskEditor implements HoverParent {
       descPreview.classList.add('pm-hidden')
       window.setTimeout(autoResize, 0)
     }
+  }
 
-    renderSubtasksPanel(body, {
+  private render(): void {
+    const contentEl = this.containerEl
+    if (!contentEl) return
+    this.addTypedSubtask?.()
+    this.addTypedSubtask = null
+    contentEl.empty()
+
+    const header = contentEl.createDiv('pm-te-header')
+    const prio = getPriorityConfig(this.plugin.store.configFor(this.project).priorities, this.task.priority)
+    if (prio?.color) header.setCssProps({ '--pm-accent-strip': prio.color })
+    const above = this.levelsAbove()
+    const start = header.createDiv('pm-te-header-start')
+    renderUpButton(start, above)
+    const crumbs = renderBreadcrumb(header, {
+      ancestors: above,
+      title: this.isNew ? t('taskView.newTask') : this.original.title,
+      foldLabel: t('header.parentProjects')
+    })
+    const idEl = crumbs.createSpan({ cls: 'pm-te-crumb-id pm-te-copyable', text: this.task.id })
+    setTooltip(idEl, t('taskEditor.copyId'))
+    idEl.addEventListener(
+      'click',
+      safeAsync(async () => {
+        await navigator.clipboard.writeText(this.task.id)
+        new Notice(t('taskEditor.copiedId'))
+      })
+    )
+
+    header.createDiv('pm-te-header-spacer')
+
+    if (!this.isNew) {
+      const moreBtn = new ExtraButtonComponent(header)
+        .setIcon('more-horizontal')
+        .setTooltip(t('taskEditor.moreActions'))
+      moreBtn.extraSettingsEl.addClass('pm-te-header-btn')
+      moreBtn.onClick(() => this.openOverflowMenu(moreBtn.extraSettingsEl))
+    }
+    const closeBtn = new ExtraButtonComponent(header).setIcon('x').setTooltip(t('common.close'))
+    closeBtn.extraSettingsEl.addClass('pm-te-header-btn')
+    closeBtn.onClick(() => {
+      this.cancelled = true
+      this.host.close()
+    })
+    this.host.onHeader?.(start, header.createDiv('pm-te-header-end'))
+
+    const body = contentEl.createDiv('pm-te-body')
+
+    const titleWrap = body.createDiv('pm-te-title-wrap')
+    const titleInput = titleWrap.createEl('textarea', { cls: 'pm-te-title' })
+    this.titleInput = titleInput
+    titleInput.rows = 1
+    titleInput.value = this.task.title
+    titleInput.placeholder = t('taskEditor.titlePlaceholder')
+    titleInput.spellcheck = false
+    const autosizeTitle = () => {
+      titleInput.setCssProps({ '--te-title-height': 'auto' })
+      titleInput.setCssProps({ '--te-title-height': titleInput.scrollHeight + 'px' })
+    }
+    const titleError = titleWrap.createDiv({ cls: 'pm-modal-title-error', attr: { hidden: '' } })
+    const clearTitleError = () => {
+      if (titleError.hasAttribute('hidden')) return
+      titleError.setAttribute('hidden', '')
+      titleError.setText('')
+      titleInput.classList.remove('pm-input-error')
+    }
+    const showTitleError = (message: string) => {
+      titleError.setText(message)
+      titleError.removeAttribute('hidden')
+      titleInput.classList.add('pm-input-error')
+      titleInput.focus()
+      titleInput.select()
+    }
+    titleInput.addEventListener('input', () => {
+      this.task.title = titleInput.value
+      clearTitleError()
+      autosizeTitle()
+    })
+    titleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !Keymap.isModifier(e, this.plugin.settings.editorSaveModifier)) e.preventDefault()
+    })
+    window.setTimeout(autosizeTitle, 0)
+
+    const config = this.plugin.store.configFor(this.project)
+    const holds: Record<TaskModule, boolean> = {
+      description: !!this.task.description.trim(),
+      subtasks: this.task.subtasks.length > 0,
+      repeat: !!this.task.recurrence,
+      time: !!this.task.timeEstimate || !!this.task.timeLogs?.length
+    }
+    const listed = (config.taskLayout ?? DEFAULT_TASK_LAYOUT).modules
+    const left = TASK_MODULES.filter((id) => !listed.includes(id))
+    const isWanted = (id: TaskModule): boolean => holds[id] || this.shownExtras.has(id)
+    const shownModules = [...listed, ...left.filter(isWanted)]
+
+    const props = body.createDiv('pm-te-props')
+    renderTaskFormFields(props, {
       task: this.task,
-      config: this.plugin.store.configFor(this.project),
-      openSubtask: (path) => this.openLinkedTask(path),
-      shown: this.shownExtras
+      project: this.project,
+      plugin: this.plugin,
+      parentId: this.parentId,
+      setProject: this.choosesProject ? safeAsync((path: string) => this.setProject(path)) : undefined,
+      setParentId: (id) => {
+        // The day a new task starts out with would stand in the way of its parent's.
+        if (this.isNew && id && !this.parentId && this.task.due === today().toString()) this.task.due = ''
+        this.parentId = id
+      },
+      rerender: () => this.render(),
+      shownExtras: this.shownExtras,
+      blocks: this.blocks,
+      targets: this.targets,
+      syncCopies: safeAsync(() => this.syncCopies()),
+      openTask: (path) => this.openLinkedTask(path),
+      hiddenModules: left.filter((id) => !isWanted(id) && !(id === 'time' && this.task.type === 'milestone'))
     })
 
-    renderTimeTrackingPanel(body, this.task)
+    const modules: Record<TaskModule, () => void> = {
+      description: () => this.renderDescription(body),
+      subtasks: () => {
+        this.addTypedSubtask = renderSubtasksPanel(body, {
+          task: this.task,
+          config,
+          openSubtask: (path) => this.openLinkedTask(path),
+          shown: this.shownExtras,
+          inheritedDue: this.task.due
+            ? t('taskForm.inheritedDue', { date: formatDateShort(this.task.due) })
+            : inheritedDue(this.project, this.parentId),
+          renderPeople: (container, people) =>
+            renderPersonPicker({
+              ...people,
+              container,
+              plugin: this.plugin,
+              sourcePath: this.project.filePath,
+              extra: () => [...this.project.teamMembers, ...collectAllAssignees(this.project.tasks)],
+              addLabel: t('taskForm.assign')
+            })
+        })
+      },
+      repeat: () => renderRepeatPanel(body, this.task),
+      time: () => renderTimeTrackingPanel(body, this.task)
+    }
+    for (const id of shownModules) modules[id]()
 
     const footer = contentEl.createDiv('pm-te-footer')
 

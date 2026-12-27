@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, DEFAULT_STATUSES, makeProject, makeTask, type StatusConfig, type Task } from '../types'
 import {
+  checkDue,
+  tasksByDate,
   milestonesProgress,
   parseScale,
   progressChoices,
@@ -23,6 +25,8 @@ const ctx = (overrides: Partial<ProgressContext> = {}): ProgressContext => ({
   defaultTaskWeight: 1,
   progressScale: 10,
   progressCeiling: 90,
+  progressMode: 'manual',
+  checkEvery: 0,
   ...overrides
 })
 const task = (progress: number, overrides: Partial<Task> = {}): Task =>
@@ -148,6 +152,71 @@ describe('scales', () => {
   })
 })
 
+describe('progress by date', () => {
+  beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 0, 5, 12) }))
+  afterEach(() => vi.useRealTimers())
+  const dated = (overrides: Partial<Task> = {}): Task =>
+    task(20, { start: '2026-01-01', due: '2026-01-10', progressMode: 'by-date', ...overrides })
+
+  it('grows evenly over the days, whatever the status says', () => {
+    expect(taskProgress(dated(), ctx())).toBe(50)
+    expect(taskProgress(dated({ status: 'todo' }), ctx())).toBe(50)
+    expect(taskProgress(dated({ start: '2026-01-06' }), ctx())).toBe(0)
+    expect(progressSource(dated(), ctx())).toBe('by-date')
+  })
+
+  it('stops at the ceiling once due, and only the status finishes it', () => {
+    const late = dated({ due: '2026-01-04' })
+    expect(taskProgress(late, ctx())).toBe(90)
+    expect(taskProgress({ ...late, status: 'done' }, ctx())).toBe(100)
+  })
+
+  it('stays by hand without both dates, for milestones, and where the task says so', () => {
+    const byDate = ctx({ progressMode: 'by-date' })
+    for (const own of [dated({ start: '' }), dated({ due: '' }), dated({ type: 'milestone' })]) {
+      expect(progressSource(own, byDate)).toBe('own')
+      expect(taskProgress(own, byDate)).toBe(20)
+    }
+    expect(taskProgress(dated({ progressMode: 'manual' }), byDate)).toBe(20)
+    expect(taskProgress(dated({ progressMode: undefined }), byDate)).toBe(50)
+  })
+
+  it('counts the tasks a total takes from their dates, under parents too', () => {
+    const tree = [task(10), dated(), dated({ status: 'done' }), task(0, { subtasks: [dated(), task(30)] })]
+    expect(tasksByDate(tree, ctx())).toHaveLength(2)
+  })
+})
+
+describe('checkDue', () => {
+  beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 0, 20, 12) }))
+  afterEach(() => vi.useRealTimers())
+  const open = (overrides: Partial<Task> = {}): Task => task(20, { start: '2026-01-01', checkEvery: 7, ...overrides })
+
+  it('asks only where a number of days is set', () => {
+    expect(checkDue(open({ checkEvery: undefined }), ctx())).toBeNull()
+    expect(checkDue(open({ checkEvery: undefined }), ctx({ checkEvery: 7 }))).toBe(19)
+    expect(checkDue(open({ checkEvery: 0 }), ctx({ checkEvery: 7 }))).toBeNull()
+  })
+
+  it('counts from the last look, up to the day it is due', () => {
+    expect(checkDue(open({ checkedOn: '2026-01-13' }), ctx())).toBe(7)
+    expect(checkDue(open({ checkedOn: '2026-01-14' }), ctx())).toBeNull()
+  })
+
+  it('leaves alone what has not begun, is finished, or is not kept by hand', () => {
+    for (const other of [
+      open({ status: 'todo' }),
+      open({ status: 'done' }),
+      open({ type: 'milestone' }),
+      open({ archived: true }),
+      open({ due: '2026-02-01', progressMode: 'by-date' }),
+      open({ subtasks: [task(10)] })
+    ]) {
+      expect(checkDue(other, ctx())).toBeNull()
+    }
+  })
+})
+
 describe('inheritance', () => {
   const settings = { ...DEFAULT_SETTINGS, defaultTaskWeight: 2 }
 
@@ -183,7 +252,7 @@ describe('notes', () => {
   })
 
   it('writes a task override only when there is one', () => {
-    const refs = { link: () => '', task: () => null, dependency: () => null }
+    const refs = { link: () => '', task: () => null, dependency: () => null, source: () => null }
     const project = makeProject('P', 'P.md')
     const plain = buildTaskFrontmatter(task(10), project, null, refs)
     expect(Object.keys(plain).filter((key) => /^progress./.test(key))).toEqual([])

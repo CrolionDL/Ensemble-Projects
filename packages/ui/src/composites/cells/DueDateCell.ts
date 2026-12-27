@@ -2,7 +2,8 @@ import { type Task, formatDateLong } from '@dotpm/core'
 import type { DueUrgency } from '../dueChip'
 import { renderDueChip } from '../dueChip'
 import { Chip } from '#primitives/Chip'
-import { makeInlineEdit } from './inlineEdit'
+import { safeAsync } from '#dom'
+import { openDatePicker } from '../datePicker'
 
 export interface DueDateCellProps {
   task: Task
@@ -17,14 +18,8 @@ export class DueDateCell {
     const { task } = props
     this.el = parentRow.createEl('td', { cls: 'pm-table-cell' })
 
-    const startEdit = (display: HTMLElement): void => {
-      makeInlineEdit({
-        container: this.el,
-        display,
-        inputType: 'date',
-        value: task.due,
-        onSave: props.onSave
-      })
+    const startEdit = (anchor: HTMLElement): void => {
+      openDatePicker({ anchor, value: task.due, onPick: safeAsync(props.onSave), clearable: true })
     }
 
     if (!task.due) {

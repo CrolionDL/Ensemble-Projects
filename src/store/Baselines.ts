@@ -40,6 +40,36 @@ function baselineTasks(tasks: Task[], ctx: ProgressContext): BaselineTask[] {
   ])
 }
 
+/** What a project's next baseline would hold, beside the one in force. */
+export interface BaselineDraft {
+  ref: ProjectRef
+  current: BaselineRef | null
+  version: number
+  tasks: BaselineTask[]
+}
+
+/** The project and everything under it, as setting a baseline now would record them. Writes nothing. */
+export async function draftBaselines(
+  { app, index, store }: { app: App; index: VaultIndex; store: TaskSource },
+  projectPath: string
+): Promise<BaselineDraft[]> {
+  const root = index.projectRef(projectPath)
+  if (!root) throw new Error(t('plan.projectMissing', { path: projectPath }))
+  const drafts: BaselineDraft[] = []
+  for (const ref of [root, ...index.descendantRefs(root.path, index.isArchived(root.path))]) {
+    // The live project, since the index trails a save by a moment.
+    const project = await store.loadProjectByPath(ref.path)
+    if (!project) throw new Error(t('plan.projectMissing', { path: ref.path }))
+    drafts.push({
+      ref,
+      current: index.currentBaseline(ref) ?? null,
+      version: nextVersion(app, index, ref, projectBaselineFolder(app, ref.path)),
+      tasks: baselineTasks(project.tasks, store.configFor(project))
+    })
+  }
+  return drafts
+}
+
 const FILE_VERSION = / v(\d+) \d{4}-\d{2}-\d{2}\.md$/
 
 /** Past every version the index knows and every file it may not have read yet. */
@@ -60,27 +90,20 @@ function nextVersion(app: App, index: VaultIndex, ref: ProjectRef, folder: strin
  * up through the metadata cache and reports it with `onChange`.
  */
 export async function setBaseline(
-  { app, index, store }: { app: App; index: VaultIndex; store: TaskSource },
+  source: { app: App; index: VaultIndex; store: TaskSource },
   projectPath: string,
   options: BaselineOptions = {}
 ): Promise<BaselineRef[]> {
-  const root = index.projectRef(projectPath)
-  if (!root) throw new Error(t('plan.projectMissing', { path: projectPath }))
-  const refs = [root, ...index.descendantRefs(root.path, index.isArchived(root.path))]
+  const { app } = source
   const date = options.date ?? today().toString()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !parsePlainDate(date)) throw new Error(t('plan.invalidDate'))
   const reason = options.reason?.trim() ?? ''
   const createdAt = new Date().toISOString()
 
   const planned: { path: string; folder: string; ref: ProjectRef; baseline: Baseline }[] = []
-  for (const ref of refs) {
-    // The live project, since the index trails a save by a moment.
-    const project = await store.loadProjectByPath(ref.path)
-    if (!project) throw new Error(t('plan.projectMissing', { path: ref.path }))
+  for (const { ref, version, tasks } of await draftBaselines(source, projectPath)) {
     const folder = projectBaselineFolder(app, ref.path)
-    const version = nextVersion(app, index, ref, folder)
     if (version > 1 && !reason) throw new BaselineReasonRequiredError(ref.title)
-    const tasks = baselineTasks(project.tasks, store.configFor(project))
     const name = sanitizeFileName(ref.title).slice(0, 60).trim()
     planned.push({
       path: `${folder}/${name} v${version} ${date}.md`,

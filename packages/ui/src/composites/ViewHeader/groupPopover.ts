@@ -1,5 +1,6 @@
 import { Checkbox } from '#primitives/Checkbox'
 import { Popover } from '#primitives/Popover'
+import { dressSelect } from '#primitives/selectBox'
 import { type GroupState, t } from '@dotpm/core'
 import { renderPopHead } from '../popoverParts'
 import { renderGlyph } from '../properties/optionList'
@@ -45,6 +46,7 @@ export function renderGroupPanel(parent: HTMLElement, props: GroupPopoverProps):
     for (const option of props.fields) {
       field.createEl('option', { value: option.id, text: option.label }).selected = option.id === props.field()
     }
+    dressSelect(field)
     field.addEventListener('change', () => {
       group.field = field.value
       changed()

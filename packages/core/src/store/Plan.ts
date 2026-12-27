@@ -6,6 +6,7 @@ import {
   type ProgressTask,
   categoryOf,
   countedTasks,
+  elapsedPercent,
   milestonesProgress,
   taskProgress,
   tasksProgress,
@@ -47,7 +48,10 @@ export function isKeyMilestone(task: Pick<PlanTask, 'type' | 'keyMilestone'>): b
 }
 
 /** Which task each subtask sits under, at any depth. */
-export function tasksAbove(tasks: PlanTask[], above = new Map<string, PlanTask>()): Map<string, PlanTask> {
+export function tasksAbove<T extends { id: string; subtasks: T[] }>(
+  tasks: T[],
+  above = new Map<string, T>()
+): Map<string, T> {
   for (const task of tasks) {
     for (const subtask of task.subtasks) above.set(subtask.id, task)
     tasksAbove(task.subtasks, above)
@@ -91,21 +95,6 @@ export function plannedDates(task: PlanTask, ctx: PlanContext): PlannedDates {
 
 const daysBetween = (from: Temporal.PlainDate, to: Temporal.PlainDate): number =>
   from.until(to, { largestUnit: 'day' }).days
-
-/**
- * Percent that should be done by the end of `asOf`, growing evenly over calendar days with
- * both ends counted. A missing or later start leaves the finish date as the only day. Null
- * without a finish date.
- */
-export function elapsedPercent(start: string, due: string, asOf: string): number | null {
-  const to = parsePlainDate(due)
-  const now = parsePlainDate(asOf)
-  if (!to || !now) return null
-  const from = parsePlainDate(start) ?? to
-  const span = Math.max(daysBetween(from, to) + 1, 1)
-  const left = Math.max(daysBetween(now, to), 0)
-  return Math.max(((span - left) * 100) / span, 0)
-}
 
 /** Expected completion across sibling tasks, taken over the same tasks and weights as `tasksProgress`. */
 export function tasksExpected(tasks: PlanTask[], ctx: PlanContext): number | null {

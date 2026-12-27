@@ -15,9 +15,12 @@ import {
   isProjectQueryActive,
   makeDefaultProjectList,
   makeId,
+  DEFAULT_PROJECT_LIST_FIELDS,
   PROJECT_LIST_FIELDS,
+  placeHidden,
   projectProgress,
   projectTagCounts,
+  readProjectFields,
   sameValue,
   t,
   tidyProjectFields,
@@ -37,7 +40,6 @@ import {
   renderProjectFieldsPanel,
   renderProjectFilterPanel,
   renderSortPanel,
-  renderBreadcrumb,
   renderMetricStrip,
   safeAsync,
   SearchBox,
@@ -57,14 +59,16 @@ import {
   syncSortButton
 } from '@dotpm/ui'
 import { openProjectCreate } from '#ui/ModalFactory'
-import { NativeHeader } from '#ui/pageNav'
+import { NativeHeader, renderPageHeader } from '#ui/pageNav'
+import { renderPageTabs } from '#ui/pageHead'
 import type { ProjectRef } from '#store'
 import { renderAttention, renderMilestones } from './panels'
 import { openReport } from '#modals/ReportModal'
 import { openSnapshot } from '#modals/SnapshotModal'
 import { renderHeatmap } from './heatmap'
-import { renderPlanRows, renderPlanStrip } from './planPanels'
-import { projectListItems, renderProjectTable, type ProjectListContext } from './ProjectListRenderer'
+import { renderPlanStrip } from './planPanels'
+import { projectListItems } from './ProjectListRenderer'
+import { projectGroupLabel, renderProjectTable } from './projectTable'
 import { dressMenu, PluginMenu } from '#ui/PluginMenu'
 
 export const PM_DASHBOARD_VIEW_TYPE = 'ensemble-dashboard'
@@ -83,6 +87,9 @@ export class DashboardView extends ItemView {
   private headerEl!: HTMLElement
   private native!: NativeHeader
   private bodyEl!: HTMLElement
+  private topEl!: HTMLElement
+  private toolsEl!: HTMLElement
+  private top: ViewHeader | null = null
   private header: ViewHeader | null = null
   private searchBox: SearchBox | null = null
   private reloadDebounceTimer: number | null = null
@@ -98,7 +105,8 @@ export class DashboardView extends ItemView {
   private items: ProjectListItem[] = []
   private shown = 0
   /** The project whose details are open in the progress rows. */
-  private selected: string | null = null
+  /** The projects whose details are open. */
+  private opened = new Set<string>()
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -128,14 +136,14 @@ export class DashboardView extends ItemView {
 
   /** Kept with the tab's history, so going back lands where the reader left off. */
   getEphemeralState(): Record<string, unknown> {
-    return { ...super.getEphemeralState(), scroll: this.bodyEl.scrollTop, selected: this.selected }
+    return { ...super.getEphemeralState(), scroll: this.bodyEl.scrollTop, opened: [...this.opened] }
   }
 
   setEphemeralState(state: unknown): void {
     super.setEphemeralState(state)
-    const { scroll, selected } = (state ?? {}) as { scroll?: unknown; selected?: unknown }
-    if (typeof selected === 'string' && selected !== this.selected) {
-      this.selected = selected
+    const { scroll, opened } = (state ?? {}) as { scroll?: unknown; opened?: unknown }
+    if (Array.isArray(opened) && opened.join() !== [...this.opened].join()) {
+      this.opened = new Set(opened.filter((path) => typeof path === 'string'))
       this.renderList()
     }
     if (typeof scroll === 'number') this.bodyEl.scrollTop = scroll
@@ -152,6 +160,8 @@ export class DashboardView extends ItemView {
     root.empty()
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
+    this.topEl = this.headerEl.createDiv()
+    this.toolsEl = this.headerEl.createDiv()
     this.native = new NativeHeader(this, this.plugin)
     this.bodyEl = root.createDiv('pm-content pm-project-list-container')
     // An untouched list opens with the starred view.
@@ -170,8 +180,9 @@ export class DashboardView extends ItemView {
       window.clearTimeout(this.reloadDebounceTimer)
       this.reloadDebounceTimer = null
     }
+    this.top?.destroy()
     this.header?.destroy()
-    this.header = null
+    this.top = this.header = null
     return Promise.resolve()
   }
 
@@ -190,46 +201,51 @@ export class DashboardView extends ItemView {
   }
 
   private renderHeader(): void {
-    this.header?.destroy()
-    const header = new ViewHeader(this.headerEl)
-    this.header = header
-    this.native.mount(header.start, header.end)
-    renderBreadcrumb(header.context, {
+    this.top?.destroy()
+    this.top = renderPageHeader(this.topEl, this.native, {
       icon: 'library',
-      ancestors: [],
       title: t('dashboard.title'),
-      foldLabel: t('header.parentProjects')
+      above: [],
+      tabs: (top) => renderPageTabs(top, this.plugin, { path: null, active: 'overview', leaf: this.leaf }),
+      actions: (top) => this.renderActions(top.actions)
     })
+    this.header?.destroy()
+    const header = new ViewHeader(this.toolsEl)
+    this.header = header
+    header.el.addClass('pm-vh--tools')
     this.renderViewSlot(header.view)
     this.renderQuerySlot(header.query)
     header
       .setTuneItems(() => this.tuneItems())
       .setTuneSheet(() => this.tuneSheet())
       .setMoreMenu((menu) => this.fillMoreMenu(menu))
+    new SplitButton(header.actions)
+      .setIcon('plus')
+      .setLabel(t('header.newProject'))
+      .onClick(() => openProjectCreate(this.plugin))
+  }
+
+  private renderActions(parent: HTMLElement): void {
     const { count } = this.plugin.updateDraft
-    new ChipButton(header.actions)
+    new ChipButton(parent)
       .setIcon('clipboard-pen')
       .setLabel(t('update.title'))
       .setAriaLabel(t('update.title'))
       .setTooltip(count ? tn('update.unsaved', count) : t('update.titleHint'))
       .setBadge(count)
       .onClick(safeAsync((event: MouseEvent) => this.plugin.router.openWeeklyUpdate(clickTarget(event, this.leaf))))
-    new ChipButton(header.actions)
+    new ChipButton(parent)
       .setIcon('camera')
       .setLabel(t('snapshot.save'))
       .setAriaLabel(t('snapshot.save'))
       .setTooltip(t('snapshot.hint'))
       .onClick(() => openSnapshot(this.plugin))
-    new ChipButton(header.actions)
+    new ChipButton(parent)
       .setIcon('file-output')
       .setLabel(t('report.export'))
       .setAriaLabel(t('report.export'))
       .setTooltip(t('report.hint'))
       .onClick(() => openReport(this.plugin))
-    new SplitButton(header.actions)
-      .setIcon('plus')
-      .setLabel(t('header.newProject'))
-      .onClick(() => openProjectCreate(this.plugin))
   }
 
   private renderViewSlot(parent: HTMLElement): void {
@@ -257,7 +273,7 @@ export class DashboardView extends ItemView {
   }
 
   private shownFields(): ProjectListField[] {
-    return this.state.fields ?? [...PROJECT_LIST_FIELDS]
+    return readProjectFields(this.state.fields)
   }
 
   private setFields(fields: ProjectListField[] | undefined): void {
@@ -273,8 +289,11 @@ export class DashboardView extends ItemView {
   private fieldsProps(after?: () => void): ProjectFieldsProps {
     return {
       shown: this.shownFields(),
-      onChange: (shown) => {
+      order: this.state.fieldOrder,
+      onChange: (shown, order) => {
         this.setFields(shown)
+        if (sameValue(order, placeHidden(PROJECT_LIST_FIELDS, shown))) delete this.state.fieldOrder
+        else this.state.fieldOrder = order
         this.changed()
         after?.()
       }
@@ -516,43 +535,77 @@ export class DashboardView extends ItemView {
     const grid = this.bodyEl.createDiv('pm-page-grid')
     const main = grid.createDiv('pm-page-main')
     renderAttention(grid.createDiv('pm-page-side'), plugin, refs)
-    this.renderProgress(main, roots)
+    renderProjectTable(main, {
+      plugin,
+      title: t('plan.projectProgress'),
+      noteByDate: !only,
+      fields: this.shownFields(),
+      groups: groups.map(({ key, rows, count }) => ({
+        rows: rows.flatMap(({ item, ...row }) => {
+          const ref = plugin.index.projectRef(item.path)
+          return ref ? [{ ...row, ref }] : []
+        }),
+        ...(key !== null && {
+          heading: {
+            label: projectGroupLabel(this.state.group, key),
+            count,
+            collapsed: this.collapsedGroups.has(key),
+            onToggle: () => {
+              if (!this.collapsedGroups.delete(key)) this.collapsedGroups.add(key)
+              this.renderList()
+            }
+          }
+        })
+      })),
+      opened: this.opened,
+      onOpen: (path, open) => {
+        if (open) this.opened.add(path)
+        else this.opened.delete(path)
+        this.renderList()
+      },
+      onFoldAll: (fold) => {
+        const visible = groups.flatMap(({ key, rows }) => (key !== null && this.collapsedGroups.has(key) ? [] : rows))
+        const open = visible.filter((row) => row.collapsible && row.childCount > 0 && !row.collapsed)
+        if (fold && visible.some(({ item }) => this.opened.has(item.path))) {
+          this.opened.clear()
+          this.renderList()
+          return
+        }
+        if (fold && open.length) {
+          const deepest = Math.max(...open.map((row) => row.depth))
+          const paths = open.filter((row) => row.depth === deepest).map(({ item }) => item.path)
+          void plugin.setCollapsed('collapsedProjects', paths, true)
+          this.renderList()
+          return
+        }
+        const parents = refs.filter((ref) => plugin.index.childRefs(ref.path).length).map((ref) => ref.path)
+        const headings = groups.flatMap(({ key }) => (key === null ? [] : [key]))
+        this.opened.clear()
+        // Side by side, with nothing under them, projects have only their details to open.
+        if (
+          !fold &&
+          !headings.length &&
+          !groups.some(({ rows }) => rows.some((row) => row.collapsible && row.childCount > 0))
+        ) {
+          for (const { rows } of groups) for (const { item } of rows) this.opened.add(item.path)
+        }
+        this.collapsedGroups = new Set(fold ? headings : [])
+        if (!fold) void plugin.setCollapsed('collapsedProjects', parents, false)
+        this.renderList()
+      },
+      onHide: (field) => {
+        this.setFields(this.shownFields().filter((other) => other !== field))
+        this.changed()
+      },
+      openProject: (path, event) => plugin.router.openProjectLink(path, clickTarget(event, this.leaf)),
+      redraw: () => this.renderList()
+    })
     const heat = roots.flatMap((root) => [
       { ref: root, level: 'head' as const },
       ...plugin.index.childRefs(root.path).map((ref) => ({ ref, level: 'child' as const }))
     ])
-    renderHeatmap(main, plugin, heat, this.leaf)
-    const ctx: ProjectListContext = {
-      plugin,
-      contentEl: main.createDiv('pm-card pm-card--flush'),
-      fields: this.shownFields(),
-      openProject: (path, event) => plugin.router.openProjectLink(path, clickTarget(event, this.leaf)),
-      redraw: () => this.renderList()
-    }
-    renderProjectTable(ctx, groups, this.state.group, this.collapsedGroups)
+    renderHeatmap(main, plugin, heat, this.leaf, { redraw: () => this.renderList() })
     renderMilestones(main, plugin, refs)
-  }
-
-  /** One top-level project has its totals above, so its sub-projects fill the rows; several each head their own. */
-  private renderProgress(parent: HTMLElement, roots: ProjectRef[]): void {
-    const { plugin } = this
-    const single = roots.length === 1
-    const rows = roots.flatMap((root) => {
-      const children = plugin.index.childRefs(root.path)
-      if (single && children.length) return children.map((ref) => ({ ref }))
-      return [{ ref: root, level: 'head' as const }, ...children.map((ref) => ({ ref, level: 'child' as const }))]
-    })
-    renderPlanRows(parent, {
-      plugin,
-      rows,
-      title: t(single && rows.length > 1 ? 'plan.subProgress' : 'plan.projectProgress'),
-      selected: this.selected,
-      onSelect: (path) => {
-        this.selected = path
-        this.renderList()
-      },
-      openProject: (path, event) => plugin.router.openProjectLink(path, clickTarget(event, this.leaf))
-    })
   }
 
   /** The live projects as a whole, whatever the list below is filtered to. */
@@ -560,7 +613,10 @@ export class DashboardView extends ItemView {
     const { index } = this.plugin
     const totals = refs.map((ref) => index.summary(ref))
     const sum = (key: 'done' | 'total' | 'overdue'): number => totals.reduce((acc, entry) => acc + entry[key], 0)
-    const latest = totals.map((entry) => entry.latestDue).reduce((a, b) => (a > b ? a : b), '')
+    const latest = index.rootRefs().reduce((last, ref) => {
+      const finish = index.finishOf(ref)
+      return finish > last ? finish : last
+    }, '')
     const now = today().toString()
     const upcoming = this.plugin.index.openTasksDue(refs, 7).filter(({ task }) => task.due >= now).length
     const [next] = refs
@@ -625,7 +681,8 @@ export class DashboardView extends ItemView {
 
   /** "2 hidden" while columns are hidden, or nothing. */
   private hiddenFieldsLabel(): string {
-    const hidden = PROJECT_LIST_FIELDS.length - this.shownFields().length
+    const shown = this.shownFields()
+    const hidden = DEFAULT_PROJECT_LIST_FIELDS.filter((field) => !shown.includes(field)).length
     return hidden ? tn('header.hiddenCount', hidden) : ''
   }
 
@@ -641,7 +698,9 @@ export class DashboardView extends ItemView {
     if (!sameValue(active.filter, this.state.filter)) changes.push(t('header.changedFilter'))
     if (!sameValue(active.sort, this.state.sort)) changes.push(t('header.changedSort'))
     if (active.group !== this.state.group) changes.push(t('header.changedGroup'))
-    if (active.fields && !sameValue(active.fields, this.shownFields())) changes.push(t('header.changedFields'))
+    if (active.fields && !sameValue(readProjectFields(active.fields), this.shownFields())) {
+      changes.push(t('header.changedFields'))
+    }
     if (active.showArchived !== this.plugin.settings.showArchivedProjects) changes.push(t('header.changedArchived'))
     return changes
   }
@@ -650,7 +709,7 @@ export class DashboardView extends ItemView {
     this.state.filter = structuredClone(view.filter)
     this.state.sort = structuredClone(view.sort)
     this.state.group = view.group
-    if (view.fields) this.setFields(view.fields)
+    if (view.fields) this.setFields(readProjectFields(view.fields))
     this.state.activeViewId = view.id
     this.plugin.settings.showArchivedProjects = view.showArchived
   }

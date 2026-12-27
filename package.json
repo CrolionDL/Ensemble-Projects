@@ -1,7 +1,7 @@
 {
   "name": "ensemble-projects",
-  "version": "0.1.1",
-  "description": "Project management inside Obsidian. Table, Gantt and Kanban over plain Markdown notes, with a local API for agents and scripts.",
+  "version": "0.13.1",
+  "description": "See how every project and sub-project is progressing, over plain Markdown notes in Obsidian.",
   "repository": "github:CrolionDL/Ensemble-Projects",
   "type": "module",
   "main": "main.js",

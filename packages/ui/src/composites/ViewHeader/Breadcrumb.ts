@@ -4,6 +4,8 @@ import { renderGlyph } from '../properties/optionList'
 
 export interface CrumbAncestor {
   title: string
+  icon?: string
+  color?: string
   /** `newTab` is set when the reader held the modifier key. */
   onOpen: (newTab: boolean) => void
 }
@@ -27,6 +29,9 @@ export interface BreadcrumbProps {
   /** Given, the title is a link like the ancestors, as where the page is one of several about it. */
   onOpen?: (newTab: boolean) => void
   openLabel?: string
+  /** Given, the title opens a choice of what to look at instead. */
+  onPick?: (anchor: HTMLElement) => void
+  pickLabel?: string
   foldLabel: string
   mode?: CrumbMode
 }
@@ -40,8 +45,9 @@ export interface BreadcrumbProps {
  */
 export function renderBreadcrumb(parent: HTMLElement, props: BreadcrumbProps): HTMLElement {
   const nav = parent.createEl('nav', { cls: 'pm-crumbs' })
-  const lead = nav.createSpan('pm-crumbs-glyph')
-  renderGlyph(lead, { icon: props.icon, color: props.color })
+  const glyph = (parent: HTMLElement, spec: { icon?: string; color?: string }): void => {
+    if (spec.icon || spec.color) renderGlyph(parent.createSpan('pm-crumbs-glyph'), spec)
+  }
 
   if (props.ancestors.length) {
     const fold = nav.createEl('button', { cls: 'pm-crumb pm-crumb-fold', attr: { 'aria-label': props.foldLabel } })
@@ -63,7 +69,10 @@ export function renderBreadcrumb(parent: HTMLElement, props: BreadcrumbProps): H
 
     const list = nav.createSpan('pm-crumb-ancestors')
     for (const ancestor of props.ancestors) {
-      const crumb = list.createEl('button', { cls: 'pm-crumb pm-crumb--ancestor', text: ancestor.title })
+      const crumb = list.createEl('button', { cls: 'pm-crumb pm-crumb--ancestor' })
+      crumb.toggleClass('pm-crumb--parent', ancestor === props.ancestors.at(-1))
+      glyph(crumb, ancestor)
+      crumb.createSpan({ cls: 'pm-crumb-title', text: ancestor.title })
       crumb.addEventListener('click', (e) => ancestor.onOpen(e.ctrlKey || e.metaKey))
       appendSeparator(list)
     }
@@ -71,9 +80,17 @@ export function renderBreadcrumb(parent: HTMLElement, props: BreadcrumbProps): H
 
   const current = nav.createEl('button', { cls: 'pm-crumb pm-crumb--current' })
   current.toggleClass('pm-crumb--scoped', !!props.scoped)
+  glyph(current, props)
   current.createSpan({ cls: 'pm-crumb-title', text: props.title })
   if (props.badge) current.createSpan({ cls: 'pm-crumb-badge', text: props.badge })
-  if (props.onOpen) {
+  if (props.onPick) {
+    const { onPick } = props
+    current.addClass('pm-crumb--pick')
+    current.setAttribute('aria-haspopup', 'menu')
+    setIcon(current.createSpan('pm-crumb-chevron'), 'chevron-down')
+    if (props.pickLabel) setTooltip(current, props.pickLabel)
+    current.addEventListener('click', () => onPick(current))
+  } else if (props.onOpen) {
     const onOpen = props.onOpen
     if (props.openLabel) setTooltip(current, props.openLabel)
     current.addEventListener('click', (e) => onOpen(e.ctrlKey || e.metaKey))

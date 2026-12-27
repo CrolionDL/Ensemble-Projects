@@ -91,12 +91,50 @@
   border-color: var(--interactive-accent);
   outline: none;
 }
-.pm-select {
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M0 0l6 8 6-8' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  padding-right: 26px;
+/* A select stays for its value; the button beside it is what shows. */
+select.pm-select-native {
+  display: none;
+}
+button.pm-select-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 100%;
+  height: var(--input-height);
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+  cursor: pointer;
+}
+button.pm-select-box:hover,
+button.pm-select-box[aria-expanded='true'] {
+  border-color: var(--background-modifier-border-hover);
+  background: var(--background-modifier-hover);
+}
+button.pm-select-box:focus-visible {
+  border-color: var(--interactive-accent);
+}
+button.pm-select-box:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pm-select-box-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-select-box-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-faint);
+  --icon-size: 14px;
 }
 
 .pm-section-sublabel {
@@ -130,7 +168,7 @@
   border-style: dashed;
 }
 .pm-cf-row--hidden .pm-cf-name,
-.pm-cf-row--hidden .pm-cf-type {
+.pm-cf-row--hidden .pm-cf-type + .pm-select-box {
   color: var(--text-faint);
   text-decoration: line-through;
 }
@@ -138,10 +176,10 @@
   flex: 1;
   min-width: 120px;
 }
-.pm-cf-type {
+.pm-cf-type + .pm-select-box {
   flex: 0 0 130px;
 }
-.pm-cf-row--inherited .pm-cf-type {
+.pm-cf-row--inherited .pm-cf-type + .pm-select-box {
   color: var(--text-muted);
 }
 .pm-cf-source {
@@ -207,7 +245,7 @@
 .pm-settings-row--dragging {
   opacity: 0.4;
 }
-.pm-settings-status-category {
+.pm-settings-status-category + .pm-select-box {
   flex: 0 0 auto;
 }
 .pm-rule-input {
@@ -350,4 +388,309 @@
   font-size: var(--font-ui-small);
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.pm-task-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 720px;
+}
+.pm-task-layout-reset {
+  align-self: flex-start;
+}
+/* The page in miniature: the same two columns, sections and order as the real one. */
+.pm-sheet {
+  padding: 14px 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  text-align: start;
+}
+.pm-sheet-title {
+  margin-bottom: 8px;
+  color: var(--text-faint);
+  font-size: var(--font-ui-large);
+  font-weight: 600;
+}
+.pm-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  min-height: 32px;
+}
+.pm-sheet-modules {
+  min-height: 24px;
+  padding-bottom: 8px;
+}
+.pm-sheet-part {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  cursor: grab;
+}
+.pm-sheet-part:hover,
+.pm-sheet-part:focus-visible {
+  border-color: var(--background-modifier-border-hover);
+  background: var(--background-secondary);
+}
+.pm-sheet-part.is-dragging {
+  opacity: 0.4;
+}
+.pm-sheet-part--wide {
+  grid-column: 1 / -1;
+}
+.pm-sheet-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* The grid's gap and the padding of two parts, so that both halves stand in its columns. */
+  gap: 26px;
+}
+.pm-sheet-half {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.pm-sheet-name {
+  display: flex;
+  flex: 0 0 128px;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.pm-sheet-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  --pm-glyph-size: 14px;
+}
+.pm-sheet-label > span:last-child,
+.pm-sheet-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-sheet-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+.pm-sheet-section {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 6px 10px;
+  border-top-color: var(--background-modifier-border);
+}
+.pm-sheet-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+.pm-sheet-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.pm-sheet-subtask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pm-sheet-box {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 3px;
+}
+.pm-sheet-line {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--background-modifier-border);
+}
+/* Beside the name it hides. Faint, so that the page still looks like one. */
+.pm-sheet-hide {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  --icon-size: 14px;
+}
+.pm-sheet-part:hover .pm-sheet-hide,
+.pm-sheet-hide:focus-visible {
+  color: var(--text-normal);
+}
+.pm-sheet-part.is-hidden > :not(.pm-sheet-heading, .pm-sheet-half, .pm-sheet-name),
+.pm-sheet-part.is-hidden :is(.pm-sheet-heading, .pm-sheet-name) > :not(.pm-sheet-hide),
+.pm-sheet-part.is-hidden .pm-sheet-half > :not(.pm-sheet-name) {
+  opacity: 0.35;
+}
+/* Where the dragged part will land: beside a field, above or below a section. */
+.pm-sheet-part.is-before::before,
+.pm-sheet-part.is-after::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--interactive-accent);
+}
+.pm-sheet-part.is-before::before {
+  top: -3px;
+}
+.pm-sheet-part.is-after::before {
+  bottom: -3px;
+}
+.pm-sheet-part.is-across::before {
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  height: auto;
+}
+.pm-sheet-part.is-across.is-before::before {
+  right: auto;
+  left: -7px;
+}
+.pm-sheet-part.is-across.is-after::before {
+  right: -7px;
+  left: auto;
+}
+.is-moving-field .pm-sheet-grid,
+.is-moving-module .pm-sheet-modules {
+  outline: 1px dashed var(--background-modifier-border-hover);
+  outline-offset: 4px;
+}
+.setting-item.pm-task-layout-setting {
+  display: block;
+}
+.pm-task-layout-setting .setting-item-control {
+  justify-content: stretch;
+  margin-top: 8px;
+  text-align: start;
+}
+
+/* The settings tab: one group of settings at a time. The bar brings the space above it along, so
+   that nothing scrolls by over it. */
+.vertical-tab-content.pm-settings-page {
+  padding-top: 0;
+  overscroll-behavior: none;
+}
+.pm-settings-tabs-group,
+.pm-settings-tabs-group > .setting-items {
+  display: contents;
+}
+/* The group's heading says it already. */
+.pm-settings-group .pm-task-layout-setting .setting-item-name {
+  display: none;
+}
+.pm-settings-tabs-group .setting-items .setting-item.pm-settings-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 -32px 20px;
+  padding: 12px 32px 0;
+  border: none;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  background: var(--background-primary);
+}
+button.pm-settings-tab {
+  --icon-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  padding: 8px 10px 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.pm-settings-tab-icon {
+  display: inline-flex;
+}
+button.pm-settings-tab:hover {
+  color: var(--text-normal);
+}
+button.pm-settings-tab.is-active {
+  border-bottom-color: var(--interactive-accent);
+  color: var(--text-accent);
+  font-weight: 600;
+}
+[data-pm-tab='general'] .pm-on-tab:not(.pm-on-tab--general),
+[data-pm-tab='defaults'] .pm-on-tab:not(.pm-on-tab--defaults),
+[data-pm-tab='fields'] .pm-on-tab:not(.pm-on-tab--fields),
+[data-pm-tab='progress'] .pm-on-tab:not(.pm-on-tab--progress),
+[data-pm-tab='style'] .pm-on-tab:not(.pm-on-tab--style),
+[data-pm-tab='data'] .pm-on-tab:not(.pm-on-tab--data) {
+  display: none;
+}
+.pm-settings-fold {
+  width: 100%;
+  text-align: start;
+}
+button.pm-settings-fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: var(--font-ui-medium);
+  cursor: pointer;
+}
+.pm-settings-fold-arrow {
+  display: inline-flex;
+  color: var(--text-muted);
+  --icon-size: 14px;
+}
+.pm-settings-fold-head[aria-expanded='true'] .pm-settings-fold-arrow {
+  transform: rotate(90deg);
+}
+.pm-settings-fold-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setting-item.pm-view-fields-setting {
+  display: block;
+}
+.pm-view-fields-setting .setting-item-info {
+  display: none;
+}
+.pm-view-fields-setting .setting-item-control {
+  justify-content: stretch;
+}
+.pm-settings-fields {
+  margin-top: 8px;
+  width: 100%;
+  max-width: 360px;
+  text-align: start;
 }

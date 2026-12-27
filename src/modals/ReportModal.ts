@@ -1,18 +1,17 @@
 import { ButtonComponent, DropdownComponent, Modal, Notice } from 'obsidian'
 import type PMPlugin from '#main'
 import { type WeekSnapshot, formatDateLong, t, today } from '@dotpm/core'
-import { renderDateControl, safeAsync } from '@dotpm/ui'
-import { type ProjectRef, type TaskRef, takeSnapshot } from '#store'
+import { dressSelect, renderDateControl, safeAsync } from '@dotpm/ui'
+import { type ProjectRef, type TaskRef, reportSnapshots, takeSnapshot } from '#store'
 import {
-  type ReportCandidate,
   type ReportKind,
   type ReportPeriod,
   type ReportTexts,
   buildReport,
   defaultPeriod,
-  reportCandidates,
-  reportSnapshots
+  reportCandidates
 } from '../report/reportData'
+import { periodChanges } from '../report/changes'
 import { exportReport } from '../report/exportReport'
 import { canPrintPdf } from '../report/pdf'
 
@@ -87,6 +86,8 @@ export class ReportModal extends Modal {
       this.period = defaultPeriod(this.snapshot.date, [...this.saved].reverse())
       this.render()
     })
+    dressSelect(project.selectEl)
+    dressSelect(day.selectEl)
     const dateField = (label: string, key: keyof ReportPeriod, valid: (value: string) => boolean): void => {
       renderDateControl({
         container: field(label),
@@ -103,14 +104,18 @@ export class ReportModal extends Modal {
 
     const texts = drafts.get(this.ref.id) ?? { conclusion: '', risks: '', needs: '' }
     drafts.set(this.ref.id, texts)
+    this.renderConclusion()
+    const more = contentEl.createEl('details', { cls: 'pm-report-more' })
+    more.open = Object.values(texts).some((value: string) => value.trim() !== '')
+    more.createEl('summary', { text: t('report.byHand') })
     const text = (key: keyof ReportTexts, label: string, hint: string): void => {
-      const wrap = contentEl.createEl('label', { cls: 'pm-baseline-reason' })
+      const wrap = more.createEl('label', { cls: 'pm-baseline-reason' })
       wrap.createSpan({ cls: 'pm-prop-label', text: label })
       const area = wrap.createEl('textarea', { cls: 'pm-input', attr: { rows: '2', placeholder: hint } })
       area.value = texts[key]
       area.addEventListener('input', () => (texts[key] = area.value))
     }
-    text('conclusion', t('report.conclusion'), t('report.conclusionHint'))
+    text('conclusion', t('report.addition'), t('report.additionHint'))
     text('risks', t('report.risks'), t('report.lineHint'))
     text('needs', t('report.needs'), t('report.lineHint'))
 
@@ -128,6 +133,18 @@ export class ReportModal extends Modal {
       .onClick(safeAsync(() => this.export('pdf', buttons)))
   }
 
+  /** The sentences the report opens with, to be read before it goes out. */
+  private renderConclusion(): void {
+    const { index } = this.plugin
+    const box = this.contentEl.createDiv('pm-report-auto')
+    box.createDiv({ cls: 'pm-prop-label', text: t('report.conclusion') })
+    const made = buildReport(index, this.ref, this.snapshot, this.period, { conclusion: '', risks: '', needs: '' })
+    for (const line of made?.conclusion ?? []) box.createDiv({ text: line })
+    const { previous, datesKnown } = periodChanges(index, this.ref, this.snapshot, this.period)
+    const note = !previous ? 'report.noPrevious' : datesKnown ? 'report.compared' : 'report.noDates'
+    box.createDiv({ cls: 'pm-modal-hint', text: t(note, { date: formatDateLong(previous?.date ?? '') }) })
+  }
+
   private isExternal(task: TaskRef): boolean {
     return this.marks.get(task.id) ?? task.external === true
   }
@@ -136,7 +153,18 @@ export class ReportModal extends Modal {
   private renderTasks(): void {
     const { listEl } = this
     listEl.empty()
-    const candidates = reportCandidates(this.plugin.index, this.ref, this.snapshot, this.period)
+    const { index } = this.plugin
+    const found = reportCandidates(index, this.ref, this.snapshot, this.period)
+    const gates = new Set(found.filter(({ kind }) => kind === 'milestone').map(({ task }) => task.id))
+    const changed = periodChanges(index, this.ref, this.snapshot, this.period).list.filter(
+      ({ task }) => !gates.has(task.id)
+    )
+    const changedIds = new Set(changed.map(({ task }) => task.id))
+    // Each task once, though the report may name it both as late and as work ahead.
+    const candidates: { kind: ReportKind | 'changed'; task: TaskRef; project: ProjectRef }[] = [
+      ...changed.map(({ task, project }) => ({ kind: 'changed' as const, task, project })),
+      ...found.filter(({ task }) => !changedIds.has(task.id))
+    ]
     const shown = candidates.filter(({ task }) => this.isExternal(task)).length
     const head = listEl.createDiv('pm-report-tasks-head')
     head.createSpan({ cls: 'pm-prop-label', text: t('report.tasks') })
@@ -144,8 +172,9 @@ export class ReportModal extends Modal {
     listEl.createDiv({ cls: 'pm-modal-hint', text: t('report.tasksHint') })
     if (!candidates.length) return
     const box = listEl.createDiv('pm-report-list')
-    const kinds: [ReportKind, string][] = [
+    const kinds: [ReportKind | 'changed', string][] = [
       ['milestone', t('report.milestones')],
+      ['changed', t('report.changes')],
       ['done', t('report.done')],
       ['ahead', t('report.ahead', { date: formatDateLong(this.period.next) })]
     ]
@@ -157,7 +186,7 @@ export class ReportModal extends Modal {
     }
   }
 
-  private renderCandidate(parent: HTMLElement, { task, project }: ReportCandidate): void {
+  private renderCandidate(parent: HTMLElement, { task, project }: { task: TaskRef; project: ProjectRef }): void {
     const row = parent.createEl('label', { cls: 'pm-report-task' })
     const check = row.createEl('input', { type: 'checkbox' })
     check.checked = this.isExternal(task)

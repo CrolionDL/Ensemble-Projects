@@ -4,7 +4,6 @@ import type { BaselineTask } from './Baseline'
 import {
   type PlanContext,
   delayDays,
-  elapsedPercent,
   judge,
   readThresholds,
   resolveThresholds,
@@ -15,7 +14,7 @@ import {
   unbaselinedTasks,
   undatedTasks
 } from './Plan'
-import { tasksProgress } from './Progress'
+import { elapsedPercent, tasksProgress } from './Progress'
 
 const entry = (id: string, start: string, due: string): BaselineTask => ({
   id,

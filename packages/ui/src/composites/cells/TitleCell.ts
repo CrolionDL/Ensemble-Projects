@@ -1,8 +1,8 @@
-import { type Task, isKeyMilestone, t } from '@dotpm/core'
-import { setTooltip } from '#platform'
+import { type Task, t } from '@dotpm/core'
 import { Chip } from '#primitives/Chip'
 import { CollapseToggle } from '#primitives/CollapseToggle'
 import { IconButton } from '#primitives/IconButton'
+import { renderMilestoneMark } from '../milestoneMark'
 import { renderTreeGuides } from '../treeGuides'
 import { makeInlineEdit } from './inlineEdit'
 
@@ -31,15 +31,6 @@ export function renderFoldSlot(
   if (fold) new CollapseToggle(slot, { ...fold, subject })
 }
 
-/** The diamond a milestone has everywhere else, ringed for a key one. */
-function renderMilestoneMark(parent: HTMLElement, task: Task): void {
-  const key = isKeyMilestone(task)
-  const mark = parent.createSpan('pm-table-milestone')
-  mark.toggleClass('pm-table-milestone--key', key)
-  mark.setAttr('role', 'img')
-  setTooltip(mark, t(key ? 'plan.keyMilestone' : 'taskForm.typeMilestone'))
-}
-
 export class TitleCell {
   el: HTMLTableCellElement
 
@@ -58,12 +49,14 @@ export class TitleCell {
       renderMilestoneMark(props.fold || !slot ? inner : slot, task)
       this.el.addClass('pm-table-cell-title--milestone')
     }
-    const titleSpan = inner.createSpan({ text: task.title, cls: 'pm-task-title-text' })
+    // The add button keeps its room right behind the name, so showing it moves nothing.
+    const name = inner.createSpan('pm-task-name')
+    const titleSpan = name.createSpan({ text: task.title, cls: 'pm-task-title-text' })
     titleSpan.addEventListener('click', () => props.onTitleClick())
     titleSpan.addEventListener('dblclick', (e) => {
       e.stopPropagation()
       makeInlineEdit({
-        container: inner,
+        container: name,
         display: titleSpan,
         inputType: 'text',
         value: task.title,
@@ -71,7 +64,7 @@ export class TitleCell {
       })
     })
 
-    new IconButton(this.el)
+    new IconButton(name)
       .setIcon('plus')
       .setTooltip(t('taskMenu.addSubtask'))
       .setRevealOnHover(true)

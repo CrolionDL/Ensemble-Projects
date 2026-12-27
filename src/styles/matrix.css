@@ -1,0 +1,142 @@
+.pm-matrix {
+  container: pm-matrix / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 8px 16px 12px;
+  box-sizing: border-box;
+}
+.pm-matrix-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-matrix-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+}
+.pm-matrix-box {
+  --pm-matrix-color: var(--text-faint);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 3px solid var(--pm-matrix-color);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  overflow: hidden;
+}
+.pm-matrix-box--do {
+  --pm-matrix-color: var(--interactive-accent);
+}
+.pm-matrix-box--plan {
+  --pm-matrix-color: color-mix(in srgb, var(--interactive-accent) 55%, transparent);
+}
+.pm-matrix-box--quick {
+  --pm-matrix-color: var(--color-orange);
+}
+.pm-matrix-box--closed {
+  opacity: 0.4;
+}
+.pm-matrix-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px 4px;
+}
+.pm-matrix-title {
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+.pm-matrix-axis {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-matrix-cards {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
+}
+.pm-matrix-empty {
+  padding: 4px;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+.pm-matrix-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  cursor: pointer;
+}
+.pm-matrix-card:hover {
+  border-color: var(--background-modifier-border-hover);
+}
+.pm-matrix-card-title {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.pm-matrix-card-parent {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-matrix-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* The same place on every card, wide enough for names where the page is. */
+.pm-matrix-card-foot > .pm-avatar-stack {
+  flex: 0 0 72px;
+}
+@container pm-matrix (min-width: 760px) {
+  .pm-matrix-card-foot > .pm-avatar-stack {
+    flex-basis: 88px;
+  }
+}
+@container pm-matrix (min-width: 1080px) {
+  .pm-matrix-card-foot > .pm-avatar-stack {
+    flex-basis: 160px;
+  }
+}
+@container pm-matrix (max-width: 560px) {
+  .pm-matrix-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+  }
+}
+
+.pm-matrix-card-text {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}

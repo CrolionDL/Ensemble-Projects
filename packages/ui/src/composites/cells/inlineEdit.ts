@@ -1,24 +1,20 @@
-import { createDateInput } from '#primitives/dateInput'
 import { safeAsync } from '#dom'
 
 export interface InlineEditOpts {
   container: HTMLElement
   display: HTMLElement
-  inputType: 'text' | 'date' | 'number'
+  inputType: 'text' | 'number'
   value: string
   onSave: (newValue: string) => Promise<void>
 }
 
 export function makeInlineEdit(opts: InlineEditOpts): void {
   const { container, display, inputType, value, onSave } = opts
-  const input =
-    inputType === 'date'
-      ? createDateInput(container, 'pm-inline-edit')
-      : container.createEl('input', { type: inputType, cls: 'pm-inline-edit' })
+  const input = container.createEl('input', { type: inputType, cls: 'pm-inline-edit' })
   input.value = value
   display.replaceWith(input)
   input.focus()
-  if (inputType !== 'date') input.select()
+  input.select()
 
   let saved = false
   const save = safeAsync(async () => {
@@ -38,17 +34,9 @@ export function makeInlineEdit(opts: InlineEditOpts): void {
     input.replaceWith(display)
   }
 
-  let typed = false
   input.addEventListener('blur', save)
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') save()
+    if (ev.key === 'Enter' && !ev.isComposing) save()
     else if (ev.key === 'Escape') cancel()
-    else typed = true
   })
-
-  if (inputType === 'date') {
-    input.addEventListener('change', () => {
-      if (!typed) save()
-    })
-  }
 }

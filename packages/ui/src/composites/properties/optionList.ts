@@ -32,7 +32,7 @@ export interface OptionRow extends GlyphSpec {
   label: string
   selected?: boolean
   accent?: boolean
-  /** Draws initials from this name instead of a glyph. Used by the assignee picker. */
+  /** Shows this person's pill instead of a glyph and the label. */
   avatar?: string
   /** Faint text before the check, such as how many tasks hold the value. */
   note?: string
@@ -51,9 +51,10 @@ export function renderOptionRow(parent: HTMLElement, row: OptionRow): HTMLButton
   setIcon(check, 'check')
   if (!row.selected) check.addClass('pm-pop-check--hidden')
   if (row.check === 'start') item.appendChild(check)
-  else if (row.avatar) new Avatar(item).setColor(row.color).setName(row.avatar).setSize('sm')
-  else renderGlyph(item, row)
-  item.createSpan({ cls: 'pm-pop-item-label', text: row.label })
+  else if (!row.avatar) renderGlyph(item, row)
+  const label = item.createSpan('pm-pop-item-label')
+  if (row.avatar) new Avatar(label).setFull().setColor(row.color).setName(row.avatar).setSize('sm')
+  else label.setText(row.label)
   if (row.trailingIcon) setIcon(item.createSpan('pm-pop-item-trail'), row.trailingIcon)
   if (row.note) item.createSpan({ cls: 'pm-pop-item-note', text: row.note })
   if (row.check !== 'start') item.appendChild(check)

@@ -7,9 +7,10 @@ import {
   Temporal,
   parsePlainDate
 } from '@dotpm/core'
-import { type ProjectRef, type TaskRef, type VaultIndex, snapshotRoot } from '#store'
+import type { ProjectRef, TaskRef, VaultIndex } from '#store'
+import { type PeriodChange, periodChanges, pointsSince, writeConclusion } from './changes'
 
-/** What is written by hand for each report. One paragraph or point to a line. */
+/** What is added by hand to a report, all of it optional. One paragraph or point to a line. */
 export interface ReportTexts {
   conclusion: string
   risks: string
@@ -25,6 +26,8 @@ export interface ReportPeriod {
 
 export interface ReportProject extends SnapshotProject {
   depth: number
+  /** Percentage points since the last snapshot. Null without one to compare with. */
+  points: number | null
   /** Judged by other thresholds than the project the report is about. */
   ownThresholds: boolean
 }
@@ -43,12 +46,18 @@ export interface ReportMilestone extends ReportTask {
   late: number
 }
 
+export interface ReportChange extends ReportTask {
+  kind: PeriodChange['kind']
+  from: string
+}
+
 export interface Report extends ReportPeriod {
   title: string
   date: string
   overall: ReportProject
   projects: ReportProject[]
   milestones: ReportMilestone[]
+  changes: ReportChange[]
   done: ReportTask[]
   ahead: ReportTask[]
   conclusion: string[]
@@ -93,8 +102,19 @@ function subtreeOf(snapshot: WeekSnapshot, projectId: string): { project: Snapsh
 const sameThresholds = (a: StateThresholds, b: StateThresholds): boolean =>
   STATE_THRESHOLDS.every((key) => a[key] === b[key])
 
+export interface CountedTask {
+  task: TaskRef
+  done: boolean
+}
+
+/** The projects of a snapshot that a report on `ref` takes in, as they are now. */
+export function projectsIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): ProjectRef[] {
+  const inReport = new Set(subtreeOf(snapshot, ref.id)?.map(({ project }) => project.id))
+  return [ref, ...index.descendantRefs(ref.path, true)].filter((project) => inReport.has(project.id))
+}
+
 /** Cancelled work, and work put away unfinished, is left out with everything under it. */
-function countedTasks(index: VaultIndex, ref: ProjectRef): { task: TaskRef; done: boolean }[] {
+export function countedTasks(index: VaultIndex, ref: ProjectRef): CountedTask[] {
   const tasks = index.taskRefs(ref.path)
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const dropped = (task: TaskRef): boolean => {
@@ -125,8 +145,7 @@ export function reportCandidates(
   snapshot: WeekSnapshot,
   period: ReportPeriod
 ): ReportCandidate[] {
-  const inReport = new Set(subtreeOf(snapshot, ref.id)?.map(({ project }) => project.id))
-  const projects = [ref, ...index.descendantRefs(ref.path, true)].filter((project) => inReport.has(project.id))
+  const projects = projectsIn(index, ref, snapshot)
   const gates = new Set(snapshot.milestones.map((milestone) => milestone.id))
   const { date } = snapshot
   // In a set order, since the index lists a note last once it was written to.
@@ -168,9 +187,11 @@ export function buildReport(
   const tree = subtreeOf(snapshot, ref.id)
   if (!tree) return null
   const [{ project: top }] = tree
+  const changes = periodChanges(index, ref, snapshot, period)
   const projects = tree.map(({ project, depth }) => ({
     ...project,
     depth,
+    points: pointsSince(project, changes.previous),
     ownThresholds: !sameThresholds(project, top)
   }))
   const shown = reportCandidates(index, ref, snapshot, period).filter(({ task }) => isExternal(task))
@@ -196,9 +217,18 @@ export function buildReport(
         ]
       })
       .sort((a, b) => a.date.localeCompare(b.date)),
+    changes: changes.list
+      .filter(({ task }) => isExternal(task))
+      .map(({ kind, task, project, from, to }) => ({
+        kind,
+        title: task.title,
+        project: project.title,
+        from,
+        date: to
+      })),
     done: listed('done', (task) => task.completed),
     ahead: listed('ahead', (task) => task.due),
-    conclusion: lines(texts.conclusion),
+    conclusion: [...writeConclusion(projects, changes), ...lines(texts.conclusion)],
     risks: lines(texts.risks),
     needs: lines(texts.needs)
   }
@@ -207,18 +237,6 @@ export function buildReport(
 function daysLate(planned: string, forecast: string): number {
   const [from, to] = [parsePlainDate(planned), parsePlainDate(forecast)]
   return from && to ? Math.max(from.until(to, { largestUnit: 'day' }).days, 0) : 0
-}
-
-/** The saved snapshots a report can be made from, latest first, one to a day. */
-export function reportSnapshots(index: VaultIndex, ref: ProjectRef): WeekSnapshot[] {
-  const root = snapshotRoot(index, ref)
-  const byDay = new Map<string, WeekSnapshot>()
-  for (const snapshot of index.snapshotsOf(ref)) {
-    // One taken of the whole tree says more than one of a part of it.
-    const known = byDay.get(snapshot.date)
-    if (!known || known.projectId !== root.id || snapshot.projectId === root.id) byDay.set(snapshot.date, snapshot)
-  }
-  return [...byDay.values()].reverse()
 }
 
 export const STATE_COLORS: Record<'none' | NonNullable<PlanStatus>, string> = {

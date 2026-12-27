@@ -10,6 +10,7 @@ import {
   type SortRule,
   type FilterState,
   type NonWorkingDays,
+  DEFAULT_PROJECT_LIST_FIELDS,
   type ProjectListField,
   type ProjectListFilter,
   type ViewFields
@@ -19,14 +20,14 @@ import { domPlatform } from '../../dom-platform'
 import { ChipButton } from '#primitives/ChipButton'
 import { SplitButton } from '#primitives/SplitButton'
 import { renderBreadcrumb } from './Breadcrumb'
-import { FilterBar } from './FilterBar'
 import { openFieldsPopover } from './fieldsPopover'
-import { openFilterPopover, renderFilterPanel, type FilterSetup } from './filterPopover'
+import { describeCondition, openFilterPopover, renderFilterPanel, type FilterSetup } from './filterPopover'
 import { openGroupPopover } from './groupPopover'
 import { openNonWorkingDaysPopover } from './nonWorkingDaysPopover'
 import { openProjectFieldsPopover } from './projectFieldsPopover'
 import { openProjectFilterPopover, renderProjectFilterPanel } from './projectFilterPopover'
-import { openProjectSwitcher, type ProjectSwitcherProps, type SwitcherProject } from './projectSwitcher'
+import { type AdderProject, openProjectAdder, type ProjectAdderProps } from './projectAdder'
+import { renderViewTabs } from './viewTabs'
 import { openSavedViewsPopover, type SavedViewsProps } from './savedViewsPopover'
 import type { BoardColumn } from '../../views/boardColumns'
 import { openSearchPopover, SearchBox } from './SearchBox'
@@ -59,16 +60,14 @@ function setupFor(filter: FilterState): FilterSetup {
   }
 }
 
-function mountBar(filter: FilterState, onChange = vi.fn<() => void>()): FilterBar {
-  return new FilterBar(document.body.createDiv(), {
-    ...setupFor(filter),
-    summary: '1 of 3 shown',
-    onChange,
-    onClose: noop
-  })
+const openPanel = (filter: FilterState, onChange: () => void = noop): void => {
+  openFilterPopover(document.body.createDiv(), setupFor(filter), onChange, 'list')
 }
 
-const visibleChips = (bar: FilterBar): HTMLElement[] => bar.el.findAll('.pm-filter-chip:not(.pm-hidden)')
+const panelRow = (label: string): HTMLElement | undefined =>
+  document.body
+    .findAll('.pm-filter-pop .pm-pop-item')
+    .find((row) => row.find('.pm-pop-item-label')?.textContent === label)
 
 const menuTitles = (): string[] => document.body.findAll('.menu .menu-item-title').map((item) => item.textContent ?? '')
 
@@ -116,60 +115,32 @@ describe('SplitButton', () => {
   })
 })
 
-describe('FilterBar', () => {
-  it('describes each condition as field, operator and value', () => {
-    const filter: FilterState = {
-      showArchived: false,
-      conditions: [
-        { field: 'status', op: 'any', value: ['todo', 'in-progress'] },
-        { field: 'due', op: 'bucket', value: 'overdue' },
-        { field: 'cf:estimate', op: 'between', value: [2, 8] },
-        { field: 'tag', op: 'empty' }
-      ]
+describe('filter panel', () => {
+  it('describes a condition by operator and value', () => {
+    const setup = setupFor(makeDefaultFilter())
+    const words = (condition: FilterState['conditions'][number]): string[] => {
+      const { op, value } = describeCondition(setup, condition)
+      return [op, value]
     }
-    const bar = mountBar(filter)
-    const chips = visibleChips(bar)
-    expect(chips.map((chip) => chip.find('.pm-filter-chip-op')?.textContent)).toEqual([
+    expect(words({ field: 'status', op: 'any', value: ['todo', 'in-progress'] })).toEqual([
       'is any of',
-      'is',
-      'is between',
-      'is empty'
+      `${DEFAULT_STATUSES[0].label}, ${DEFAULT_STATUSES[1].label}`
     ])
-    expect(chips.map((chip) => chip.find('.pm-filter-chip-value')?.textContent)).toEqual([
-      `${DEFAULT_STATUSES[0].label}, ${DEFAULT_STATUSES[1].label}`,
-      'Overdue',
-      '2 to 8',
-      ''
-    ])
-    expect(chips[3].find('.pm-filter-chip-value')?.hasClass('pm-hidden')).toBe(true)
-    expect(bar.el.find('.pm-filter-bar-summary')?.textContent).toBe('1 of 3 shown')
+    expect(words({ field: 'due', op: 'bucket', value: 'overdue' })).toEqual(['is', 'Overdue'])
+    expect(words({ field: 'cf:estimate', op: 'between', value: [2, 8] })).toEqual(['is between', '2 to 8'])
+    expect(words({ field: 'tag', op: 'empty' })).toEqual(['is empty', ''])
   })
 
-  it('removes a condition and clears them all', () => {
-    const onChange = vi.fn<() => void>()
-    const filter: FilterState = {
-      showArchived: true,
-      conditions: [
-        { field: 'status', op: 'any', value: ['todo'] },
-        { field: 'priority', op: 'any', value: ['high'] }
-      ]
-    }
-    const bar = mountBar(filter, onChange)
-    expect(visibleChips(bar).length).toBe(3)
-    bar.el.find('.pm-filter-chip-remove')?.click()
-    expect(filter.conditions.map((c) => c.field)).toEqual(['priority'])
-    expect(visibleChips(bar).length).toBe(2)
-
-    bar.el.find('.pm-filter-bar-clear')?.click()
-    expect(filter.conditions).toEqual([])
-    expect(filter.showArchived).toBe(false)
-    expect(visibleChips(bar).length).toBe(0)
-    expect(bar.el.find('.pm-filter-bar-clear')?.hasClass('pm-hidden')).toBe(true)
-    expect(onChange).toHaveBeenCalledTimes(2)
+  it('clears every condition from its foot', () => {
+    const filter: FilterState = { showArchived: true, conditions: [{ field: 'status', op: 'any', value: ['todo'] }] }
+    openPanel(filter)
+    expect(document.body.findAll('.pm-filter-list-row').length).toBe(2)
+    document.body.find('.pm-filter-list-foot .pm-pop-item')?.click()
+    expect(filter).toEqual({ showArchived: false, conditions: [] })
   })
 
   it('offers the built-in fields and every custom field not opted out', () => {
-    mountBar(makeDefaultFilter()).openPicker()
+    openPanel(makeDefaultFilter())
     const labels = document.body.findAll('.pm-filter-pop .pm-pop-item-label').map((el) => el.textContent)
     expect(labels).toEqual([
       'Status',
@@ -185,64 +156,41 @@ describe('FilterBar', () => {
     ])
   })
 
-  it('adds a condition from the value list, with counts that leave archived tasks out', () => {
+  it('adds a condition from the value list, counting unarchived tasks, and goes back to what applies', () => {
     const filter = makeDefaultFilter()
-    const bar = mountBar(filter)
-    bar.openPicker()
-    document.body.findAll('.pm-filter-pop .pm-pop-item')[0].click()
-    const rows = document.body.findAll('.pm-filter-pop-value .pm-pop-item')
-    const todo = rows.find((row) => row.find('.pm-pop-item-label')?.textContent === DEFAULT_STATUSES[0].label)
-    const done = rows.find((row) => row.find('.pm-pop-item-label')?.textContent === 'Done')
+    openPanel(filter)
+    panelRow('Status')?.click()
+    const todo = panelRow(DEFAULT_STATUSES[0].label)
     expect(todo?.find('.pm-pop-item-note')?.textContent).toBe('2')
-    expect(done?.find('.pm-pop-item-note')?.textContent).toBe('0')
+    expect(panelRow('Done')?.find('.pm-pop-item-note')?.textContent).toBe('0')
     todo?.click()
     expect(filter.conditions).toEqual([{ field: 'status', op: 'any', value: ['todo'] }])
-    expect(visibleChips(bar).length).toBe(1)
+    document.body.find('.pm-pop-head--title .pm-icon-btn')?.click()
+    expect(document.body.findAll('.pm-filter-list-row').length).toBe(1)
   })
 
-  it('edits a condition in place from its chip', () => {
+  it('changes the operator, and drops a condition whose values are cleared', () => {
     const filter: FilterState = { showArchived: false, conditions: [{ field: 'status', op: 'any', value: ['todo'] }] }
-    const bar = mountBar(filter)
-    visibleChips(bar)[0].querySelector<HTMLButtonElement>('.pm-filter-chip-op')?.click()
-    const ops = document.body.findAll('.pm-filter-pop-op')
-    ops.find((op) => op.textContent === 'is none of')?.click()
-    expect(filter.conditions).toEqual([{ field: 'status', op: 'none', value: ['todo'] }])
-    expect(visibleChips(bar)[0].find('.pm-filter-chip-op')?.textContent).toBe('is not')
-  })
-
-  it('drops a condition whose values are cleared', () => {
-    const filter: FilterState = { showArchived: false, conditions: [{ field: 'status', op: 'any', value: ['todo'] }] }
-    const bar = mountBar(filter)
-    visibleChips(bar)[0].querySelector<HTMLButtonElement>('.pm-filter-chip-value')?.click()
+    openPanel(filter)
+    panelRow('Status')?.click()
     document.body
-      .findAll('.pm-filter-pop-value .pm-pop-item')
-      .find((row) => row.find('.pm-pop-item-label')?.textContent === DEFAULT_STATUSES[0].label)
+      .findAll('.pm-filter-pop-op')
+      .find((op) => op.textContent === 'is none of')
       ?.click()
+    expect(filter.conditions).toEqual([{ field: 'status', op: 'none', value: ['todo'] }])
+    panelRow(DEFAULT_STATUSES[0].label)?.click()
     expect(filter.conditions).toEqual([])
-    expect(visibleChips(bar).length).toBe(0)
   })
 
   it('filters by text as it is typed', () => {
     const filter = makeDefaultFilter()
-    const bar = mountBar(filter)
-    bar.openPicker()
-    document.body
-      .findAll('.pm-filter-pop .pm-pop-item')
-      .find((row) => row.find('.pm-pop-item-label')?.textContent === 'Title')
-      ?.click()
+    openPanel(filter)
+    panelRow('Title')?.click()
     const input = document.body.querySelector<HTMLInputElement>('.pm-filter-pop-value input')
     if (!input) throw new Error('no text field')
     input.value = 'copy'
     input.dispatchEvent(new Event('input'))
     expect(filter.conditions).toEqual([{ field: 'title', op: 'contains', value: 'copy' }])
-  })
-
-  it('names how many filters apply on the button that stands in for the chips', () => {
-    const filter: FilterState = { showArchived: true, conditions: [{ field: 'status', op: 'any', value: ['todo'] }] }
-    const bar = mountBar(filter)
-    expect(bar.el.find('.pm-filter-bar-list')?.textContent).toBe('2 filters')
-    bar.el.find('.pm-filter-bar-clear')?.click()
-    expect(bar.el.find('.pm-filter-bar-list')?.textContent).toBe('Add filter')
   })
 
   it('lists the applied conditions, edits one and goes back to the list', () => {
@@ -556,7 +504,18 @@ describe('fields popover', () => {
 
   it('lists the table columns with their widths, the title locked', () => {
     open({})
-    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Tags', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
+    expect(labels()).toEqual([
+      'Task',
+      'Status',
+      'Priority',
+      'Tags',
+      'Assignees',
+      'Due',
+      'Working days left',
+      'Progress',
+      'Time',
+      'Client'
+    ])
     const first = document.body.find('.pm-vis-row')
     expect(first?.find('.pm-vis-lock')).not.toBeNull()
     expect(first?.find('.pm-vis-detail')?.textContent).toBe('fill')
@@ -568,10 +527,21 @@ describe('fields popover', () => {
     const onChange = open(fields)
     document.body.findAll('.pm-vis-row')[1].querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
     expect(fields.table?.visible).not.toContain('status')
-    expect(document.body.find('.pm-fields-pop .pm-pop-head.pm-pop-section')).not.toBeNull()
+    expect(document.body.findAll('.pm-vis-row')[1].hasClass('is-hidden')).toBe(true)
     document.body.find('.pm-vis-row.is-hidden')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
     expect(fields.table).toBeUndefined()
-    expect(labels()).toEqual(['Task', 'Status', 'Priority', 'Tags', 'Assignees', 'Due', 'Progress', 'Time', 'Client'])
+    expect(labels()).toEqual([
+      'Task',
+      'Status',
+      'Priority',
+      'Tags',
+      'Assignees',
+      'Due',
+      'Working days left',
+      'Progress',
+      'Time',
+      'Client'
+    ])
     expect(onChange).toHaveBeenCalledTimes(2)
   })
 
@@ -586,37 +556,50 @@ describe('fields popover', () => {
   it('reorders by dragging, hides all and resets widths', () => {
     const fields: ViewFields = { table: { visible: ['title', 'status', 'due'], knowsTags: true, widths: { due: 70 } } }
     open(fields)
-    const rows = document.body.findAll('.pm-vis-row')
-    rows[2].dispatchEvent(new Event('dragstart'))
-    rows[1].dispatchEvent(new Event('drop'))
-    expect(fields.table?.visible).toEqual(['due', 'status'])
+    const row = (id: string): HTMLElement | null => document.body.find(`.pm-vis-row[data-id="${id}"]`)
+    row('due')?.dispatchEvent(new Event('dragstart'))
+    row('status')?.dispatchEvent(new Event('drop'))
+    expect(fields.table?.visible).toEqual(['title', 'due', 'status'])
     const [reset, hideAll] = document.body.findAll('.pm-fields-foot button') as HTMLButtonElement[]
     reset.click()
     expect(fields.table?.widths).toBeUndefined()
     hideAll.click()
-    expect(fields.table?.visible).toEqual([])
-    expect(labels()).toEqual(['Task'])
+    expect(fields.table?.visible).toEqual(['title'])
+    expect(document.body.findAll('.pm-vis-row:not(.is-hidden)')).toHaveLength(1)
+  })
+
+  it('keeps a field where it was dragged while it is hidden', () => {
+    const fields: ViewFields = {}
+    open(fields)
+    const rows = document.body.findAll('.pm-vis-row')
+    rows.at(-1)?.dispatchEvent(new Event('dragstart'))
+    rows[1].dispatchEvent(new Event('drop'))
+    const moved = labels()
+    expect(moved.slice(0, 3)).toEqual(['Task', 'Client', 'Status'])
+    const eye = (): HTMLButtonElement | null =>
+      document.body.findAll('.pm-vis-row')[1].querySelector<HTMLButtonElement>('.pm-vis-eye')
+    eye()?.click()
+    expect(labels()).toEqual(moved)
+    expect(fields.table?.visible).not.toContain('cf:client')
+    eye()?.click()
+    expect(labels()).toEqual(moved)
+    expect(fields.table?.visible[1]).toBe('cf:client')
   })
 
   it('switches to another presentation by its tab', () => {
     open({})
-    document.body.findAll('.pm-fields-tabs button')[2].click()
-    expect(labels()).toEqual(['Task'])
+    document.body.findAll('.pm-fields-tabs button')[1].click()
+    expect(document.body.findAll('.pm-vis-row:not(.is-hidden)').map((row) => row.dataset.id)).toEqual(['title'])
     expect(document.body.find('.pm-vis-detail')).toBeNull()
   })
 })
 
 describe('non-working days popover', () => {
-  it('toggles weekends and holidays and edits the holiday list', () => {
+  it('toggles weekends and holidays and leads to the calendar', () => {
     const days: NonWorkingDays = {}
     const onChange = vi.fn<() => void>()
-    const onHolidaysChange = vi.fn<(holidays: string[]) => void>()
-    openNonWorkingDaysPopover(document.body.createEl('button'), {
-      days,
-      holidays: ['2026-12-25', '2026-12-24'],
-      onChange,
-      onHolidaysChange
-    })
+    const onCalendar = vi.fn<() => void>()
+    openNonWorkingDaysPopover(document.body.createEl('button'), { days, onChange, onCalendar })
     const boxes = document.body.findAll('.pm-days-pop input[type=checkbox]') as HTMLInputElement[]
     boxes[0].click()
     expect(days).toEqual({ weekends: true })
@@ -624,17 +607,8 @@ describe('non-working days popover', () => {
     boxes[1].click()
     expect(days).toEqual({ holidays: true })
     expect(onChange).toHaveBeenCalledTimes(3)
-
-    expect(document.body.findAll('.pm-days-chip')).toHaveLength(2)
-    document.body.find('.pm-days-chip .pm-chip-rm')?.click()
-    expect(onHolidaysChange).toHaveBeenLastCalledWith(['2026-12-24'])
-
     document.body.find('.pm-days-list .pm-prop-add')?.click()
-    const input = document.body.find('.pm-days-input') as HTMLInputElement
-    input.value = '2026-12-31'
-    input.dispatchEvent(new Event('change'))
-    expect(onHolidaysChange).toHaveBeenLastCalledWith(['2026-12-24', '2026-12-31'])
-    expect(document.body.findAll('.pm-days-chip')).toHaveLength(2)
+    expect(onCalendar).toHaveBeenCalledOnce()
   })
 })
 
@@ -677,22 +651,28 @@ describe('project fields popover', () => {
 
   it('hides, shows and puts back the columns, with the title locked first', () => {
     const onChange = vi.fn<(shown: ProjectListField[]) => void>()
-    openProjectFieldsPopover(document.body.createEl('button'), { shown: ['progress', 'tasks', 'due'], onChange })
-    expect(ids('.pm-vis-row:not(.is-hidden)')).toEqual(['project', 'progress', 'tasks', 'due'])
-    expect(ids('.pm-vis-row.is-hidden')).toEqual(['members'])
+    const all = ids.bind(null, '.pm-vis-row')
+    openProjectFieldsPopover(document.body.createEl('button'), {
+      shown: ['tasks', 'actual', 'due'],
+      onChange: (shown) => onChange(shown)
+    })
+    expect(ids('.pm-vis-row:not(.is-hidden)')).toEqual(['project', 'tasks', 'actual', 'due'])
+    expect(ids('.pm-vis-row.is-hidden')).toEqual(['timeline', 'expected', 'deviation', 'state', 'members'])
     expect(document.body.find('.pm-vis-row')?.find('.pm-vis-eye')).toBeNull()
+    const order = all()
 
     document.body.find('.pm-vis-row[data-id="tasks"]')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
-    expect(onChange).toHaveBeenLastCalledWith(['progress', 'due'])
+    expect(onChange).toHaveBeenLastCalledWith(['actual', 'due'])
+    expect(all()).toEqual(order)
     document.body.find('.pm-vis-row[data-id="members"]')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
-    expect(onChange).toHaveBeenLastCalledWith(['progress', 'members', 'due'])
+    expect(onChange).toHaveBeenLastCalledWith(['actual', 'members', 'due'])
     document.body.find('.pm-vis-row[data-id="tasks"]')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
-    expect(onChange).toHaveBeenLastCalledWith(['progress', 'tasks', 'members', 'due'])
-    expect(document.body.querySelector<HTMLButtonElement>('.pm-fields-foot .pm-chip-btn')?.disabled).toBe(true)
+    expect(onChange).toHaveBeenLastCalledWith(['tasks', 'actual', 'members', 'due'])
+    expect(document.body.querySelector<HTMLButtonElement>('.pm-fields-foot .pm-chip-btn')?.disabled).toBe(false)
 
     document.body.find('.pm-vis-row[data-id="due"]')?.querySelector<HTMLButtonElement>('.pm-vis-eye')?.click()
     document.body.find('.pm-fields-foot .pm-chip-btn')?.click()
-    expect(onChange).toHaveBeenLastCalledWith(['progress', 'tasks', 'members', 'due'])
+    expect(onChange).toHaveBeenLastCalledWith([...DEFAULT_PROJECT_LIST_FIELDS])
   })
 })
 
@@ -950,131 +930,131 @@ describe('ViewHeader on a phone', () => {
   })
 })
 
-describe('project switcher', () => {
-  const projects: SwitcherProject[] = [
-    { path: 'acme', title: 'Acme', folder: 'Clients', taskCount: 4 },
-    { path: 'web', title: 'Website', parent: 'acme', folder: 'Clients', taskCount: 10 },
-    { path: 'shop', title: 'Shop', parent: 'acme', folder: 'Clients', taskCount: 5 },
-    { path: 'ops', title: 'Ops', folder: 'Internal', taskCount: 2 }
+describe('view tabs', () => {
+  const draw = (onOpen: (id: string, newTab: boolean) => void): HTMLElement[] =>
+    renderViewTabs(document.body, {
+      label: 'Views',
+      tabs: ['overview', 'table', 'kanban'].map((id) => ({ id, icon: id, label: id })),
+      active: 'table',
+      onOpen
+    }).findAll('button')
+
+  it('marks the page in view and opens another, or the same one in a new tab', () => {
+    const onOpen = vi.fn<(id: string, newTab: boolean) => void>()
+    const tabs = draw(onOpen)
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false'])
+    tabs[1].click()
+    expect(onOpen).not.toHaveBeenCalled()
+    tabs[2].click()
+    tabs[1].dispatchEvent(new MouseEvent('click', { metaKey: true }))
+    expect(onOpen.mock.calls).toEqual([
+      ['kanban', false],
+      ['table', true]
+    ])
+  })
+
+  it('moves the focus with the arrow keys, around the ends', () => {
+    const tabs = draw(noop)
+    tabs[2].focus()
+    tabs[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    expect(document.activeElement).toBe(tabs[0])
+  })
+})
+
+describe('add projects panel', () => {
+  const projects: AdderProject[] = [
+    { path: 'acme', title: 'Acme', section: 'Same', taskCount: 4 },
+    { path: 'web', title: 'Website', parent: 'acme', section: 'Same', taskCount: 10 },
+    { path: 'shop', title: 'Shop', parent: 'acme', section: 'Same', taskCount: 5 },
+    { path: 'ops', title: 'Ops', section: 'Other', taskCount: 2 },
+    { path: 'net', title: 'Network', parent: 'ops', section: 'Other', taskCount: 1 }
   ]
-  const open = (props: Partial<ProjectSwitcherProps> = {}): ProjectSwitcherProps => {
-    const full: ProjectSwitcherProps = {
+  const open = (props: Partial<ProjectAdderProps> = {}): void => {
+    openProjectAdder(document.body.createEl('button'), {
       projects,
-      selected: ['web'],
-      current: 'web',
-      presets: [],
-      onPick: noop,
-      onShow: noop,
+      selected: [],
+      onChange: noop,
       ...props
-    }
-    openProjectSwitcher(document.body.createEl('button'), full)
-    return full
+    })
   }
   const line = (path: string): HTMLElement => {
-    const el = document.body.find(`.pm-switcher-line[data-path="${path}"]`)
+    const el = document.body.find(`.pm-adder-line[data-path="${path}"]`)
     if (!el) throw new Error(`no row for ${path}`)
     return el
   }
   const box = (path: string): HTMLInputElement => line(path).find('input') as HTMLInputElement
-  const tick = (path: string): void => {
-    box(path).checked = !box(path).checked
-    box(path).dispatchEvent(new Event('change'))
-  }
-  const rowTitles = (): string[] =>
-    document.body.findAll('.pm-switcher-row .pm-pop-item-label').map((el) => el.textContent ?? '')
-  const outside = (): void => {
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-  }
+  const pick = (path: string): void => line(path).find('.pm-adder-row')?.click()
+  const titles = (): string[] =>
+    document.body.findAll('.pm-adder-row .pm-pop-item-label').map((el) => el.textContent ?? '')
 
-  it('lists projects under their folders, opening the branch holding the selection', () => {
+  it('opens the nearest section out and the rest only as far as what is ticked', () => {
     open()
-    expect(document.body.findAll('.pm-switcher-list .pm-pop-heading').map((el) => el.textContent)).toEqual([
-      'Clients',
-      'Internal'
+    expect(titles()).toEqual(['Acme', 'Website', 'Shop', 'Ops'])
+    document.body.empty()
+    open({ selected: ['net'] })
+    expect(titles()).toEqual(['Acme', 'Website', 'Shop', 'Ops', 'Network'])
+    expect(box('ops').indeterminate).toBe(true)
+  })
+
+  it('reports each tick at once and stays open, a parent standing for its branch', () => {
+    const onChange = vi.fn<(paths: string[]) => void>()
+    open({ onChange })
+    pick('ops')
+    pick('acme')
+    pick('shop')
+    expect(onChange.mock.calls.map(([paths]) => paths)).toEqual([
+      ['ops', 'net'],
+      ['acme', 'web', 'shop', 'ops', 'net'],
+      ['acme', 'web', 'ops', 'net']
     ])
-    expect(rowTitles()).toEqual(['Acme', 'Website', 'Shop', 'Ops'])
-    expect(box('web').checked).toBe(true)
+    expect(document.body.find('.pm-adder')).not.toBeNull()
+  })
+
+  it('ticks all projects or the other ones from its foot', () => {
+    const onChange = vi.fn<(paths: string[]) => void>()
+    open({ selected: ['shop'], onChange })
+    const [all, invert] = document.body.findAll('.pm-adder-foot button') as HTMLButtonElement[]
+    invert.click()
+    expect(onChange).toHaveBeenLastCalledWith(['acme', 'web', 'ops', 'net'])
+    all.click()
+    expect(onChange).toHaveBeenLastCalledWith(['acme', 'web', 'shop', 'ops', 'net'])
+    expect(all.disabled).toBe(true)
+    invert.click()
+    expect(onChange).toHaveBeenLastCalledWith([])
+    expect(box('shop').checked).toBe(false)
+  })
+
+  it("lists the page's own project as ticked, whatever is picked around it", () => {
+    const onChange = vi.fn<(paths: string[]) => void>()
+    const own = projects.map((project) => ({ ...project, fixed: project.path === 'web' }))
+    open({ projects: own, current: 'web', onChange })
+    expect([box('web').checked, box('web').disabled]).toEqual([true, true])
     expect(box('acme').indeterminate).toBe(true)
-    expect(line('web').find('.pm-pop-check--hidden')).toBeNull()
+    pick('web')
+    expect(onChange).not.toHaveBeenCalled()
+    pick('acme')
+    expect(onChange).toHaveBeenLastCalledWith(['acme', 'shop'])
+    expect(box('acme').checked).toBe(true)
+    document.body.findAll('.pm-adder-foot button')[1]?.click()
+    expect(onChange).toHaveBeenLastCalledWith(['ops', 'net'])
+    expect(box('web').checked).toBe(true)
   })
 
-  it('keeps a branch without a selection closed, counting what it hides', () => {
-    open({ selected: ['ops'], current: 'ops' })
-    expect(rowTitles()).toEqual(['Acme', 'Ops'])
-    expect(line('acme').find('.pm-pop-item-note')?.textContent).toBe('+2')
-    line('acme').find('.pm-collapse-toggle')?.click()
-    expect(rowTitles()).toEqual(['Acme', 'Website', 'Shop', 'Ops'])
+  it('closes for the sub-projects switch', () => {
+    const onChange = vi.fn<(on: boolean) => void>()
+    open({ subProjects: { on: true, onChange } })
+    const sub = document.body.find('.pm-adder-sub input') as HTMLInputElement
+    sub.checked = false
+    sub.dispatchEvent(new Event('change'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false)
+    expect(document.body.find('.pm-adder')).toBeNull()
   })
 
-  it('checks a whole branch from its parent and applies the selection on close', () => {
-    const onShow = vi.fn<(paths: string[]) => void>()
-    open({ onShow })
-    tick('acme')
-    expect(['acme', 'web', 'shop'].map((path) => box(path).checked)).toEqual([true, true, true])
-    expect(document.body.find('.pm-switcher-summary')?.textContent).toBe('3 selected · 19 tasks')
-    outside()
-    expect(onShow).toHaveBeenCalledExactlyOnceWith(['web', 'acme', 'shop'])
-  })
-
-  it('applies from its button and discards the selection on Escape', () => {
-    const onShow = vi.fn<(paths: string[]) => void>()
-    open({ onShow })
-    tick('ops')
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(onShow).not.toHaveBeenCalled()
-    open({ onShow })
-    tick('ops')
-    const show = document.body.find('.pm-switcher-foot button.mod-cta') as HTMLButtonElement
-    expect(show.textContent).toBe('Show 2 projects')
-    show.click()
-    expect(onShow).toHaveBeenCalledExactlyOnceWith(['web', 'ops'])
-  })
-
-  it('reports nothing when the selection is unchanged or cleared', () => {
-    const onShow = vi.fn<(paths: string[]) => void>()
-    open({ onShow })
-    outside()
-    open({ onShow })
-    ;(document.body.find('.pm-switcher-foot .pm-chip-btn') as HTMLButtonElement).click()
-    expect(box('web').checked).toBe(false)
-    expect((document.body.find('.pm-switcher-foot button.mod-cta') as HTMLButtonElement).disabled).toBe(true)
-    outside()
-    expect(onShow).not.toHaveBeenCalled()
-  })
-
-  it('goes to a project alone on a click and toggles it on a modifier-click or Space', () => {
-    const onPick = vi.fn<(path: string) => void>()
-    const onShow = vi.fn<(paths: string[]) => void>()
-    open({ onPick, onShow })
-    const row = (path: string): HTMLButtonElement => line(path).find('.pm-switcher-row') as HTMLButtonElement
-    row('shop').dispatchEvent(new MouseEvent('click', { ctrlKey: true }))
-    expect(box('shop').checked).toBe(true)
-    row('ops').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
-    expect(box('ops').checked).toBe(true)
-    row('ops').click()
-    expect(onPick).toHaveBeenCalledExactlyOnceWith('ops')
-    expect(onShow).not.toHaveBeenCalled()
-  })
-
-  it('runs a preset instead of the selection', () => {
-    const onPick = vi.fn<() => void>()
-    const onShow = vi.fn<(paths: string[]) => void>()
-    open({ onShow, presets: [{ label: 'All projects', active: false, onPick }] })
-    tick('ops')
-    ;(document.body.find('.pm-switcher-presets .pm-chip-btn') as HTMLButtonElement).click()
-    expect(onPick).toHaveBeenCalledOnce()
-    expect(onShow).not.toHaveBeenCalled()
-  })
-
-  it('searches titles and folders as a flat list', () => {
+  it('searches titles as a flat list', () => {
     open()
     const search = document.body.find('input.pm-pop-field') as HTMLInputElement
-    search.value = 'internal'
+    search.value = 'net'
     search.dispatchEvent(new Event('input'))
-    expect(rowTitles()).toEqual(['Ops'])
-    search.value = 'shop'
-    search.dispatchEvent(new Event('input'))
-    expect(rowTitles()).toEqual(['Shop'])
-    expect(document.body.find('.pm-switcher-list .pm-collapse-toggle')).toBeNull()
+    expect(titles()).toEqual(['Network'])
   })
 })

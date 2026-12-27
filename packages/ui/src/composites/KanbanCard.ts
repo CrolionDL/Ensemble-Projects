@@ -1,8 +1,9 @@
-import { type Task, formatDateShort, isKeyMilestone, t } from '@dotpm/core'
+import { type Task, formatDateShort, t } from '@dotpm/core'
 import { AvatarStack, type AvatarPerson } from '#primitives/AvatarStack'
 import { Chip } from '#primitives/Chip'
 import { ProgressBar } from '#primitives/ProgressBar'
 import { renderDueChip } from './dueChip'
+import { renderMilestoneMark } from './milestoneMark'
 import { renderTagChip } from './tagChip'
 import { renderTimeChip } from './timeChip'
 
@@ -59,15 +60,8 @@ export class KanbanCard {
     }
 
     const titleRow = body.createDiv('pm-kanban-card-title-row')
+    if (task.type === 'milestone') renderMilestoneMark(titleRow, task)
     titleRow.createSpan({ text: task.title, cls: 'pm-kanban-card-title' })
-    if (task.type === 'milestone') {
-      new Chip(titleRow)
-        .setLabel(t(isKeyMilestone(task) ? 'plan.keyMilestone' : 'chip.milestone'))
-        .setVariant('solid')
-        .setSize('sm')
-        .setColor('var(--color-purple)')
-        .setTooltip(t(isKeyMilestone(task) ? 'plan.keyMilestone' : 'taskForm.typeMilestone'))
-    }
     if (task.type === 'subtask') {
       new Chip(titleRow)
         .setLabel(t('chip.subtask'))

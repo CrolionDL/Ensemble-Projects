@@ -8,7 +8,7 @@ import type {
   NonWorkingDays,
   PriorityIconSet,
   ViewFields,
-  ViewMode
+  ExportMode
 } from '@dotpm/core'
 import type { ProjectResource, TaskResource } from './contract'
 
@@ -25,11 +25,13 @@ export interface SnapshotProject extends ProjectResource {
 }
 
 export interface SnapshotView {
-  mode: ViewMode
+  mode: ExportMode
   /** Read through `hydrateFilter`: a version 1 page holds the older facet shape. */
   filter: FilterState
   /** Read through `hydrateSort`: a version 1 page holds one `sortKey` / `sortDir` pair. */
   sort: SortRule[]
+  /** Left out while the timeline keeps the stored order, and by pages from before it could sort. */
+  ganttSort?: SortRule[]
   /** Absent on a page exported before boards could group by other fields; read through `hydrateGroup`. */
   group?: GroupState
   /** Absent on a page exported before views chose their fields; read through `hydrateFields`. */
@@ -49,6 +51,8 @@ export interface SnapshotSettings {
   ganttWeekLabel: GanttWeekLabel
   dateFormat: string
   holidays?: string[]
+  /** Days worked though they fall on a weekend. */
+  workdays?: string[]
 }
 
 /**

@@ -99,7 +99,7 @@ export function renderIconControl(opts: IconControlOpts): void {
 
     search.addEventListener('input', () => renderGrid())
     search.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return
+      if (e.key !== 'Enter' || e.isComposing) return
       e.preventDefault()
       const query = search.value.trim()
       if (isGlyphQuery(query)) commit(query)

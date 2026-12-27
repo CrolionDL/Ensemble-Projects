@@ -206,7 +206,7 @@ function movedPath(path: string, moves: ProjectMove[]): string | null {
 
 /** Per-project filters, saved views and collapsed state are keyed by the project's path. */
 function remapProjectSettings(plugin: PMPlugin, moves: ProjectMove[]): void {
-  const { projectFilters, scopeViews, collapsedTasks, collapsedProjects } = plugin.settings
+  const { projectFilters, scopeViews, projectSets, collapsedTasks, collapsedProjects, collapsedHeat } = plugin.settings
 
   for (const { from, to } of moves) {
     for (const kind of ['project', 'subtree']) {
@@ -224,14 +224,26 @@ function remapProjectSettings(plugin: PMPlugin, moves: ProjectMove[]): void {
       }
     }
 
+    const set = projectSets[from]
+    if (set) {
+      projectSets[to] = set
+      Reflect.deleteProperty(projectSets, from)
+    }
+    for (const { added } of Object.values(projectSets)) {
+      const at = added?.indexOf(from) ?? -1
+      if (added && at !== -1) added[at] = to
+    }
+
     const collapsed = collapsedTasks[from]
     if (collapsed) {
       collapsedTasks[to] = collapsed
       Reflect.deleteProperty(collapsedTasks, from)
     }
 
-    const at = collapsedProjects.indexOf(from)
-    if (at !== -1) collapsedProjects[at] = to
+    for (const collapsedList of [collapsedProjects, collapsedHeat]) {
+      const at = collapsedList.indexOf(from)
+      if (at !== -1) collapsedList[at] = to
+    }
   }
 }
 

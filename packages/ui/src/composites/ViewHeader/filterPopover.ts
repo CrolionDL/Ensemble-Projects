@@ -1,6 +1,6 @@
 import { ChipButton } from '#primitives/ChipButton'
 import { IconButton } from '#primitives/IconButton'
-import { createDateInput } from '#primitives/dateInput'
+import { renderDateControl } from '../properties/DateControl'
 import { Popover } from '#primitives/Popover'
 import {
   type DateBucket,
@@ -28,7 +28,7 @@ import {
 import { renderPopHead, renderPopSearch } from '../popoverParts'
 import { renderOptionRow } from '../properties/optionList'
 
-/** Everything the filter bar and its popover read to name fields and offer values. */
+/** Everything the filter panel reads to name fields and offer values. */
 export interface FilterSetup {
   /** Edited in place. */
   filter: FilterState
@@ -145,7 +145,7 @@ function rangeText(from: string, to: string): string {
   return from ? t('filter.from', { date: from }) : t('filter.until', { date: to })
 }
 
-/** The operator and value words a chip shows for a condition. */
+/** The operator and value words that describe a condition. */
 export function describeCondition(setup: FilterSetup, condition: FilterCondition): { op: string; value: string } {
   const { value } = condition
   const values = Array.isArray(value) ? value.map((v) => (v === null ? '' : String(v))) : []
@@ -197,8 +197,8 @@ function countFor(setup: FilterSetup, field: string, id: string): number {
 /**
  * The field picker, which drills into one field's operator and value, or straight into
  * the condition at `start`. With `start` set to `'list'` it opens on the applied
- * conditions instead, for when the filter bar has no room for its chips; with none applied
- * yet it opens on the picker, which leads back to that list. Every edit
+ * conditions instead; with none applied yet it opens on the picker, which leads back to
+ * that list. Every edit
  * applies at once: a condition joins the filter as soon as it narrows anything and leaves
  * it when its values are cleared. `showClear: false` leaves Clear all out of the list, for
  * a host that has its own.
@@ -298,7 +298,12 @@ export function renderFilterPanel(
           label: filterFieldLabel(field, setup.ctx.customFields),
           icon: filterFieldIcon(field, setup.ctx.customFields),
           selected: index >= 0,
-          onPick: () => showEditor(index >= 0 ? index : null, field, () => showFields(back))
+          // Back leads to what applies by then, and to the fields while nothing does.
+          onPick: () =>
+            showEditor(index >= 0 ? index : null, field, () => {
+              if (back && filter.conditions.length) back()
+              else showFields(back)
+            })
         })
       }
       if (!q) {
@@ -315,7 +320,7 @@ export function renderFilterPanel(
       }
     }
     search.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return
+      if (e.key !== 'Enter' || e.isComposing) return
       list.querySelector<HTMLButtonElement>('button')?.click()
     })
     renderList()
@@ -405,20 +410,33 @@ export function renderFilterPanel(
           const count = draft.op === 'between' ? 2 : 1
           const current = Array.isArray(draft.value) ? draft.value : []
           const row = valueEl.createDiv('pm-filter-pop-range')
+          if (isDate) {
+            const dates = Array.from({ length: count }, (_, i) => String(current[i] ?? ''))
+            for (const [i, value] of dates.entries()) {
+              renderDateControl({
+                container: row,
+                value,
+                onChange: (date) => {
+                  draft.value = dates.map((other, at) => (at === i ? date : other))
+                  commit()
+                  renderValue()
+                }
+              })
+            }
+            return
+          }
           const inputs: HTMLInputElement[] = []
           for (let i = 0; i < count; i++) {
-            const input = isDate
-              ? createDateInput(row, 'pm-pop-field')
-              : row.createEl('input', {
-                  type: 'number',
-                  cls: 'pm-pop-field',
-                  attr: { placeholder: t('filter.valuePlaceholder') }
-                })
+            const input = row.createEl('input', {
+              type: 'number',
+              cls: 'pm-pop-field',
+              attr: { placeholder: t('filter.valuePlaceholder') }
+            })
             input.value = current[i] === undefined || current[i] === null ? '' : String(current[i])
             inputs.push(input)
             input.addEventListener('change', () => {
               const numbers = inputs.map((el) => (el.value === '' ? null : Number(el.value)))
-              draft.value = isDate ? inputs.map((el) => el.value) : numbers.some((n) => n !== null) ? numbers : []
+              draft.value = numbers.some((n) => n !== null) ? numbers : []
               commit()
             })
           }

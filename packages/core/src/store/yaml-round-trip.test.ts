@@ -26,7 +26,8 @@ import {
 const refs: RefWriter = {
   link: (targetPath, title) => `[[${targetPath.replace(/^.*\//, '').replace(/\.md$/, '')}|${title}]]`,
   task: (task) => (task.filePath ? refs.link(task.filePath, task.title) : null),
-  dependency: () => null
+  dependency: () => null,
+  source: () => null
 }
 
 function roundTripTask(
@@ -375,7 +376,7 @@ describe('project round-trip', () => {
     const fields = {
       table: { visible: ['title', 3, 'due'], widths: { due: 88.4, status: -5, time: 'wide' } },
       kanban: { visible: 'tags' },
-      calendar: { visible: ['due'] }
+      agenda: { visible: ['due'] }
     }
     const fm = {
       savedViews: [

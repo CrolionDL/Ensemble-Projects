@@ -1,5 +1,8 @@
 import { type FlatTask, t } from '@dotpm/core'
+import { IconButton } from '#primitives/IconButton'
 import { ProgressBar } from '#primitives/ProgressBar'
+import type { AvatarPerson } from '#primitives/AvatarStack'
+import { AssigneesCell } from './cells/AssigneesCell'
 import { SelectCell } from './cells/SelectCell'
 import { renderFoldSlot } from './cells/TitleCell'
 import { type ProjectGroup, type ProjectHeading, renderHeadingName, walkGroups } from './projectHeading'
@@ -45,17 +48,19 @@ export interface ProjectHeadingRowProps {
   heading: ProjectHeading
   /** The table's columns, in order, title included. */
   columns: string[]
+  /** Who answers for the project, in the column of the people its tasks are assigned to. */
+  owners?: AvatarPerson[]
   /** The checkbox for all of its tasks. Left out in a table without that column. */
   select?: { checked: boolean; mixed: boolean; onSelect: (checked: boolean) => void }
   /** Without actions the row only names the group; without `onOpen` there is nothing behind the name. */
-  actions?: { onToggle: () => unknown; onOpen?: (event: MouseEvent) => unknown }
+  actions?: { onToggle: () => unknown; onOpen?: (event: MouseEvent) => unknown; onAdd?: () => unknown }
 }
 
 /** A heading in the table: the row folds its tasks, a project's name opens it. */
 export class ProjectHeadingRow {
   el: HTMLTableRowElement
 
-  constructor(tbody: HTMLElement, { heading, columns, select, actions }: ProjectHeadingRowProps) {
+  constructor(tbody: HTMLElement, { heading, columns, owners, select, actions }: ProjectHeadingRowProps) {
     const { group, depth, collapsed } = heading
     this.el = tbody.createEl('tr', { cls: 'pm-table-row pm-table-row--group pm-table-heading-row' })
     this.el.dataset.groupId = group.id
@@ -78,7 +83,22 @@ export class ProjectHeadingRow {
       if (column === 'title') {
         const cell = this.el.createEl('td', { cls: 'pm-table-cell-title' })
         renderFoldSlot(cell, actions && { collapsed, onToggle: () => {} }, group.title)
-        renderHeadingName(cell.createDiv('pm-table-title-inner'), heading, actions?.onOpen)
+        const nameEl = renderHeadingName(cell.createDiv('pm-table-title-inner'), heading, actions?.onOpen)
+        const onAdd = actions?.onAdd
+        if (onAdd) {
+          new IconButton(nameEl)
+            .setIcon('plus')
+            .setTooltip(t('task.add'))
+            .setRevealOnHover(true)
+            .onClick((e) => {
+              e.stopPropagation()
+              onAdd()
+            })
+        }
+        continue
+      }
+      if (column === 'assignees' && owners?.length) {
+        new AssigneesCell(this.el, owners)
         continue
       }
       const cell = this.el.createEl('td', { cls: 'pm-table-cell' })

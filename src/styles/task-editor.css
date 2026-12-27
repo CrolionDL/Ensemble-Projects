@@ -16,14 +16,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .pm-pop {
-    animation: pm-pop-in 0.12s ease;
+    animation: pm-pop-in 0.1s ease-out;
   }
 }
 
 @keyframes pm-pop-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.98);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -90,6 +90,7 @@ textarea.pm-te-title:focus {
 button.pm-prop-inline {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
@@ -132,6 +133,17 @@ button.pm-prop-inline--text {
 .pm-prop-inline--text .pm-prop-inline-label {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A date is read whole; how far off it is goes below where both don't fit. */
+button.pm-prop-inline--date {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--input-height);
+  row-gap: 0;
+}
+.pm-prop-inline--date .pm-prop-inline-label {
+  flex-shrink: 0;
+  overflow: visible;
 }
 .pm-prop-chevron {
   display: inline-flex;
@@ -190,13 +202,9 @@ button.pm-prop-add {
 
 /* Two classes beat the element-prefixed .pm-prop-inline base for the gap. */
 .pm-prop-inline.pm-assignees-trigger {
-  gap: 8px;
-}
-.pm-assignees-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text-normal);
+  flex-wrap: wrap;
+  gap: 4px;
+  height: auto;
 }
 
 /* Each row is a full-height control like every other value, so the label lines up with
@@ -243,7 +251,7 @@ button.pm-prop-add {
   color: var(--text-faint);
 }
 /* No room for one next to the title. It is on the page of the task itself. */
-.pm-prop-column .pm-dep-id {
+.pm-prop-row--wide .pm-dep-id {
   display: none;
 }
 .pm-dep-title {
@@ -251,6 +259,9 @@ button.pm-prop-add {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-accent);
+}
+.pm-dep-row--people > .pm-dep-title {
+  flex: 0 1 auto;
 }
 
 .pm-pop-list {
@@ -425,6 +436,9 @@ button.pm-icon-trigger {
   --icon-size: 15px;
 }
 
+.pm-subtasks {
+  container: pm-subtasks / inline-size;
+}
 .pm-subtasks-header {
   display: flex;
   align-items: center;
@@ -445,6 +459,53 @@ button.pm-icon-trigger {
 }
 .pm-subtask-add-row {
   margin-top: 4px;
+}
+.pm-subtask-basics,
+.pm-subtask-due,
+.pm-subtask-priority,
+.pm-subtask-people,
+.pm-subtask-mode {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+/* As far from the end as in the rows above, which close with a remove button. */
+.pm-subtask-basics {
+  gap: 8px;
+  margin-right: 32px;
+}
+/* Wide enough for "same as parent", so the dates and the people below each other line up. */
+.pm-subtask-due {
+  width: 146px;
+}
+.pm-subtask-priority {
+  width: 78px;
+}
+.pm-subtask-people {
+  width: 92px;
+}
+.pm-subtask-mode {
+  justify-content: center;
+  width: 26px;
+}
+.pm-subtask-mode .pm-icon-btn {
+  color: var(--text-muted);
+}
+.pm-subtask-mode .pm-icon-btn.is-active {
+  color: var(--text-accent);
+}
+.pm-subtask-add .pm-prop-add:disabled {
+  opacity: 0.5;
+}
+/* Too narrow for one line: the date and the people go under the name. */
+@container pm-subtasks (max-width: 560px) {
+  .pm-modal-subtask-row {
+    flex-wrap: wrap;
+  }
+  .pm-modal-subtask-row .pm-subtask-title,
+  .pm-subtask-add-input {
+    flex-basis: 60%;
+  }
 }
 /* Stands in for the checkbox so the add row lines up with the rows above. */
 .pm-subtask-checkbox-ghost {
@@ -624,12 +685,6 @@ button.pm-icon-trigger {
   .pm-te-view .pm-te-props .pm-prop-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .pm-te-view .pm-prop-column {
-    display: contents;
-  }
-  .pm-te-view .pm-prop-column > .pm-prop-row--link {
-    order: 1;
-  }
 }
 .pm-te-title-wrap {
   margin-bottom: 10px;
@@ -690,8 +745,9 @@ button.pm-icon-trigger {
 
 .pm-prop-grid {
   display: grid;
-  /* minmax(0, ...) here and in the rows: a bare 1fr grows to its longest unbroken value. */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns, or one where they would be too narrow to read at the scale in use. The bound
+     width, and minmax(0, ...) in the rows, keep a long unbroken value from widening them. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(240px, 50% - 12px)), 1fr));
   gap: 2px 22px;
   align-items: start;
 }
@@ -710,17 +766,8 @@ button.pm-icon-trigger {
 .pm-prop-grid .pm-prop-value {
   min-height: 28px;
 }
-.pm-prop-column {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.pm-prop-grid:not(.pm-prop-grid--columns) {
+.pm-prop-grid--dense {
   grid-auto-flow: row dense;
-}
-.pm-prop-grid + .pm-prop-grid {
-  margin-top: 2px;
 }
 .pm-prop-row--wide {
   grid-column: 1 / -1;
@@ -730,20 +777,14 @@ button.pm-icon-trigger {
   padding-top: 2px;
 }
 /* The add-property button ends the grid, so the custom fields rule would sit against it. */
-.pm-te-props .pm-prop-grid + .pm-modal-section {
+.pm-prop-grid > .pm-modal-section {
+  grid-column: 1 / -1;
   margin-top: 14px;
 }
 
 @media (max-width: 520px) {
   .pm-prop-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .pm-prop-column {
-    display: contents;
-  }
-  /* One column: what a task is tied to comes after what it is. */
-  .pm-prop-column > .pm-prop-row--link {
-    order: 1;
   }
 }
 
@@ -795,4 +836,73 @@ button.pm-icon-trigger {
 .menu.pm-menu .menu-separator {
   margin: 4px 0;
   border-bottom: 1px solid var(--background-modifier-border);
+}
+
+/* The date picker */
+.pm-date-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px;
+}
+.pm-date-field,
+.pm-date-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pm-date-field .pm-pop-field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* The month below stands in for the browser's own. */
+.pm-date-field input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.pm-date-month {
+  flex: 1;
+  text-align: center;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+.pm-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+}
+.pm-date-weekdays {
+  text-align: center;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+button.pm-date-day {
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+button.pm-date-day:hover {
+  background: var(--background-modifier-hover);
+}
+button.pm-date-day--outside {
+  color: var(--text-faint);
+}
+button.pm-date-day--today {
+  color: var(--text-accent);
+  font-weight: 700;
+}
+button.pm-date-day--chosen,
+button.pm-date-day--chosen:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+button.pm-date-day:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -1px;
 }

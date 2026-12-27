@@ -12,7 +12,7 @@ import {
   t,
   scaleValues
 } from '@dotpm/core'
-import { addPaletteMenuItem, createDateInput } from '@dotpm/ui'
+import { addPaletteMenuItem, openDatePicker } from '@dotpm/ui'
 import { promptText } from '#ui/ModalFactory'
 import { peopleSource } from '#ui/PersonPicker'
 import { TaskPickerModal } from '#modals/PickerModals'
@@ -121,6 +121,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
   })
 
   new ButtonComponent(left).setButtonText(t('taskForm.setDueDate')).onClick((e) => {
+    const button = e.currentTarget as HTMLElement
     const menu = new PluginMenu()
     const now = today()
     const ahead = (days: number) => now.add({ days }).toString()
@@ -147,13 +148,7 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
     menu.addSeparator()
     menu.addItem((item) =>
       item.setTitle(t('bulk.pickDate')).onClick(() => {
-        const input = createDateInput(activeDocument.body, 'pm-offscreen')
-        input.addEventListener('change', () => {
-          if (input.value) onAction({ type: 'set-due-date', due: input.value })
-          input.remove()
-        })
-        input.addEventListener('blur', () => window.setTimeout(() => input.remove(), 200))
-        input.showPicker()
+        openDatePicker({ anchor: button, value: '', onPick: (due) => onAction({ type: 'set-due-date', due }) })
       })
     )
     menu.addSeparator()

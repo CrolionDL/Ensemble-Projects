@@ -215,7 +215,10 @@ type MetadataHandler = (file: TFile, oldPath?: string) => void
  * Parses frontmatter straight from the vault's current content, and reports changes the
  * way Obsidian does: 'changed' on create, edit and rename, 'deleted' on trash.
  */
-function firstLinkpathDest(vault: FakeVault, linkpath: string): TFile | null {
+function firstLinkpathDest(vault: FakeVault, linkpath: string, sourcePath: string): TFile | null {
+  // Of two notes of one name, Obsidian takes the one beside the note linking to it.
+  const beside = vault.getAbstractFileByPath(sourcePath.replace(/[^/]*$/, '') + linkpath + '.md')
+  if (beside instanceof TFile) return beside
   const direct = vault.getAbstractFileByPath(linkpath.endsWith('.md') ? linkpath : `${linkpath}.md`)
   if (direct instanceof TFile) return direct
   return vault.getMarkdownFiles().find((f) => f.basename === linkpath) ?? null
@@ -251,8 +254,8 @@ export class FakeMetadataCache {
     return frontmatter ? { frontmatter } : {}
   }
 
-  getFirstLinkpathDest(linkpath: string, _sourcePath: string): TFile | null {
-    return firstLinkpathDest(this.vault, linkpath)
+  getFirstLinkpathDest(linkpath: string, sourcePath: string): TFile | null {
+    return firstLinkpathDest(this.vault, linkpath, sourcePath)
   }
 
   fileToLinktext(file: TFile, _sourcePath: string): string {
@@ -303,7 +306,8 @@ export function makeFakeApp(opts: { liveMetadataCache?: boolean; caseInsensitive
       ? new FakeMetadataCache(vault)
       : {
           getFileCache: () => null,
-          getFirstLinkpathDest: (linkpath: string) => firstLinkpathDest(vault, linkpath),
+          getFirstLinkpathDest: (linkpath: string, sourcePath: string) =>
+            firstLinkpathDest(vault, linkpath, sourcePath),
           fileToLinktext: (file: TFile) => linktextFor(vault, file),
           on: () => undefined
         }

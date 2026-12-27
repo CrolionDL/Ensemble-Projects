@@ -5,6 +5,7 @@ import {
   countProjectFilters,
   projectProgress,
   projectTagCounts,
+  readProjectFields,
   tidyProjectFields,
   type ProjectListItem
 } from './ProjectList'
@@ -124,15 +125,27 @@ describe('project helpers', () => {
   })
 })
 
-describe('tidyProjectFields', () => {
-  it('drops the list once every column shows in the default order', () => {
-    expect(tidyProjectFields(['progress', 'tasks', 'members', 'due'])).toBeUndefined()
+describe('project list columns', () => {
+  it('drops the list while the default columns show', () => {
+    expect(tidyProjectFields(readProjectFields(undefined))).toBeUndefined()
     expect(tidyProjectFields(undefined)).toBeUndefined()
   })
 
-  it('keeps a reordered or shortened list', () => {
-    expect(tidyProjectFields(['due', 'progress', 'tasks', 'members'])).toEqual(['due', 'progress', 'tasks', 'members'])
-    expect(tidyProjectFields(['progress', 'due'])).toEqual(['progress', 'due'])
-    expect(tidyProjectFields([])).toEqual([])
+  it('keeps a reordered, longer or shortened list', () => {
+    for (const fields of [['due', 'actual'], ['tasks', 'members'], []] as const) {
+      expect(tidyProjectFields(fields)).toEqual(fields)
+      expect(readProjectFields(fields)).toEqual(fields)
+    }
+  })
+
+  it('opens the one progress column of an older list into the columns that took its place', () => {
+    expect(readProjectFields(['due', 'progress', 'gone'])).toEqual([
+      'due',
+      'timeline',
+      'actual',
+      'expected',
+      'deviation',
+      'state'
+    ])
   })
 })

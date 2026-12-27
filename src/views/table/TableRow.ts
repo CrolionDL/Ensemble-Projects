@@ -6,23 +6,22 @@ import {
   formatDateLong,
   isTerminalStatus,
   progressChoices,
+  progressSource,
   shownProgress,
   stringifyCustomValue,
-  t,
   type CustomFieldDef,
   type Project,
-  totalLoggedHours
+  totalLoggedHours,
+  workCalendar
 } from '@dotpm/core'
 import {
   safeAsync,
   TaskRow,
-  ActionsCell,
   AssigneesCell,
   CustomFieldCell,
   type CustomFieldValue,
   DueDateCell,
   PriorityCell,
-  IconButton,
   ProjectHeadingRow,
   ProgressCell,
   SelectCell,
@@ -37,11 +36,10 @@ import {
 import { updateSelectCheckboxes, getSelectableIds, getVisibleTaskIds, offsetsOf } from './TableRenderer'
 import type { TableContext, TableState, TableTreeRow } from './TableRenderer'
 import { openTaskModal } from '#ui/ModalFactory'
-import { attachTaskMenu, buildTaskContextMenu } from '#ui/TaskContextMenu'
+import { attachTaskMenu } from '#ui/TaskContextMenu'
 import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { toggleCollapsed } from '../collapse'
 import { linkedRefs } from '../linkedRefs'
-import { PluginMenu } from '#ui/PluginMenu'
 
 /** A heading: the row folds its tasks, a project's name opens it. */
 export function renderHeadingRow(tbody: HTMLElement, heading: TableHeading, ctx: TableContext): void {
@@ -50,9 +48,10 @@ export function renderHeadingRow(tbody: HTMLElement, heading: TableHeading, ctx:
   // A value's heading is no project's, so its fold is kept with the first in view.
   const keeper = project ?? (id.startsWith(VALUE_GROUP) ? ctx.scope.primary : null)
   if (!keeper) return
-  const { el } = new ProjectHeadingRow(tbody, {
+  new ProjectHeadingRow(tbody, {
     heading,
     columns: ctx.columns,
+    owners: project?.owners && linkedRefs(ctx.plugin.app, project.owners, project.filePath),
     select: {
       ...headingChecked(heading, ctx.state.selectedTaskIds),
       onSelect: (checked) => {
@@ -72,19 +71,10 @@ export function renderHeadingRow(tbody: HTMLElement, heading: TableHeading, ctx:
       }),
       onOpen: project
         ? safeAsync((e: MouseEvent) => ctx.plugin.router.openProjectLink(project.filePath, clickTarget(e)))
-        : undefined
+        : undefined,
+      onAdd: project ? () => openTaskModal(ctx.plugin, project, { onSave: () => ctx.onRefresh() }) : undefined
     }
   })
-  const end = el.createEl('td', { cls: 'pm-table-cell pm-table-cell-actions' })
-  if (!project) return
-  new IconButton(end)
-    .setIcon('plus')
-    .setTooltip(t('task.add'))
-    .setRevealOnHover(true)
-    .onClick((e) => {
-      e.stopPropagation()
-      openTaskModal(ctx.plugin, project, { onSave: () => ctx.onRefresh() })
-    })
 }
 
 export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: TableContext): void {
@@ -188,11 +178,21 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
           }
         })
         break
+      case 'workdays': {
+        const cell = row.createEl('td', { cls: 'pm-table-cell pm-table-cell-workdays' })
+        const left = isTerminalStatus(task.status, ctx.statuses)
+          ? ''
+          : workCalendar(ctx.plugin.settings).leftShort(task.due)
+        cell.setText(left || '—')
+        cell.toggleClass('pm-table-cell-workdays--over', left !== '' && dueUrgency(task, ctx.statuses) === 'overdue')
+        break
+      }
       case 'progress':
         new ProgressCell(row, {
           value: shownProgress(task, config),
           choices: progressChoices(task, config),
           fixedReason: progressFixedReason(task, config),
+          mark: progressSource(task, config) === 'by-date' ? 'calendar-clock' : undefined,
           color: statusConfig?.color ?? 'var(--interactive-accent)',
           onSave: async (progress) => {
             await ctx.plugin.store.updateTask(project, task.id, { progress })
@@ -212,13 +212,6 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
   }
 
   attachTaskMenu(row, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
-  new ActionsCell(row, {
-    onClick: (e) => {
-      const menu = new PluginMenu()
-      buildTaskContextMenu(menu, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
-      menu.showAtMouseEvent(e)
-    }
-  })
 }
 
 function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project, ctx: TableContext): void {

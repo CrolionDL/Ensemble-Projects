@@ -1,0 +1,589 @@
+/* The body must not scroll, or the calendar and the quadrants lose the height they divide up. */
+.pm-content--fixed {
+  overflow: hidden;
+}
+
+.pm-calendar {
+  container: pm-calendar / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px 16px 12px;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.pm-calendar-title {
+  display: inline-grid;
+  justify-items: center;
+  min-width: 88px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.pm-calendar-title > * {
+  grid-area: 1 / 1;
+}
+.pm-calendar-title-size {
+  visibility: hidden;
+}
+.pm-calendar-title-size::before,
+.pm-calendar-title-size > ::before {
+  content: attr(data-text);
+}
+/* The blocks name their months, so the narrowest tools leave the range's end to them. */
+.pm-vh--tight .pm-calendar-title-end {
+  display: none;
+}
+.pm-vh--bare .pm-calendar-title {
+  min-width: 0;
+}
+.pm-vh--bare .pm-vh-start button.pm-chip-btn {
+  padding-inline: 4px;
+}
+.pm-vh--bare .pm-vh-start {
+  gap: 2px;
+}
+.pm-calendar-scales {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background: var(--background-modifier-border);
+}
+.pm-vh .pm-calendar-scales button.pm-chip-btn {
+  height: 24px;
+}
+.pm-vh .pm-calendar-scales button.pm-chip-btn--active,
+.pm-vh .pm-calendar-scales button.pm-chip-btn--active:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+.pm-calendar-scales .pm-chip-btn--active .pm-chip-btn-chevron {
+  color: inherit;
+}
+/* Today blinks twice; until it is done, every other day and task steps back. */
+.pm-calendar-finding .pm-calendar-day--today {
+  animation: pm-calendar-blink 0.8s ease-in-out 2;
+}
+.pm-calendar-finding .pm-calendar-day:not(.pm-calendar-day--today) {
+  animation: pm-calendar-shade 1.6s ease-in-out;
+}
+.pm-calendar-finding
+  :is(
+    .pm-calendar-day:not(.pm-calendar-day--today) .pm-calendar-day-head,
+    .pm-calendar-task:not(.pm-calendar-task--now),
+    .pm-calendar-more
+  ) {
+  animation: pm-calendar-fade 1.6s ease-in-out;
+}
+@keyframes pm-calendar-blink {
+  50% {
+    background: color-mix(in srgb, var(--interactive-accent) 55%, transparent);
+    box-shadow: inset 0 0 0 2px var(--interactive-accent);
+  }
+}
+@keyframes pm-calendar-shade {
+  12%,
+  85% {
+    background: rgb(0 0 0 / 14%);
+  }
+}
+@keyframes pm-calendar-fade {
+  12%,
+  85% {
+    opacity: 0.25;
+    filter: brightness(0.75);
+  }
+}
+.pm-grid-inputs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: var(--font-ui-small);
+}
+.pm-grid-map {
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  gap: 4px;
+}
+button.pm-grid-cell {
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-top-width: 5px;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  box-shadow: none;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+button.pm-grid-cell.is-on {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 16%, var(--background-primary));
+}
+.pm-grid-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pm-grid-times,
+.pm-grid-total {
+  color: var(--text-muted);
+}
+.pm-grid-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 99px;
+  background: var(--background-primary);
+}
+.pm-grid-input:focus-within {
+  border-color: var(--interactive-accent);
+}
+.pm-grid-input .clickable-icon {
+  width: 22px;
+  height: 22px;
+  margin: 0 1px;
+  padding: 0;
+  border-radius: 99px;
+  --icon-size: 12px;
+}
+.pm-grid-input input[type='number'].pm-grid-number {
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-weight: 600;
+  text-align: center;
+  appearance: textfield;
+}
+.pm-grid-number::-webkit-inner-spin-button {
+  display: none;
+}
+.pm-calendar-pop .pm-grid-inputs {
+  padding: 0 4px 4px;
+}
+.pm-calendar-day-mark {
+  margin-right: auto;
+  margin-left: 4px;
+  color: var(--color-green);
+  font-size: 10px;
+}
+.pm-calendar-day-mark--worked {
+  color: var(--color-orange);
+}
+.pm-calendar-main {
+  flex: 1;
+  display: flex;
+  gap: 12px;
+  min-height: 0;
+}
+/* Where one page slides out as the next one slides in. */
+.pm-calendar-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pm-calendar-leaving {
+  position: absolute;
+  inset: 0;
+}
+.pm-calendar-left-out {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-calendar-grid {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  overflow: hidden;
+}
+.pm-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(var(--pm-calendar-days, 7), minmax(0, 1fr));
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-calendar-weekdays > span {
+  padding: 4px 8px;
+}
+.pm-calendar-weeks {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--background-primary);
+  min-height: 0;
+  overflow-y: auto;
+}
+.pm-calendar-week {
+  flex: 1 0 0;
+  display: grid;
+  grid-template-columns: repeat(var(--pm-calendar-days, 7), minmax(0, 1fr));
+  grid-template-rows: 28px repeat(var(--pm-calendar-lanes), 24px) minmax(0, 1fr);
+  border-top: 1px solid var(--background-modifier-border);
+}
+.pm-calendar-weeks--week .pm-calendar-week {
+  grid-template-rows: 28px repeat(var(--pm-calendar-lanes), auto) minmax(24px, 1fr);
+}
+.pm-calendar-day {
+  grid-row: 1 / -1;
+  min-width: 0;
+  cursor: pointer;
+}
+.pm-calendar-day + .pm-calendar-day {
+  border-left: 1px solid var(--background-modifier-border);
+}
+.pm-calendar-day--off {
+  background: var(--background-secondary);
+}
+.pm-calendar-day--blank {
+  background: repeating-linear-gradient(-45deg, var(--background-secondary) 0 4px, var(--background-primary) 4px 8px);
+  cursor: default;
+}
+.pm-calendar-day--outside .pm-calendar-day-number {
+  color: var(--text-faint);
+}
+.pm-calendar-day--target {
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+}
+.pm-calendar-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 4px 0 8px;
+}
+.pm-calendar-day-number {
+  min-width: 20px;
+  height: 20px;
+  line-height: 20px;
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+.pm-calendar-day--today .pm-calendar-day-number {
+  margin-left: -4px;
+  border-radius: 99px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+  text-align: center;
+}
+.pm-calendar-day:hover .pm-icon-btn--hover-only,
+.pm-calendar-day:focus-within .pm-icon-btn--hover-only {
+  opacity: 1;
+}
+
+.pm-calendar-task {
+  --pm-calendar-tint: color-mix(
+    in srgb,
+    var(--pm-calendar-color, var(--interactive-accent)) 16%,
+    var(--background-primary)
+  );
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 1;
+  min-width: 0;
+  min-height: 22px;
+  margin: 0 4px 2px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-left: 3px solid var(--pm-calendar-color, var(--interactive-accent));
+  border-radius: var(--radius-s);
+  background: var(--pm-calendar-tint);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+.pm-calendar-task--lit {
+  background: color-mix(in srgb, var(--pm-calendar-color, var(--interactive-accent)) 28%, var(--background-primary));
+}
+/* Several months that share out one page. Only a window too small for them scrolls. */
+.pm-calendar-months {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--pm-calendar-columns), minmax(150px, 1fr));
+  grid-template-rows: repeat(var(--pm-calendar-rows), minmax(168px, 1fr));
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.pm-calendar-month {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  overflow: hidden;
+}
+button.pm-calendar-month-title {
+  flex-shrink: 0;
+  width: 100%;
+  height: 22px;
+  justify-content: flex-start;
+  padding: 0 8px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+button.pm-calendar-month-title:hover {
+  color: var(--text-accent);
+}
+.pm-calendar-month .pm-calendar-weekdays {
+  flex-shrink: 0;
+  height: 16px;
+  font-size: 10px;
+  line-height: 16px;
+}
+.pm-calendar-month .pm-calendar-weekdays > span {
+  overflow: hidden;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.pm-calendar-month .pm-calendar-week {
+  flex: 1 1 0;
+  grid-template-rows: 16px repeat(var(--pm-calendar-lanes), 16px) minmax(0, 1fr);
+  min-height: 0;
+}
+.pm-calendar-month .pm-calendar-day-head {
+  height: 16px;
+  padding: 0 2px 0 6px;
+}
+.pm-calendar-month .pm-calendar-day-head .pm-icon-btn {
+  --icon-size: 12px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+.pm-calendar-month .pm-calendar-task {
+  min-height: 15px;
+  height: 15px;
+  margin: 0 2px 1px;
+  padding: 0 3px;
+  gap: 3px;
+  border-left-width: 2px;
+  font-size: 10px;
+}
+/* The color already runs through the bar, and the name needs the room. */
+.pm-calendar-month .pm-calendar-task-dot {
+  display: none;
+}
+.pm-calendar-month .pm-calendar-task-title {
+  text-overflow: clip;
+}
+.pm-calendar-month .pm-calendar-task--before {
+  margin-left: 0;
+}
+.pm-calendar-month .pm-calendar-task--after {
+  margin-right: 0;
+}
+.pm-calendar-month button.pm-calendar-more {
+  height: 15px;
+  margin: 0 2px;
+  padding: 0 3px;
+  font-size: 10px;
+}
+/* A month too small for names: bars alone, which a day lists when pressed. */
+.pm-calendar-month--slim .pm-calendar-week {
+  grid-template-rows: 16px repeat(var(--pm-calendar-lanes), 5px) minmax(0, 1fr);
+}
+.pm-calendar-month .pm-calendar-day-number {
+  min-width: 14px;
+  height: 14px;
+  font-size: 10px;
+  line-height: 14px;
+}
+.pm-calendar-month--slim .pm-calendar-day-mark {
+  display: none;
+}
+.pm-calendar-day-left {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+.pm-calendar-month--slim .pm-calendar-task {
+  height: 4px;
+  min-height: 4px;
+  margin-bottom: 0;
+  border-left: none;
+  background: var(--pm-calendar-color, var(--interactive-accent));
+}
+.pm-calendar-month--slim .pm-calendar-task > * {
+  display: none;
+}
+.pm-calendar-task--before {
+  margin-left: 0;
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.pm-calendar-task--after {
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.pm-calendar-task-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+}
+.pm-calendar-task-text {
+  display: flex;
+  min-width: 0;
+}
+.pm-calendar-task-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-calendar-task-project {
+  display: none;
+  color: var(--text-muted);
+}
+.pm-calendar-task-aside {
+  flex-shrink: 2;
+  margin-left: 6px;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-calendar-month .pm-calendar-task-aside {
+  display: none;
+}
+.pm-calendar-task--closed {
+  opacity: 0.55;
+}
+.pm-calendar-task--closed .pm-calendar-task-title {
+  text-decoration: line-through;
+}
+.pm-calendar-task--late .pm-calendar-task-title {
+  color: var(--text-error);
+}
+/* With room for it, the whole name and the project. */
+.pm-calendar-weeks--week .pm-calendar-task-text,
+.pm-calendar-tray-list .pm-calendar-task-text {
+  flex-direction: column;
+  padding: 3px 0;
+}
+.pm-calendar-weeks--week .pm-calendar-task-title,
+.pm-calendar-tray-list .pm-calendar-task-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pm-calendar-weeks--week .pm-calendar-task-aside,
+.pm-calendar-tray-list .pm-calendar-task-aside {
+  margin-left: 0;
+}
+.pm-calendar-weeks--week .pm-calendar-task-project,
+.pm-calendar-tray-list .pm-calendar-task-project {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-calendar-weeks--dragging .pm-calendar-task,
+.pm-calendar-weeks--dragging .pm-calendar-more {
+  pointer-events: none;
+}
+button.pm-calendar-more {
+  z-index: 1;
+  justify-self: start;
+  height: 20px;
+  margin: 0 4px;
+  padding: 0 6px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+button.pm-calendar-more:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pm-calendar-tray {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.pm-calendar-tray-title {
+  padding: 0 4px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+.pm-calendar-tray-hint {
+  padding: 0 4px 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.pm-calendar-tray-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pm-calendar-tray-list .pm-calendar-task {
+  flex-shrink: 0;
+  margin: 0;
+}
+.pm-calendar-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+.pm-calendar-pop .pm-calendar-tray-list {
+  max-height: 320px;
+}
+
+/* Side by side, the days would be too narrow to read. */
+@container pm-calendar (max-width: 640px) {
+  .pm-calendar-main {
+    flex-direction: column;
+  }
+  .pm-calendar-tray {
+    flex: 0 1 auto;
+    max-height: 30%;
+  }
+}
+/* A day too narrow for its number and the mark keeps the number; its shade says the rest. */
+@container (max-width: 270px) {
+  .pm-calendar-month .pm-calendar-day-mark {
+    display: none;
+  }
+}

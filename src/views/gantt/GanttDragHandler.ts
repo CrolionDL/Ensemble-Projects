@@ -1,7 +1,7 @@
 import { Notice } from 'obsidian'
-import { safeAsync, type TimelineCfg, xToDate, xToLastDate, getSnapPoints, snapX } from '@dotpm/ui'
+import { safeAsync, type TimelineCfg, dateToX, xToDate, xToLastDate, getSnapPoints, snapX } from '@dotpm/ui'
 import type PMPlugin from '#main'
-import { type Project, type Task, t } from '@dotpm/core'
+import { type Project, type Task, parsePlainDate, t } from '@dotpm/core'
 
 export interface DragState {
   isDragging: boolean
@@ -69,8 +69,15 @@ export function attachBarDrag(opts: BarDragOpts): () => void {
 
     const snapPoints = getSnapPoints(cfg)
     const snap = (value: number) => snapX(value, snapPoints, cfg.dayWidth * 0.4)
-    let movedX = x
-    let movedW = width
+    // The days the bar stands for, which it is drawn a little inside of.
+    const first = parsePlainDate(task.start) ?? parsePlainDate(task.due)
+    if (!first) return
+    const from = dateToX(cfg, first)
+    const to = dateToX(cfg, (parsePlainDate(task.due) ?? first).add({ days: 1 }))
+    /** The nearest day edge, so the bar never stands between two. */
+    const edge = (value: number): number => Math.round(snap(value) / cfg.dayWidth) * cfg.dayWidth
+    let left = from
+    let right = to
 
     const restore = () => {
       if (moving) {
@@ -87,17 +94,15 @@ export function attachBarDrag(opts: BarDragOpts): () => void {
       const dx = ev.clientX - drag.dragStartX
       if (Math.abs(dx) > 3) drag.dragMoved = true
       if (moving) {
-        movedX = snap(Math.max(0, drag.dragInitialX + dx))
-        barGroup.setAttribute('transform', `translate(${movedX - drag.dragInitialX}, 0)`)
+        left = edge(Math.max(0, from + dx))
+        right = to + left - from
+        barGroup.setAttribute('transform', `translate(${left - from}, 0)`)
         return
       }
-      if (side === 'left') {
-        movedX = snap(Math.max(0, drag.dragInitialX + dx))
-        movedW = drag.dragInitialX + drag.dragInitialW - movedX
-      } else {
-        movedW = snap(movedX + drag.dragInitialW + dx) - movedX
-      }
-      movedW = Math.max(cfg.dayWidth, movedW)
+      if (side === 'left') left = Math.min(edge(Math.max(0, from + dx)), to - cfg.dayWidth)
+      else right = Math.max(edge(to + dx), from + cfg.dayWidth)
+      const movedX = x + left - from
+      const movedW = Math.max(1, width - (left - from) + (right - to))
       drag.dragBarEl.setAttribute('x', String(movedX))
       drag.dragBarEl.setAttribute('width', String(movedW))
       repositionBarChildren(barGroup, movedX, movedW)
@@ -118,8 +123,8 @@ export function attachBarDrag(opts: BarDragOpts): () => void {
       const taskId = drag.dragTask.id
       const oldStart = drag.dragTask.start
       const oldDue = drag.dragTask.due
-      const start = xToDate(cfg, snap(movedX)).toString()
-      const due = xToLastDate(cfg, snap(movedX + movedW)).toString()
+      const start = xToDate(cfg, left).toString()
+      const due = xToLastDate(cfg, right).toString()
       const patch: Partial<Task> = side === 'left' ? { start } : side === 'right' ? { due } : { start, due }
 
       try {
@@ -191,6 +196,7 @@ function repositionBarChildren(barGroup: SVGGElement, newX: number, newW: number
   const progress = barGroup.querySelector('.pm-gantt-bar-progress')
   if (progress) {
     progress.setAttribute('x', String(newX))
+    progress.setAttribute('width', String((Number(progress.getAttribute('data-percent')) / 100) * newW))
   }
 
   const icon = barGroup.querySelector('.pm-gantt-bar-icon')

@@ -1,7 +1,7 @@
-import type { GanttCanvas } from './canvas'
+import { type GanttCanvas, isWeekend, todayX } from './canvas'
 import { HEADER_HEIGHT, dateToX, dayX, getWeekNumber, headerBands, isHiddenDay, scaled } from './TimelineConfig'
 import { svgEl, svgText } from '#dom'
-import { Temporal, type GanttWeekLabel, formatDateRange, locale, t } from '@dotpm/core'
+import { Temporal, type GanttWeekLabel, formatDateRange, formatMonthShort, t, today } from '@dotpm/core'
 
 function formatWeekLabel(weekStart: Temporal.PlainDate, days: number, weekNum: number, mode: GanttWeekLabel): string {
   if (mode === 'weekNumber') return t('gantt.weekShort', { week: weekNum })
@@ -36,13 +36,13 @@ export function renderTimelineHeader(ctx: GanttCanvas): void {
 function renderDayHeader(g: SVGGElement, ctx: GanttCanvas): void {
   const { bottom } = headerBands()
   const { startDate, totalDays, dayWidth } = ctx.cfg
+  const now = today()
   renderMonthBands(g, ctx)
   for (let i = 0; i < totalDays; i++) {
     if (isHiddenDay(ctx.cfg, i)) continue
     const d = startDate.add({ days: i })
     const x = dayX(ctx.cfg, i)
-    const isWeekend = d.dayOfWeek === 6 || d.dayOfWeek === 7
-    if (isWeekend) {
+    if ((ctx.isOff ?? isWeekend)(d)) {
       g.appendChild(
         svgEl('rect', {
           x,
@@ -58,7 +58,7 @@ function renderDayHeader(g: SVGGElement, ctx: GanttCanvas): void {
         svgText(String(d.day), {
           x: x + dayWidth / 2,
           midY: bottom.midY,
-          class: 'pm-gantt-header-day'
+          class: d.equals(now) ? 'pm-gantt-header-day pm-gantt-header-day--today' : 'pm-gantt-header-day'
         })
       )
     }
@@ -124,7 +124,7 @@ function renderMonthHeader(g: SVGGElement, ctx: GanttCanvas): void {
     const x2 = Math.min(ctx.cfg.totalWidth, dateToX(ctx.cfg, nextMonthStart))
     const w = x2 - x1
     g.appendChild(
-      svgText(monthStart.toLocaleString(locale(), { month: 'short' }), {
+      svgText(formatMonthShort(monthStart), {
         x: x1 + w / 2,
         midY: bottom.midY,
         class: 'pm-gantt-header-month'
@@ -202,6 +202,13 @@ function renderYearHeader(g: SVGGElement, ctx: GanttCanvas): void {
   }
 }
 
+/** Where a band's label starts: at its left edge, or past today's diamond if that is there. */
+function bandLabelX(ctx: GanttCanvas, x1: number): number {
+  const mark = todayX(ctx.cfg)
+  const start = x1 + scaled(6)
+  return mark !== null && mark > x1 - scaled(6) && mark < x1 + scaled(56) ? Math.max(start, mark + scaled(12)) : start
+}
+
 function renderMonthBands(g: SVGGElement, ctx: GanttCanvas): void {
   const { top } = headerBands()
   let monthStart = ctx.cfg.startDate.with({ day: 1 })
@@ -220,8 +227,8 @@ function renderMonthBands(g: SVGGElement, ctx: GanttCanvas): void {
       })
     )
     g.appendChild(
-      svgText(monthStart.toLocaleString(locale(), { month: 'short', year: '2-digit' }), {
-        x: x1 + scaled(6),
+      svgText(formatMonthShort(monthStart, true), {
+        x: bandLabelX(ctx, x1),
         midY: top.midY,
         class: 'pm-gantt-header-month-top'
       })
@@ -248,7 +255,7 @@ function renderYearBands(g: SVGGElement, ctx: GanttCanvas): void {
     )
     g.appendChild(
       svgText(String(date.year), {
-        x: x1 + scaled(6),
+        x: bandLabelX(ctx, x1),
         midY: top.midY,
         class: 'pm-gantt-header-year'
       })

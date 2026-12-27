@@ -66,18 +66,31 @@
   cursor: pointer;
 }
 
-/* The title column takes what the others leave, and its name truncates beside the icon
-   rather than wrapping under it; the columns after it scroll. */
+/* Names wrap rather than truncate, so a project always says which one it is. */
 .pm-project-table .pm-table-cell-title {
-  max-width: 320px;
+  min-width: calc(120px + (var(--depth, 0) + 1) * var(--pm-tree-indent));
+  white-space: normal;
 }
 .pm-project-table .pm-table-title-inner {
   flex-wrap: nowrap;
 }
-.pm-project-table .pm-task-title-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.pm-project-table button.pm-project-row-title {
+  flex: 0 1 auto;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pm-project-row[style*='--depth: 0'] button.pm-project-row-title {
+  font-weight: 600;
+}
+.pm-project-row.is-open {
+  background: var(--background-secondary);
+}
+.pm-project-table .pm-table-cell {
+  padding-inline: 8px;
+}
+.pm-project-table thead th {
+  padding-inline: 8px;
 }
 .pm-project-row-icon {
   flex-shrink: 0;
@@ -87,17 +100,19 @@
   --pm-glyph-size: 15px;
   line-height: 1;
 }
-.pm-project-row:hover .pm-task-title-text {
-  color: var(--interactive-accent);
-}
 .pm-project-row-empty {
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
 }
 
+/* The late count drops under the tasks once the columns run short. */
+.pm-project-table .pm-project-cell-tasks {
+  white-space: normal;
+}
 .pm-project-row-tasks {
   color: var(--text-muted);
   margin-right: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .pm-project-group-row td {

@@ -9,7 +9,8 @@ import {
   shownFields,
   tidyFields,
   viewFieldLabel,
-  withFieldShown
+  withFieldShown,
+  ownFields
 } from './ViewFields'
 
 const client: CustomFieldDef = { id: 'client', name: 'Client', type: 'text' }
@@ -38,6 +39,7 @@ describe('view fields', () => {
       'priority',
       'tags',
       'assignees',
+      'workdays',
       'progress',
       'time',
       'cf:client'
@@ -107,4 +109,11 @@ describe('withFieldShown', () => {
     expect(withFieldShown(['d', 'a'], 'c', order)).toEqual(['c', 'd', 'a'])
     expect(withFieldShown([], 'b', order)).toEqual(['b'])
   })
+})
+
+it('keeps only the modes that were changed from the defaults', () => {
+  const defaults = { table: { visible: ['title', 'due'] }, gantt: { visible: ['due'] } }
+  const fields = { ...structuredClone(defaults), gantt: { visible: ['status'] } }
+  expect(ownFields(fields, defaults)).toEqual({ gantt: { visible: ['status'] } })
+  expect(ownFields(defaults, {})).toEqual(defaults)
 })

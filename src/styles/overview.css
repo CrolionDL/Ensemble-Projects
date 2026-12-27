@@ -8,20 +8,6 @@
   color: var(--text-accent);
 }
 
-.pm-overview-header {
-  margin-bottom: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-/* Drops below the title as one group once the title would have to give way to it. */
-.pm-overview-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .pm-overview-banner {
   margin: 0 0 12px;
   display: flex;
@@ -96,6 +82,7 @@
 }
 
 .pm-metric-strip {
+  overflow: hidden;
   display: flex;
   flex-wrap: wrap;
   row-gap: 8px;
@@ -106,6 +93,7 @@
 }
 
 .pm-metric {
+  margin-left: -1px;
   flex: 1 1 120px;
   min-width: 0;
   padding: 0 14px;
@@ -139,6 +127,7 @@
   margin-top: 2px;
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
+  text-wrap: pretty;
 }
 
 .pm-overview-props .pm-prop-row {
@@ -149,13 +138,6 @@
 .pm-overview-props .pm-prop-label {
   white-space: normal;
   overflow-wrap: break-word;
-}
-
-.pm-overview-member {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-ui-smaller);
 }
 
 .pm-timeline-scroll {

@@ -11,15 +11,20 @@ import {
   PRIORITY_ICON_SETS,
   PROGRESS_ROLLUPS,
   STATUS_CATEGORIES,
+  VIEW_MODES,
   formatScale,
   hydrateFields,
   parsePlainDate,
   readCeiling,
+  readCheckEvery,
+  readProgressMode,
   readColor,
   readScale,
+  readTaskLayout,
   readWeight,
   t,
-  tn
+  tn,
+  HOLIDAY_REGIONS
 } from '@dotpm/core'
 
 /** Marks the file as ours, so another plugin's JSON is refused rather than half read. */
@@ -37,12 +42,21 @@ type LocalKey =
   | 'localApiToken'
   | 'projectFilters'
   | 'scopeViews'
+  | 'projectSets'
   | 'collapsedTasks'
   | 'collapsedProjects'
+  | 'collapsedHeat'
   | 'showArchivedProjects'
   | 'projectList'
   | 'projectListViews'
+  | 'projectColumnWidths'
+  | 'calendarScale'
+  | 'calendarGrid'
+  | 'calendarColor'
+  | 'calendarSpans'
+  | 'calendarUndated'
   | 'lastAutoArchiveDate'
+  | 'lastReminderDate'
   | 'lastSeenVersion'
 
 export type TransferKey = Exclude<keyof PMSettings, LocalKey>
@@ -119,8 +133,9 @@ const READERS: { [K in TransferKey]: (raw: unknown) => PMSettings[K] | undefined
   peopleFolder: text,
   excludedFolders: texts,
   projectSurface: oneOf(['overview', 'tasks']),
-  defaultView: oneOf(['table', 'gantt', 'kanban']),
+  defaultView: oneOf(VIEW_MODES),
   taskEditorSurface: oneOf(['modal', 'tab']),
+  taskLayout: readTaskLayout,
   saveTaskOnClose: flag,
   editorSaveModifier: oneOf(['Shift', 'Mod']),
   showReleaseNotes: flag,
@@ -132,6 +147,8 @@ const READERS: { [K in TransferKey]: (raw: unknown) => PMSettings[K] | undefined
   defaultTaskWeight: readWeight,
   progressScale: readScale,
   progressCeiling: readCeiling,
+  progressMode: readProgressMode,
+  checkEvery: readCheckEvery,
   attentionLag: within(0, 100),
   delayedLag: within(0, 100),
   attentionDays: dayLimit,
@@ -143,12 +160,19 @@ const READERS: { [K in TransferKey]: (raw: unknown) => PMSettings[K] | undefined
   uiScale: within(50, 300),
   showTagColors: flag,
   dateFormat: text,
+  importantRanks: within(1, 20),
+  urgentDays: within(0, 60),
   priorityIcons: oneOf(Object.keys(PRIORITY_ICON_SETS) as (keyof typeof PRIORITY_ICON_SETS)[]),
   showSubtreeConnections: flag,
   lineBorders: oneOf(['none', 'horizontal', 'vertical', 'both']),
   ganttGranularity: oneOf(GANTT_GRANULARITIES),
   ganttWeekLabel: oneOf(['weekNumber', 'dateRange', 'both']),
+  ganttGridLines: flag,
+  holidayRegion: oneOf(HOLIDAY_REGIONS),
   holidays: dates,
+  workdays: dates,
+  countFirstDay: flag,
+  countLastDay: flag,
   defaultFields: (raw): ViewFields | undefined => (isRecord(raw) ? hydrateFields(raw) : undefined),
   notificationsEnabled: flag,
   notificationLeadDays: within(0, 365)
@@ -161,6 +185,7 @@ const LABELS: Record<TransferKey, MessageKey> = {
   projectSurface: 'settings.projectSurface.name',
   defaultView: 'settings.defaultView.name',
   taskEditorSurface: 'settings.taskEditorSurface.name',
+  taskLayout: 'taskLayout.name',
   saveTaskOnClose: 'settings.saveTaskOnClose.name',
   editorSaveModifier: 'settings.saveShortcut.name',
   showReleaseNotes: 'settings.showReleaseNotes.name',
@@ -172,6 +197,8 @@ const LABELS: Record<TransferKey, MessageKey> = {
   defaultTaskWeight: 'progress.defaultWeight',
   progressScale: 'progress.scale',
   progressCeiling: 'progress.ceiling',
+  progressMode: 'progress.mode',
+  checkEvery: 'progress.check',
   attentionLag: 'plan.attentionLag',
   delayedLag: 'plan.delayedLag',
   attentionDays: 'plan.attentionDays',
@@ -183,12 +210,19 @@ const LABELS: Record<TransferKey, MessageKey> = {
   uiScale: 'settings.uiScale.name',
   showTagColors: 'settings.showTagColors.name',
   dateFormat: 'settings.dateFormat.name',
+  importantRanks: 'settings.importantRanks.name',
+  urgentDays: 'settings.urgentDays.name',
   priorityIcons: 'settings.priorityIcons.name',
   showSubtreeConnections: 'settings.showSubtreeConnections.name',
   lineBorders: 'settings.lineBorders.name',
   ganttGranularity: 'settings.ganttGranularity.name',
   ganttWeekLabel: 'settings.ganttWeekLabel.name',
+  ganttGridLines: 'timeline.gridLines',
+  holidayRegion: 'workdays.region',
   holidays: 'transfer.holidays',
+  workdays: 'transfer.workdays',
+  countFirstDay: 'workdays.countFirst',
+  countLastDay: 'workdays.countLast',
   defaultFields: 'transfer.defaultFields',
   notificationsEnabled: 'settings.notificationsEnabled.name',
   notificationLeadDays: 'settings.notificationLeadDays.name'
@@ -242,6 +276,8 @@ const ownLabels = (): Record<string, string> => ({
   table: t('views.table'),
   gantt: t('views.gantt'),
   kanban: t('views.kanban'),
+  calendar: t('views.calendar'),
+  matrix: t('views.matrix'),
   modal: t('settings.taskEditorSurface.modal'),
   tab: t('settings.taskEditorSurface.tab')
 })

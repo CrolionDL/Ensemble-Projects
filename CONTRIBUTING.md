@@ -20,6 +20,8 @@ VAULT_PATH="/path/to/test/vault" pnpm dev
 - `packages/ui` holds the primitives and composites the views are built from.
 - `packages/api` is the local HTTP and MCP API.
 - `packages/viewer` is the page an exported view opens in.
+- `test/` holds the fake vault the tests run on, and a script that writes demo projects: `DEMO_VAULT="/path/to/test/vault" pnpm demo`. It never overwrites a note.
+- `docs/` is for people using the plugin; `docs/upstream/` keeps what came from dotpm.
 
 Nothing under `packages/` may import `obsidian`. The linter enforces this.
 

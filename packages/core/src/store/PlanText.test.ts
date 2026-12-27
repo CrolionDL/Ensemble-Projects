@@ -10,10 +10,10 @@ afterEach(() => setLocale('en'))
 
 describe('plan wording', () => {
   it('says which side of the plan a project is on', () => {
-    expect(deviationText(-8.95, LIMITS)).toBe('落后 8.9 个百分点')
-    expect(deviationText(3.14, LIMITS)).toBe('领先 3.1 个百分点')
-    expect(deviationText(0, LIMITS)).toBe('与计划持平')
-    expect(deviationText(-0.01, LIMITS)).toBe('与计划持平')
+    expect(deviationText(-8.95, LIMITS)).toBe('−8.9%')
+    expect(deviationText(3.14, LIMITS)).toBe('+3.1%')
+    expect(deviationText(0, LIMITS)).toBe('0%')
+    expect(deviationText(-0.01, LIMITS)).toBe('0%')
   })
 
   it('shows enough decimals for the number to agree with the state', () => {
@@ -45,7 +45,7 @@ describe('plan wording', () => {
     const plan = { deviation: -9, state: 'attention', lagState: 'attention', keyMilestones: [] } as const
     const milestone = (title: string, delayDays: number | null) => ({ task: { title }, delayDays })
     const late = [milestone('M1', 3), milestone('M2', 0), milestone('M3', null)]
-    expect(stateReasons({ ...plan, keyMilestones: late }, LIMITS)).toEqual(['落后 9 个百分点', '关键里程碑“M1”晚 3 天'])
+    expect(stateReasons({ ...plan, keyMilestones: late }, LIMITS)).toEqual(['偏差 −9%', '关键里程碑“M1”晚 3 天'])
     expect(stateReasons({ ...plan, lagState: 'on-track', keyMilestones: late }, LIMITS)).toEqual([
       '关键里程碑“M1”晚 3 天'
     ])

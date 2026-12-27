@@ -2,12 +2,12 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_STATUSES, type GanttGranularity, makeTask } from '@dotpm/core'
+import { DEFAULT_STATUSES, type GanttGranularity, makeTask, today } from '@dotpm/core'
 import { svgEl } from '#dom'
 import { arrowPath, drawMilestoneLabels, drawTaskBar, placeLabel } from './bars'
-import type { GanttCanvas } from './canvas'
+import { type GanttCanvas, renderTodayLine, ruleAt } from './canvas'
 import { renderTimelineHeader } from './header'
-import { buildTimelineConfig, headerBands, setUiScale } from './TimelineConfig'
+import { buildTimelineConfig, dateToX, headerBands, setUiScale } from './TimelineConfig'
 
 const ROOT = join(import.meta.dirname, '../../../..')
 
@@ -65,6 +65,26 @@ describe('text in the timeline', () => {
     }
   })
 
+  it.each(['day', 'week', 'month', 'quarter', 'year'] as const)(
+    'keeps bars inside the lines around them by %s',
+    (by) => {
+      const { cfg, ...rest } = canvasFor(by)
+      const canvas = { ...rest, cfg }
+      for (let at = 0; at < 40; at++) {
+        for (const days of [0, 1, 4]) {
+          const start = cfg.startDate.add({ days: at })
+          const due = start.add({ days })
+          const span = { start: start.toString(), due: due.toString() }
+          const bar = drawTaskBar(canvas.svgEl, canvas, DEFAULT_STATUSES, makeTask(span), 0, '#888888')
+          let line = due.add({ days: 1 })
+          while (!ruleAt(cfg, line)) line = line.add({ days: 1 })
+          expect(bar && bar.x + bar.width).toBeLessThan(dateToX(cfg, line))
+          expect(bar?.width).toBeGreaterThan(1)
+        }
+      }
+    }
+  )
+
   it('leads an arrow in from the left even where the next task starts as the last one ends', () => {
     const legs = (path: string): number[] => [...path.matchAll(/[ML] (-?[\d.]+)/g)].map((match) => Number(match[1]))
     // Right of the first task, back past the start of the second, and in.
@@ -119,5 +139,30 @@ describe('text in the timeline', () => {
   it('is not centered a second time by the stylesheet', () => {
     const sheets = [...filesUnder('src/styles', '.css'), ...filesUnder('packages/viewer/src', '.css')]
     expect(sheets.filter((path) => /(dominant|alignment)-baseline|baseline-shift/.test(read(path)))).toEqual([])
+  })
+})
+
+describe("today's mark", () => {
+  it.each(['day', 'week', 'month', 'quarter', 'year'] as const)('sits in the middle of today in the %s view', (g) => {
+    const now = today()
+    const near = makeTask({ start: now.subtract({ days: 20 }).toString(), due: now.add({ days: 20 }).toString() })
+    const canvas = { ...canvasFor(g), cfg: buildTimelineConfig([near], g) }
+    renderTodayLine(canvas, 500)
+    const middle = (dateToX(canvas.cfg, now) + dateToX(canvas.cfg, now.add({ days: 1 }))) / 2
+    expect(Number(canvas.svgEl.querySelector('.pm-gantt-today-line')?.getAttribute('x1'))).toBeCloseTo(middle)
+    const points = canvas.headerSvgEl.querySelector('.pm-gantt-today-diamond')?.getAttribute('points') ?? ''
+    const ys = points.split(' ').map((point) => Number(point.split(',')[1]))
+    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(headerBands().top.midY)
+  })
+
+  it('is never covered by the name of a milestone due today', () => {
+    const now = today()
+    const due = makeTask({ id: 'n', title: '支付方案评审', type: 'milestone', due: now.toString() })
+    const canvas = { ...canvasFor('week'), cfg: buildTimelineConfig([due], 'week') }
+    renderTimelineHeader(canvas)
+    drawMilestoneLabels(canvas, DEFAULT_STATUSES, [{ task: due, depth: 0, row: 0 }])
+    const label = canvas.headerSvgEl.querySelector('.pm-gantt-milestone-label')
+    const middle = (dateToX(canvas.cfg, now) + dateToX(canvas.cfg, now.add({ days: 1 }))) / 2
+    if (label) expect(Math.abs(Number(label.getAttribute('x')) - middle)).toBeGreaterThan(30)
   })
 })

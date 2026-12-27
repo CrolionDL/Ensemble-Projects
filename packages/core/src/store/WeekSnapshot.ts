@@ -1,5 +1,5 @@
 import { Temporal, formatDateLong, parsePlainDate } from '../dates'
-import { t } from '../i18n'
+import { t, tn } from '../i18n'
 import { type ProgressRollup, type StateThresholds, DEFAULT_SETTINGS, PROGRESS_ROLLUPS } from '../types'
 import { type PlanStatus, readThresholds, resolveThresholds } from './Plan'
 import { deviationText, percentText, planStateLabel } from './PlanText'
@@ -15,6 +15,8 @@ export interface SnapshotProject extends StateThresholds {
   parentId: string
   /** Percentages, 0-100 unrounded. Null when nothing counted, or without a baseline. */
   actual: number | null
+  /** How many tasks behind `actual` were reckoned from their dates. Absent when none were. */
+  byDate?: number
   expected: number | null
   deviation: number | null
   state: PlanStatus
@@ -39,6 +41,11 @@ export interface SnapshotMilestone {
   done: boolean
 }
 
+export interface SnapshotDue {
+  id: string
+  due: string
+}
+
 /** How a project and everything under it stood on a day. One note, written once and never again. */
 export interface WeekSnapshot {
   id: string
@@ -51,6 +58,8 @@ export interface WeekSnapshot {
   projects: SnapshotProject[]
   /** The key milestones. */
   milestones: SnapshotMilestone[]
+  /** The due dates of open work, to tell later what slipped or moved. Absent from the earliest snapshots. */
+  dues?: SnapshotDue[]
 }
 
 /** The Monday a day's week starts on. Empty for something that is no date. */
@@ -89,6 +98,7 @@ function readProject(raw: Record<string, unknown>): SnapshotProject {
     title: text(raw.title) || text(raw.id),
     parentId: text(raw.parentId),
     actual: number(raw.actual),
+    ...(number(raw.byDate) ? { byDate: number(raw.byDate) ?? 0 } : {}),
     expected: number(raw.expected),
     deviation: number(raw.deviation),
     state: readState(raw.state),
@@ -122,30 +132,46 @@ export function hydrateSnapshot(frontmatter: Record<string, unknown>, fallbackId
       planned: date(raw.planned),
       forecast: date(raw.forecast),
       done: raw.done === true
-    }))
+    })),
+    ...(Array.isArray(frontmatter.dues) && {
+      dues: records(frontmatter.dues).flatMap((raw) =>
+        date(raw.due) ? [{ id: text(raw.id), due: date(raw.due) }] : []
+      )
+    })
   }
 }
 
 const cell = (value: string): string => value.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
 const row = (cells: string[]): string => `| ${cells.join(' | ')} |`
 
-/** "5 / 10 pts" and, where they are on, "3 / 7 days": what makes work need attention, and late. */
+/** In one line, how far behind is on track, at risk and delayed, and how many days late where those count. */
 export function thresholdsText(limits: StateThresholds): string {
-  const parts = [
-    t('snapshot.lagLimits', { attention: String(limits.attentionLag), delayed: String(limits.delayedLag) })
-  ]
-  if (limits.attentionDays !== false || limits.delayedDays !== false) {
-    const days = (value: number | false): string => (value === false ? '—' : String(value))
-    parts.push(t('snapshot.dayLimits', { attention: days(limits.attentionDays), delayed: days(limits.delayedDays) }))
-  }
+  const attention = String(limits.attentionDays)
+  const delayed = String(limits.delayedDays)
+  const parts = [t('threshold.lag', { attention: String(limits.attentionLag), delayed: String(limits.delayedLag) })]
+  if (limits.attentionDays !== false && limits.delayedDays !== false) {
+    parts.push(t('threshold.days', { attention, delayed }))
+  } else if (limits.attentionDays !== false) parts.push(t('threshold.daysAttention', { attention }))
+  else if (limits.delayedDays !== false) parts.push(t('threshold.daysDelayed', { delayed }))
   return parts.join(' · ')
+}
+
+/** What puts a project in each state, the best first. Days late only ever judge tasks. */
+export function thresholdRules({ attentionLag, delayedLag }: StateThresholds): { state: PlanStatus; text: string }[] {
+  const text = (key: 'normal' | 'attention' | 'delayed', limit: number): string =>
+    t(`threshold.${key}`, { limit: String(limit) })
+  return [
+    { state: 'on-track', text: text('normal', Math.min(attentionLag, delayedLag)) },
+    { state: 'attention', text: text('attention', attentionLag) },
+    { state: 'delayed', text: text('delayed', delayedLag) }
+  ]
 }
 
 /** Like a baseline, the body repeats the properties as tables, readable without the plugin. */
 export function serializeSnapshot(snapshot: WeekSnapshot, projectTitle: string): string {
-  const { projects, milestones, ...fields } = snapshot
+  const { projects, milestones, dues, ...fields } = snapshot
   const lines = ['---']
-  appendYaml(lines, { [SNAPSHOT_FRONTMATTER_KEY]: true, ...fields, projects, milestones }, 0)
+  appendYaml(lines, { [SNAPSHOT_FRONTMATTER_KEY]: true, ...fields, projects, milestones, ...(dues && { dues }) }, 0)
   lines.push('---', '')
   lines.push(`# ${t('snapshot.noteTitle', { title: cell(projectTitle), date: formatDateLong(snapshot.date) })}`, '')
   if (snapshot.note) lines.push(cell(snapshot.note), '')
@@ -176,6 +202,8 @@ export function serializeSnapshot(snapshot: WeekSnapshot, projectTitle: string):
       ])
     )
   }
+  const byDate = projects.find((project) => !project.parentId)?.byDate
+  if (byDate) lines.push('', tn('progress.byDateCount', byDate))
   if (milestones.length) {
     lines.push('', row([t('plan.keyMilestone'), t('plan.finish'), t('plan.expectedFinish')]))
     lines.push(row(['---', '---', '---']))

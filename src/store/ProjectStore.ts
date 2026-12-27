@@ -186,12 +186,16 @@ export class ProjectStore implements TaskSource {
 
   configFor(project: Project): ResolvedProjectConfig {
     const ancestors = this.index?.ancestorRefs(project.filePath) ?? []
-    return resolveProjectConfig(
-      project,
-      this.getSettings(),
-      ancestors.map((ref) => ref.customFields),
-      ancestors.map((ref) => ref.config)
-    )
+    const { index } = this
+    return {
+      ...resolveProjectConfig(
+        project,
+        this.getSettings(),
+        ancestors.map((ref) => ref.customFields),
+        ancestors.map((ref) => ref.config)
+      ),
+      ...(index ? { copiesProgress: (taskId: string) => index.copiesProgress(taskId) } : {})
+    }
   }
 
   private statusesFor(project: Project): StatusConfig[] {
@@ -214,6 +218,10 @@ export class ProjectStore implements TaskSource {
         if (local && localPath) return link(localPath, local.title)
         const ref = this.index?.task(taskId)
         return ref ? link(ref.path, ref.title) : null
+      },
+      source: (taskId) => {
+        const ref = this.index?.task(taskId)
+        return ref ? `[[${ref.path.replace(/\.md$/, '')}|${ref.title}]]` : null
       }
     }
   }
@@ -531,6 +539,7 @@ export class ProjectStore implements TaskSource {
           task.archived = true
         }
         task.dependencies = refListToIds(this.app, task.dependencies, source, idByPath)
+        if (task.distributedFrom) task.distributedFrom = refToId(this.app, task.distributedFrom, source, idByPath)
         const subIds = refListToIds(this.app, subtaskIds, source, idByPath)
         const pid = parentId ? refToId(this.app, parentId, source, idByPath) : null
         taskMap.set(task.id, task)
@@ -1019,7 +1028,10 @@ export class ProjectStore implements TaskSource {
         projectId: refs.link(project.filePath, project.title),
         parentId: parent ? (refs.task(parent) ?? parent.id) : null,
         subtaskIds: entry.task.subtasks.map((s) => refs.task(s) ?? s.id),
-        dependencies: entry.task.dependencies.map((depId) => refs.dependency(depId) ?? depId)
+        dependencies: entry.task.dependencies.map((depId) => refs.dependency(depId) ?? depId),
+        ...(entry.task.distributedFrom
+          ? { distributedFrom: refs.source(entry.task.distributedFrom) ?? entry.task.distributedFrom }
+          : {})
       }
       await this.writeRefFields(file, next)
     }
@@ -1216,8 +1228,11 @@ export class ProjectStore implements TaskSource {
     project.icon = source.icon
     project.customFields = structuredClone(source.customFields)
     project.teamMembers = [...source.teamMembers]
+    if (source.owners) project.owners = [...source.owners]
     project.savedViews = structuredClone(source.savedViews)
     project.parentPath = source.parentPath
+    project.start = source.start
+    project.due = source.due
     if (source.config) project.config = structuredClone(source.config)
     project.tasks = cloneTaskForest(source.tasks)
     rebuildTaskIndex(project)
@@ -1362,6 +1377,19 @@ export class ProjectStore implements TaskSource {
     else if (!nowComplete && wasComplete) patch.completed = ''
   }
 
+  /** Notes the day progress moved, where the task asks for it to be looked at every so often. */
+  private stampCheck(project: Project, task: Task, patch: Partial<Task>): void {
+    if ('checkedOn' in patch && patch.checkedOn !== task.checkedOn) return
+    const { checkEvery } = this.configFor(project)
+    const every = ('checkEvery' in patch ? patch.checkEvery : task.checkEvery) ?? checkEvery
+    if (every <= 0) return
+    const moved = (key: 'progress' | 'status' | 'checkEvery' | 'progressMode'): boolean =>
+      key in patch && patch[key] !== task[key]
+    if (moved('progress') || moved('status') || moved('checkEvery') || moved('progressMode')) {
+      patch.checkedOn = today().toString()
+    }
+  }
+
   /** Call between `stampCompletion` and the patch reaching the tree, while `task` still holds its old value. */
   private completionMoved(task: Task, patch: Partial<Task>): boolean {
     return patch.completed !== undefined && patch.completed !== task.completed
@@ -1391,7 +1419,10 @@ export class ProjectStore implements TaskSource {
       const conflict = this.findTaskFileConflict(project, { ...task, ...patch })
       if (conflict) throw conflict
     }
-    if (task) this.stampCompletion(project, task, patch)
+    if (task) {
+      this.stampCompletion(project, task, patch)
+      this.stampCheck(project, task, patch)
+    }
     const completionMoved = task !== null && this.completionMoved(task, patch)
     // The editor saves the whole task, so snapshot the subtree to diff against.
     const oldSubtree = task && patch.subtasks !== undefined ? flattenTasks(task.subtasks).map((f) => f.task) : []
@@ -1433,19 +1464,25 @@ export class ProjectStore implements TaskSource {
         prev.status !== task.status ||
         prev.completed !== task.completed ||
         prev.progress !== task.progress ||
-        prev.progressWeight !== task.progressWeight
+        prev.progressWeight !== task.progressWeight ||
+        prev.start !== task.start ||
+        prev.due !== task.due ||
+        prev.priority !== task.priority ||
+        prev.progressMode !== task.progressMode ||
+        prev.assignees.join('\n') !== task.assignees.join('\n')
       ) {
         this.markDirty(project, [task.id], 'fm')
       }
     }
 
     const folder = projectTaskFolder(this.app, project.filePath)
-    for (const removed of oldSubtree) {
-      if (liveIds.has(removed.id)) continue
+    const gone = oldSubtree.filter((task) => !liveIds.has(task.id))
+    for (const removed of gone) {
       project.taskIndex.delete(removed.id)
       // The snapshot is flat and already lists every descendant.
       if (removed.filePath) await this.deleteTaskFiles({ ...removed, subtasks: [] }, folder)
     }
+    await this.releaseCopies(gone.map((task) => task.id))
   }
 
   /** Patch several tasks in one save. A `patch` function returning null skips its task. */
@@ -1463,6 +1500,7 @@ export class ProjectStore implements TaskSource {
       // Copy before stamping so one task's completion date doesn't bleed onto the next.
       const p = { ...raw }
       this.stampCompletion(project, task, p)
+      this.stampCheck(project, task, p)
       if (this.completionMoved(task, p)) completionMovedIds.push(id)
       const oldTitle = task.title
       updateTaskInTree(project.tasks, id, p)
@@ -1489,11 +1527,13 @@ export class ProjectStore implements TaskSource {
   async deleteTasks(project: Project, taskIds: string[]): Promise<void> {
     const folder = projectTaskFolder(this.app, project.filePath)
     const dirtyParents = new Set<string>()
+    const gone: string[] = []
     for (const id of taskIds) {
       const parentId = findParentId(project, id)
       if (parentId) dirtyParents.add(parentId)
       const task = findTaskById(project, id)
       if (task) {
+        gone.push(...flattenTasks([task]).map((flat) => flat.task.id))
         await this.deleteTaskFiles(task, folder)
         indexRemoveSubtree(project, task)
       }
@@ -1502,6 +1542,19 @@ export class ProjectStore implements TaskSource {
     // The parents' Subtasks lists shrink.
     if (dirtyParents.size) this.markDirty(project, dirtyParents, 'full')
     await this.saveProject(project)
+    await this.releaseCopies(gone)
+  }
+
+  /** Lets go of what was handed down from tasks that are gone. The tasks themselves stay where they are. */
+  private async releaseCopies(sourceIds: string[]): Promise<void> {
+    await this.detachCopies(sourceIds.flatMap((id) => this.index?.copiesOf(id) ?? []))
+  }
+
+  async detachCopies(copies: { id: string; projectPath: string | null }[]): Promise<void> {
+    for (const { id, projectPath } of copies) {
+      const project = projectPath ? await this.loadProjectByPath(projectPath) : null
+      if (project && findTaskById(project, id)) await this.updateTask(project, id, { distributedFrom: undefined })
+    }
   }
 
   private readonly archiveHooks = {
@@ -1538,6 +1591,7 @@ export class ProjectStore implements TaskSource {
     // The parent's Subtasks list shrinks.
     if (parentId) this.markDirty(project, [parentId], 'full')
     await this.saveProject(project)
+    if (task) await this.releaseCopies(flattenTasks([task]).map((flat) => flat.task.id))
   }
 
   private async deleteTaskFiles(task: Task, folder: string): Promise<void> {

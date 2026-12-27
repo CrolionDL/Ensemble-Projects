@@ -58,22 +58,6 @@ export function resolveScopePaths(spec: ScopeSpec, index: VaultIndex): string[] 
   }
 }
 
-/**
- * The spec a set of checked projects stands for: one alone is that project, and one with
- * exactly its sub-projects is its subtree, so a sub-project added later joins the view.
- */
-export function selectionSpec(paths: string[], descendantsOf: (path: string) => string[]): ScopeSpec {
-  if (paths.length === 1) return { kind: 'project', path: paths[0] }
-  const chosen = new Set(paths)
-  for (const path of paths) {
-    const descendants = descendantsOf(path)
-    if (descendants.length + 1 === chosen.size && descendants.every((child) => chosen.has(child))) {
-      return { kind: 'subtree', path }
-    }
-  }
-  return { kind: 'picked', paths }
-}
-
 function unionById<T extends { id: string }>(lists: T[][]): T[] {
   const seen = new Set<string>()
   const out: T[] = []
@@ -96,7 +80,7 @@ export class ProjectScope {
   /** Resolving a config walks the project's tasks, so a row-by-row render can't repeat it. */
   private configs = new Map<string, ResolvedProjectConfig>()
 
-  /** In the order the views show them: a subtree's root first, then the rest as loaded. */
+  /** In the order the views show them: the scope's own project first, then the rest as loaded. */
   readonly projects: Project[]
 
   constructor(
@@ -104,7 +88,10 @@ export class ProjectScope {
     projects: Project[],
     private store: TaskSource
   ) {
-    const root = spec.kind === 'subtree' ? projects.find((project) => project.filePath === spec.path) : undefined
+    const root =
+      spec.kind === 'subtree' || spec.kind === 'project'
+        ? projects.find((project) => project.filePath === spec.path)
+        : undefined
     this.projects = root ? [root, ...projects.filter((project) => project !== root)] : projects
   }
 
@@ -138,9 +125,8 @@ export class ProjectScope {
   label(): string {
     switch (this.spec.kind) {
       case 'project':
-        return this.primary?.title ?? t('common.project')
       case 'subtree':
-        return this.primary ? t('scope.subtreeLabel', { title: this.primary.title }) : t('common.project')
+        return this.primary?.title ?? t('common.project')
       case 'folder':
         return this.spec.path.slice(this.spec.path.lastIndexOf('/') + 1) || t('scope.vault')
       case 'picked':
@@ -250,7 +236,7 @@ export class ProjectScope {
   }
 
   teamMembers(): string[] {
-    if (!this.isMulti) return this.primary?.teamMembers ?? []
-    return [...new Set(this.projects.flatMap((project) => project.teamMembers))]
+    const projects = this.isMulti ? this.projects : this.primary ? [this.primary] : []
+    return [...new Set(projects.flatMap((project) => [...(project.owners ?? []), ...project.teamMembers]))]
   }
 }

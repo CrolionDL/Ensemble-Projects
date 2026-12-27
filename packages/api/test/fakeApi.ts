@@ -34,7 +34,9 @@ const CONFIG = {
   progressRollup: 'weight' as const,
   defaultTaskWeight: 1,
   progressScale: 10,
-  progressCeiling: 90
+  progressCeiling: 90,
+  progressMode: 'manual' as const,
+  checkEvery: 0
 }
 
 /** An in-memory host for testing the transports: one project, tasks as a flat list. */

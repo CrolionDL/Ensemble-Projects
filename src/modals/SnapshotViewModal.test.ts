@@ -104,7 +104,7 @@ describe('a saved week', () => {
   })
 
   it('shows the figures against the week before, late milestones and the note', () => {
-    expect(texts('.pm-week-figure-note')).toEqual(['较上次 +6', '计划基线 v1', '较上次 −3', '晚 3 天'])
+    expect(texts('.pm-week-figure-note')).toEqual(['较上次 +6%', '计划基线 v1', '较上次 −3%', '晚 3 天'])
     expect(texts('.pm-week-stone-late')).toEqual(['晚 2 天'])
     expect(texts('.pm-week-note')).toEqual(['Short of people'])
   })

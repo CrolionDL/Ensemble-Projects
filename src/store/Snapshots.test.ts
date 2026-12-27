@@ -9,9 +9,10 @@ import {
   hydrateSnapshot,
   makeTask,
   weekOf,
-  weeksUpTo
+  weeksUpTo,
+  deviationText
 } from '@dotpm/core'
-import { signedPoints, weeklyReadings } from '../views/heatReadings'
+import { weeklyReadings } from '../views/heatReadings'
 import { setBaseline } from './Baselines'
 import { ProjectStore } from './ProjectStore'
 import { saveSnapshots, snapshotRoot, takeSnapshot } from './Snapshots'
@@ -43,7 +44,7 @@ describe('weekly snapshots', () => {
   const readings = (of: Project) =>
     [...weeklyReadings(index.snapshotsOf(ref(of)), of.id)].map(([week, { project: entry }]) => [
       week,
-      entry.deviation === null ? null : signedPoints(entry.deviation, entry),
+      entry.deviation === null ? null : deviationText(entry.deviation, entry),
       entry.state
     ])
 
@@ -68,13 +69,13 @@ describe('weekly snapshots', () => {
     const [saved] = await save(root, JAN(4))
     const before = vault.contentAt(saved.path)
     expect(saved.path).toBe('Projects/Root/_snapshots/Root 2026-01-04.md')
-    expect(readings(p)).toEqual([['2025-12-29', '−8', 'attention']])
+    expect(readings(p)).toEqual([['2025-12-29', '−8%', 'attention']])
 
     settings.delayedLag = 6
     settings.progressRollup = 'average'
     await store.updateTask(p, 'a', { progress: 90, due: JAN(30) })
     await setBaseline({ ...app(), store }, root.filePath, { date: JAN(5), reason: 'later' })
-    expect(readings(p)).toEqual([['2025-12-29', '−8', 'attention']])
+    expect(readings(p)).toEqual([['2025-12-29', '−8%', 'attention']])
     expect(vault.contentAt(saved.path)).toBe(before)
     index.build()
     expect(index.snapshotsOf(ref(p))[0]).toMatchObject({
@@ -96,7 +97,7 @@ describe('weekly snapshots', () => {
       'Projects/P/_snapshots/P 2026-01-05.md',
       'Projects/P/_snapshots/P 2026-01-05 2.md'
     ])
-    expect(readings(p)).toEqual([['2026-01-05', '+10', 'on-track']])
+    expect(readings(p)).toEqual([['2026-01-05', '+10%', 'on-track']])
   })
 
   it('follows a renamed project and reads its tables without the plugin', async () => {

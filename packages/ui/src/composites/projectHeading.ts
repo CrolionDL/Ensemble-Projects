@@ -48,7 +48,7 @@ export function renderHeadingName(
   container: HTMLElement,
   { group, count }: ProjectHeading,
   onOpen?: (event: MouseEvent) => unknown
-): void {
+): HTMLElement {
   container.createSpan('pm-project-heading-swatch').setCssStyles({ backgroundColor: group.color })
   const nameEl = container.createDiv('pm-project-heading-name')
   const titleEl = nameEl.createSpan({ text: group.title, cls: 'pm-project-heading-title' })
@@ -61,4 +61,5 @@ export function renderHeadingName(
     })
   }
   nameEl.createSpan({ text: tn('header.taskCount', count), cls: 'pm-project-heading-count' })
+  return nameEl
 }

@@ -142,3 +142,69 @@ button.pm-attention-row:focus-visible {
   flex-shrink: 0;
   color: var(--text-faint);
 }
+
+/* The bell in every page's header: quiet, with something to say, and with something late. */
+button.pm-bell {
+  position: relative;
+  margin-right: 8px;
+  overflow: visible;
+}
+.pm-bell-icon {
+  display: inline-flex;
+}
+button.pm-bell--some {
+  color: var(--text-accent);
+}
+button.pm-bell--late {
+  color: var(--text-error);
+}
+.pm-bell-count {
+  position: absolute;
+  top: -3px;
+  left: 55%;
+  min-width: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 99px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+.pm-bell--late .pm-bell-count {
+  background: var(--color-red);
+}
+.pm-bell-count:empty,
+button.pm-bell--off {
+  display: none;
+}
+.pm-reminders {
+  max-height: min(460px, 60vh);
+  padding: 4px 14px 8px;
+  overflow-y: auto;
+}
+.pm-reminders-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+.pm-reminders-count {
+  font-variant-numeric: tabular-nums;
+}
+.pm-reminders-count.is-late {
+  color: var(--text-error);
+}
+.pm-reminders-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+}

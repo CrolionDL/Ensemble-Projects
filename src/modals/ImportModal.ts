@@ -11,6 +11,7 @@ import {
   t,
   tn
 } from '@dotpm/core'
+import { dressSelect } from '@dotpm/ui'
 import {
   ensurePaletteEntries,
   getTaskNotesApi,
@@ -172,6 +173,7 @@ export class ImportModal extends Modal {
       if (s.id === this.defaultStatus) option.selected = true
     })
 
+    dressSelect(statusSelect)
     statusSelect.addEventListener('change', (e) => {
       this.defaultStatus = (e.target as HTMLSelectElement).value
     })
@@ -187,6 +189,7 @@ export class ImportModal extends Modal {
       if (p.id === this.defaultPriority) option.selected = true
     })
 
+    dressSelect(prioritySelect)
     prioritySelect.addEventListener('change', (e) => {
       this.defaultPriority = (e.target as HTMLSelectElement).value
     })

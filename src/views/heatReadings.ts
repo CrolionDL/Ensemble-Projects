@@ -1,5 +1,5 @@
 import type { SnapshotRef } from '#store'
-import { type SnapshotProject, pointsText, weekOf } from '@dotpm/core'
+import { type SnapshotProject, weekOf } from '@dotpm/core'
 
 export interface Reading {
   snapshot: SnapshotRef
@@ -14,11 +14,4 @@ export function weeklyReadings(snapshots: SnapshotRef[], projectId: string): Map
     if (project) weeks.set(weekOf(snapshot.date), { snapshot, project })
   }
   return weeks
-}
-
-/** "−10.6", "+3" or "0". */
-export function signedPoints(deviation: number, project: SnapshotProject): string {
-  const points = pointsText(deviation, project)
-  if (points === '0') return points
-  return `${deviation < 0 ? '−' : '+'}${points}`
 }

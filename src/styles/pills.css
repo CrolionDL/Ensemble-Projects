@@ -14,7 +14,6 @@
 .pm-chip-btn-label,
 .pm-chip-btn-detail,
 .pm-split-btn-label,
-.pm-filter-chip-field > span:not(.pm-filter-chip-icon),
 .pm-vh-count,
 .pm-update-count {
   padding-top: 0.035em;
@@ -27,9 +26,7 @@
 .pm-crumb-badge,
 .pm-kanban-col-count,
 .pm-timeline-key,
-.pm-note-suggest-type,
-button.pm-filter-chip-op,
-button.pm-filter-chip-value {
+.pm-note-suggest-type {
   display: inline-block;
   align-content: center;
   text-align: center;

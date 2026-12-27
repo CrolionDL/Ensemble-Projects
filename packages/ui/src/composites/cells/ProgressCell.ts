@@ -1,3 +1,4 @@
+import { setIcon, setTooltip } from '#platform'
 import { Popover } from '#primitives/Popover'
 import { ProgressBar } from '#primitives/ProgressBar'
 import { renderOptionRow } from '../properties/optionList'
@@ -10,6 +11,8 @@ export interface ProgressCellProps {
   choices?: number[]
   /** Why the value can't be set here. Leaves the cell read-only. */
   fixedReason?: string
+  /** An icon after the number, for a value that comes from somewhere worth knowing. */
+  mark?: string
   onSave: (value: number) => Promise<void>
 }
 
@@ -19,8 +22,11 @@ export class ProgressCell {
   constructor(parentRow: HTMLElement, props: ProgressCellProps) {
     this.el = parentRow.createEl('td', { cls: 'pm-table-cell pm-table-cell-progress' })
     const bar = new ProgressBar(this.el).setValue(props.value).setColor(props.color).setShowLabel(true)
+    // Kept empty too, so that the bars stay the same length down the column.
+    const mark = bar.el.createSpan('pm-progress-mark')
+    if (props.mark) setIcon(mark, props.mark)
     if (props.fixedReason) {
-      bar.el.title = props.fixedReason
+      setTooltip(bar.el, props.fixedReason)
       return
     }
     let pop: Popover | null = null

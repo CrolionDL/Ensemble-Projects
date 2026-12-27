@@ -28,7 +28,7 @@ body:
     id: obsidian-version
     attributes:
       label: Obsidian version and platform
-      placeholder: 1.13.2, Windows / macOS / Linux / iOS / Android
+      placeholder: 1.13.2, Windows / macOS / Linux
     validations:
       required: true
   - type: textarea

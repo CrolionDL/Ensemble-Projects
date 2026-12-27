@@ -4,6 +4,8 @@ export interface MetricStat {
   sub?: string
   /** Rendered beside the value: a progress bar, a chip, whatever the caller composes. */
   extra?: (parent: HTMLElement) => void
+  /** Rendered after the note under the value: links to what it speaks of. */
+  links?: { text: string; onClick: () => void }[]
   alert?: boolean
 }
 
@@ -17,7 +19,11 @@ export function renderMetricStrip(parent: HTMLElement, stats: MetricStat[]): HTM
     if (stat.alert) value.addClass('pm-metric-value--alert')
     if (stat.value) value.createSpan({ text: stat.value })
     stat.extra?.(value)
-    if (stat.sub) cell.createDiv({ cls: 'pm-metric-sub', text: stat.sub })
+    if (!stat.sub && !stat.links?.length) continue
+    const sub = cell.createDiv({ cls: 'pm-metric-sub', text: stat.sub ?? '' })
+    for (const link of stat.links ?? []) {
+      sub.createEl('button', { cls: 'pm-plan-link', text: link.text }).addEventListener('click', link.onClick)
+    }
   }
   return strip
 }

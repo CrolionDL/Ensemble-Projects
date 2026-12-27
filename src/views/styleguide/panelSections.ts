@@ -12,7 +12,7 @@ import {
 } from '@dotpm/core'
 import {
   type FilterSetup,
-  type SwitcherProject,
+  type AdderProject,
   type TuneItem,
   Stepper,
   boardColumns,
@@ -24,7 +24,7 @@ import {
   renderNonWorkingDaysPanel,
   renderProjectFieldsPanel,
   renderProjectFilterPanel,
-  renderProjectSwitcherPanel,
+  renderProjectAdderPanel,
   renderSavedViewsPanel,
   renderSortPanel,
   renderTunePanel,
@@ -163,44 +163,31 @@ export function renderPanelSections({ section, row }: GalleryLayout): void {
   renderSavedViewsPanel(frame(savedRow, 300), { ...savedProps, activeId: 'v1', changes: ['filter', 'sort'] }, noop)
   renderSavedViewsPanel(frame(savedRow, 300), { ...savedProps, activeId: 'v2', changes: [] }, noop)
 
-  const switcher = section('Project switcher panel', 'panel-switcher')
-  const switcherProjects: SwitcherProject[] = [
-    { path: 'acme', title: 'Acme', folder: 'Clients', taskCount: 12 },
-    {
-      path: 'web',
-      title: 'Website redesign',
-      icon: 'globe',
-      color: '#5b8def',
-      parent: 'acme',
-      folder: 'Clients',
-      taskCount: 318
-    },
-    { path: 'checkout', title: 'Checkout', parent: 'acme', folder: 'Clients', taskCount: 86 },
-    { path: 'help', title: 'Help center', parent: 'web', folder: 'Clients', taskCount: 20 },
-    { path: 'app', title: 'Mobile app', icon: 'smartphone', color: '#6bb38f', folder: 'Internal', taskCount: 42 }
+  const adder = section('Add projects panel', 'panel-adder')
+  const adderProjects: AdderProject[] = [
+    { path: 'acme', title: 'Acme', section: 'Same main project', taskCount: 12 },
+    { path: 'checkout', title: 'Checkout', parent: 'acme', section: 'Same main project', taskCount: 86 },
+    { path: 'help', title: 'Help center', parent: 'acme', section: 'Same main project', taskCount: 20, fixed: true },
+    { path: 'app', title: 'Mobile app', icon: 'smartphone', section: 'Other projects', taskCount: 42 }
   ]
-  const switcherProps = {
-    projects: switcherProjects,
-    presets: [
-      { label: 'Only Website redesign', active: true, onPick: noop },
-      { label: 'With sub-projects', active: false, onPick: noop },
-      { label: 'Folder: Clients', active: false, onPick: noop },
-      { label: 'All projects', active: false, onPick: noop }
-    ],
-    onPick: noop,
-    onShow: noop
-  }
-  renderProjectSwitcherPanel(
-    frame(row(switcher, 'one project in view, its branch open and the parent mixed'), 320),
-    { ...switcherProps, selected: ['web'], current: 'web' },
+  renderProjectAdderPanel(
+    frame(row(adder, 'beside one project'), 320),
+    {
+      projects: adderProjects,
+      onChange: noop,
+      selected: ['checkout'],
+      current: 'help',
+      subProjects: { on: true, onChange: noop }
+    },
     noop
   )
-  renderProjectSwitcherPanel(
-    frame(row(switcher, 'a hand-picked selection across folders'), 320),
+  renderProjectAdderPanel(
+    frame(row(adder, 'out of all projects, with an older set'), 320),
     {
-      ...switcherProps,
-      presets: switcherProps.presets.map((preset) => ({ ...preset, active: false })),
-      selected: ['web', 'checkout', 'app']
+      projects: adderProjects,
+      onChange: noop,
+      selected: [],
+      presets: [{ label: 'Clients', active: false, onPick: noop }]
     },
     noop
   )
@@ -259,11 +246,10 @@ export function renderPanelSections({ section, row }: GalleryLayout): void {
 
   const days = section('Non-working days panel', 'panel-days')
   const hidden: NonWorkingDays = { weekends: true }
-  renderNonWorkingDaysPanel(frame(row(days, 'weekends hidden, two holidays'), 280), {
+  renderNonWorkingDaysPanel(frame(row(days, 'weekends hidden'), 280), {
     days: hidden,
-    holidays: ['2030-12-25', '2030-12-26'],
     onChange: noop,
-    onHolidaysChange: noop
+    onCalendar: noop
   })
 
   const projects = section('Project list filter panel', 'panel-project-filter')
@@ -279,12 +265,12 @@ export function renderPanelSections({ section, row }: GalleryLayout): void {
   })
 
   const projectFields = section('Project list fields panel', 'panel-project-fields')
-  const projectFieldsRow = row(projectFields, 'every column / due first, members hidden')
+  const projectFieldsRow = row(projectFields, 'a few columns / due first, members hidden')
   renderProjectFieldsPanel(frame(projectFieldsRow, 260), {
-    shown: ['progress', 'tasks', 'members', 'due'],
+    shown: ['tasks', 'actual', 'members', 'due'],
     onChange: noop
   })
-  renderProjectFieldsPanel(frame(projectFieldsRow, 260), { shown: ['due', 'progress', 'tasks'], onChange: noop })
+  renderProjectFieldsPanel(frame(projectFieldsRow, 260), { shown: ['due', 'actual', 'tasks'], onChange: noop })
 
   if (activeDocument.activeElement?.instanceOf(HTMLElement)) activeDocument.activeElement.blur()
 }

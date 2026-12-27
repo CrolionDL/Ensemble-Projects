@@ -13,6 +13,7 @@ import type {
 export interface ViewState {
   filter: FilterState
   sort: SortRule[]
+  ganttSort?: SortRule[]
   group: GroupState
   fields: ViewFields
   mode: ViewMode
@@ -42,7 +43,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export function viewDifferences(view: SavedView, state: ViewState): ViewPart[] {
   const parts: ViewPart[] = []
   if (!sameValue(view.filter, state.filter)) parts.push('filter')
-  if (!sameValue(view.sort, state.sort)) parts.push('sort')
+  if (!sameValue(view.sort, state.sort) || !sameValue(view.ganttSort ?? [], state.ganttSort ?? [])) parts.push('sort')
   if (view.group && !sameValue(view.group, state.group)) parts.push('group')
   if (view.fields && !sameValue(view.fields, state.fields)) parts.push('fields')
   if (view.viewMode && view.viewMode !== state.mode) parts.push('mode')

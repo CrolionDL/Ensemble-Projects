@@ -1,5 +1,6 @@
 import { type CustomFieldDef, CUSTOM_FIELD_TYPES, makeId, t } from '@dotpm/core'
 import { IconButton } from './primitives/IconButton'
+import { dressSelect } from './primitives/selectBox'
 import { renderAddButton } from './composites/addButton'
 
 export function customFieldTypeLabels(): Record<CustomFieldDef['type'], string> {
@@ -75,6 +76,7 @@ export function renderCustomFieldFields(
     const el = type.createEl('option', { value: id, text: customFieldTypeLabels()[id] })
     if (id === field.type) el.selected = true
   }
+  dressSelect(type)
   type.addEventListener('change', () => {
     field.type = type.value as CustomFieldDef['type']
     onChanged()

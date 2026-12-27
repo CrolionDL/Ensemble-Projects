@@ -9,7 +9,7 @@ import {
   thresholdsText,
   tn
 } from '@dotpm/core'
-import { type Report, type ReportProject, type ReportTask, STATE_COLORS } from './reportData'
+import { type Report, type ReportChange, type ReportProject, type ReportTask, STATE_COLORS } from './reportData'
 
 const escape = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -52,6 +52,9 @@ const percent = (value: number | null): string => (value === null ? '—' : esca
 const deviation = (project: ReportProject): string =>
   project.deviation === null ? '—' : escape(deviationText(project.deviation, project))
 
+const points = (value: number | null): string =>
+  value === null ? '—' : value === 0 ? '0' : `${value > 0 ? '+' : '−'}${Math.abs(value)}%`
+
 const day = (date: string): string => escape(formatDateLong(date) || '—')
 
 function table(head: string[], rows: string[][]): string {
@@ -67,6 +70,7 @@ const list = (items: string[]): string =>
 
 function comparison(report: Report): string {
   const { projects } = report
+  const compared = projects.some((project) => project.points !== null)
   if (projects.length < 2) return ''
   const rows = projects.map((project) => {
     const bar = `<span class="bar"><i style="width:${Math.min(Math.max(project.actual ?? 0, 0), 100)}%"></i></span>`
@@ -75,6 +79,7 @@ function comparison(report: Report): string {
     return [
       name,
       `${bar}${percent(project.actual)}`,
+      ...(compared ? [points(project.points)] : []),
       project.deviation === null ? '—' : percent(project.expected),
       deviation(project),
       state(project.state),
@@ -84,6 +89,7 @@ function comparison(report: Report): string {
   const head = [
     t('common.project'),
     t('plan.actual'),
+    ...(compared ? [t('report.sinceLast')] : []),
     t('plan.expected'),
     t('plan.deviation'),
     t('plan.state'),
@@ -106,6 +112,23 @@ function tasks(entries: ReportTask[], dateLabel: string, projects: boolean): str
   return table(
     head,
     entries.map((entry) => [escape(entry.title), ...(projects ? [escape(entry.project)] : []), day(entry.date)])
+  )
+}
+
+function changed(entries: ReportChange[], projects: boolean): string {
+  if (!entries.length) return ''
+  const head = [t('plan.task'), ...(projects ? [t('common.project')] : []), t('report.change')]
+  return table(
+    head,
+    entries.map(({ kind, title, project, from, date }) => [
+      escape(title),
+      ...(projects ? [escape(project)] : []),
+      escape(
+        kind === 'late'
+          ? t('report.nowLate', { date: formatDateLong(date) })
+          : t('report.nowMoved', { from: formatDateLong(from), to: formatDateLong(date) })
+      )
+    ])
   )
 }
 
@@ -161,11 +184,13 @@ export function renderReportHtml(report: Report): string {
 <p class="sub">${escape(range)}</p>
 <h2>${escape(t('report.conclusion'))}</h2>
 ${report.conclusion.map((line) => `<p>${escape(line)}</p>`).join('\n')}
-<dl class="figures">${figures.map(([label, value]) => `<div><dt>${escape(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>
+<dl class="figures">${figures.map(([label, value]) => `<div><dt>${escape(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>${
+    overall.byDate ? `\n<p class="sub">${escape(tn('progress.byDateCount', overall.byDate))}</p>` : ''
+  }
 ${section(t('report.projects'), comparison(report))}${section(
     t('report.milestones'),
     milestones.length ? table(milestoneHead, milestones) : ''
-  )}${section(t('report.done'), tasks(report.done, t('report.finishedOn'), several))}${section(
+  )}${section(t('report.changes'), changed(report.changes, several))}${section(t('report.done'), tasks(report.done, t('report.finishedOn'), several))}${section(
     t('report.ahead', { date: formatDateLong(report.next) }),
     tasks(report.ahead, t('report.dueOn'), several)
   )}${section(t('report.risks'), list(report.risks))}${section(t('report.needs'), list(report.needs))}</body>

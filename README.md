@@ -2,58 +2,71 @@
 
 Every project, in concert.
 
-Ensemble Projects 是一个 Obsidian 插件，用普通 Markdown 笔记管理一个总项目和它的多个子项目，适合由一个人汇总多个子项目进展的总项目经理。
+Ensemble Projects is an Obsidian plugin for running one overall project made up of several sub-projects, all kept as plain Markdown notes. It is made for the person who has to know how every part is doing, whether the whole is on plan, and what to report each week.
 
-> 当前版本 0.1.1。插件会改写项目和任务笔记，第一次使用请先在测试库中试用，并备份重要笔记。只针对桌面端设计。
+> The plugin writes to your project and task notes. Try it in a test vault first and back up notes that matter. It is designed for the desktop app only.
 
-## 功能
+[Install](#install) | [Getting started](#getting-started) | [Documentation](#documentation) | [Changelog](CHANGELOG.md)
 
-- **整体进展**：首页和项目概览显示实际进度、应完成进度、偏差和状态（正常、关注、延期），并说明原因。
-- **基线**：保存计划定稿时的日期，之后改期不会掩盖延误。重定基线要填写原因，旧版保留。
-- **加权进度**：按权重、工期或平均汇总。子项目占比在父项目的占比条上拖动设置。
-- **每周更新**：在一页里修改所有子项目的进度、状态和日期，保存前列出改动。
-- **每周快照和热力图**：确认后保存当周进展，之后调整阈值或权重不影响历史；首页按周显示各项目的偏差。
-- **对外报告**：导出 PDF 或单文件 HTML。只列出标记为“可对外”的任务和里程碑，不含描述和备注。
-- **规则继承**：进度规则、状态阈值等可以按全局、项目、任务逐级设置。
-- **时间线、表格和看板**：按项目分组折叠，支持子任务、拖动连线建立依赖、自动排期、里程碑和自定义字段。
+## Features
 
-基线、快照和报告都存在项目文件夹里（`_baselines`、`_snapshots`、`_reports`），停用插件后仍可阅读。
+**Know where things stand**
 
-界面提供简体中文和英文；其他语言沿用 dotpm 的翻译，新增内容显示为英文。
+- An overview of actual and expected progress, deviation and state (on track, at risk, delayed) for every project, with the reason.
+- Baselines keep the dates a plan was agreed on, so rescheduling never hides a delay. Setting a new one takes a reason, and earlier ones stay.
+- Progress adds up by weight, by duration or as a plain average. Share a parent's progress out between its sub-projects by dragging on a bar.
+- Progress is kept by hand or follows the dates, for each task, project or everywhere.
 
-## 安装
+**Plan and work in the view that fits**
 
-需要 Obsidian 1.13.0 或更高版本。
+- Table, timeline, board, calendar and four quadrants, as tabs beside the project's name.
+- Subtasks, milestones, custom fields, and dependencies drawn by dragging from one bar to another, with optional automatic scheduling.
+- Bring other projects into a view, then filter, sort and group them together.
+- Hand a task down to sub-projects and see how far they are together.
+- A work calendar with the public holidays of mainland China for 2025 to 2027, which you can change day by day, and the working days left until a due date.
 
-### 用 BRAT 安装
+**Review and report each week**
 
-1. 在 Obsidian 的社区插件中安装并启用 [BRAT](https://github.com/TfTHacker/obsidian42-brat)。
-2. 在 BRAT 中添加插件，仓库填写 `CrolionDL/Ensemble-Projects`。
-3. 在“第三方插件”中启用 Ensemble Projects。
+- One page to update progress, status and dates across all sub-projects, with a list of the changes before they are saved.
+- Weekly snapshots, and a heatmap of the deviation by week. Changing the rules later leaves past weeks as they were.
+- Reports as PDF or a single HTML file that write their own summary. Only tasks and milestones marked "Open to others" are named; descriptions and notes never go in.
+- A bell gathers the tasks that are late, due soon or to be checked.
 
-### 手动安装
+Baselines, snapshots and reports are kept in the project's folder (`_baselines`, `_snapshots`, `_reports`). Baselines and snapshots are Markdown notes that stay readable without the plugin.
 
-从 [Releases](https://github.com/CrolionDL/Ensemble-Projects/releases) 下载 `main.js`、`manifest.json` 和 `styles.css`，放到库的 `.obsidian/plugins/ensemble-projects/` 文件夹，再启用插件。
+The interface is available in English and Simplified Chinese. Other languages come from dotpm, with newer text in English.
 
-## 注意
+## Install
 
-不要与 dotpm 同时启用。两者识别同一种任务笔记（`pm-project`、`pm-task`），样式也会互相影响。
+Needs Obsidian 1.13.0 or newer.
 
-## 开发
+**With BRAT**
 
-需要 Node 24 和 pnpm 11。
+1. Install and enable [BRAT](https://github.com/TfTHacker/obsidian42-brat) from Obsidian's community plugins.
+2. In BRAT, choose **Add beta plugin** and enter `CrolionDL/Ensemble-Projects`.
+3. Enable Ensemble Projects under **Settings > Community plugins**.
 
-```sh
-pnpm install
-VAULT_PATH="/path/to/test/vault" pnpm dev
-```
+**By hand**
 
-第一次需要把 `manifest.json` 复制到测试库的 `.obsidian/plugins/ensemble-projects/`。
+Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/CrolionDL/Ensemble-Projects/releases/latest) into `<vault>/.obsidian/plugins/ensemble-projects/`, reload Obsidian and enable the plugin.
 
-`DEMO_VAULT="/path/to/test/vault" pnpm demo` 会写入一套虚构的示例项目，不会覆盖已有笔记。
+Do not enable it together with dotpm. Both use the same kind of notes (`pm-project`, `pm-task`), and their styles affect each other.
 
-提交前运行 `pnpm check` 和 `pnpm test`。更多说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+## Getting started
 
-## 来源与许可
+1. Create the overall project, then its sub-projects with the overall project as their parent.
+2. Add tasks and milestones with start and due dates.
+3. Once the plan is agreed on, set a baseline from the project's overview.
+4. Each week, update progress on the weekly update page, save a snapshot and export a report.
 
-本项目基于 [dotpm](https://github.com/dotpm/obsidian-pm) 的提交 `67a64d7` 修改而来，采用 MIT 许可，保留原作者的版权声明，见 [LICENSE](LICENSE)。本项目与 dotpm 官方无关。原版说明见 [docs/dotpm-README.md](docs/dotpm-README.md)。
+## Documentation
+
+- [Local API and MCP](docs/api.md): let other programs on the same computer read and write projects. Off by default.
+- [Using with TaskNotes](docs/tasknotes.md)
+- [Contributing](CONTRIBUTING.md): setup, layout of the code and pull requests
+
+## Credits and license
+
+Ensemble Projects is based on [dotpm](https://github.com/dotpm/obsidian-pm) at commit `67a64d7` and is not affiliated with it. The original [README](docs/upstream/README.md) and [changelog](docs/upstream/CHANGELOG.md) are kept for reference.
+
+[MIT](LICENSE), with the original author's copyright notice.

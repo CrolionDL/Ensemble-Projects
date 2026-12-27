@@ -11,8 +11,8 @@ describe('openAddTask', () => {
   afterEach(() => opened.mockClear())
 
   const projects = [makeProject('Parent', 'Parent.md'), makeProject('Child', 'Child.md')]
-  const scope = { projects, primary: projects[0], isMulti: true } as unknown as ProjectScope
-  const open = (lastTaskProject: string | null): string | undefined => {
+  const open = (lastTaskProject: string | null, kind = 'vault'): string | undefined => {
+    const scope = { spec: { kind }, projects, primary: projects[0], isMulti: true } as unknown as ProjectScope
     openAddTask({ lastTaskProject } as unknown as PMPlugin, scope, { onSave: () => {} })
     return opened.mock.calls[0]?.[1].title
   }
@@ -24,6 +24,10 @@ describe('openAddTask', () => {
 
   it('starts on the project the last task went to', () => {
     expect(open('Child.md')).toBe('Child')
+  })
+
+  it('starts on the project the page is about, whatever is shown beside it', () => {
+    expect(open('Child.md', 'project')).toBe('Parent')
   })
 
   it('leaves out a last project that is not in view', () => {

@@ -11,6 +11,8 @@ export interface RefWriter {
   task(task: Task): string | null
   /** Null when no note in the vault holds that task id. */
   dependency(taskId: string): string | null
+  /** The same by its full path: a task handed down has its source's name, and a short link would find itself. */
+  source(taskId: string): string | null
 }
 
 export const PROJECT_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
@@ -24,8 +26,11 @@ export const PROJECT_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'taskIds',
   'parent',
   'archived',
+  'start',
+  'due',
   'customFields',
   'teamMembers',
+  'owners',
   'savedViews',
   'createdAt',
   'updatedAt',
@@ -59,9 +64,13 @@ export const TASK_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'progressWeight',
   'progressScale',
   'progressCeiling',
+  'progressMode',
+  'checkEvery',
+  'checkedOn',
   ...STATE_THRESHOLDS,
   'keyMilestone',
   'external',
+  'distributedFrom',
   'customFields',
   // Written by older versions; owned so a save drops it.
   'collapsed'
@@ -98,11 +107,14 @@ function serializeProjectConfig(config: ProjectConfig | undefined): Record<strin
   if (config.autoArchiveDays !== undefined) out.autoArchiveDays = config.autoArchiveDays
   if (config.showSubtreeConnections !== undefined) out.showSubtreeConnections = config.showSubtreeConnections
   if (config.lineBorders) out.lineBorders = config.lineBorders
+  if (config.taskLayout) out.taskLayout = config.taskLayout
   if (config.progressShares) out.progressShares = config.progressShares
   if (config.progressRollup) out.progressRollup = config.progressRollup
   if (config.defaultTaskWeight !== undefined) out.defaultTaskWeight = config.defaultTaskWeight
   if (config.progressScale !== undefined) out.progressScale = config.progressScale
   if (config.progressCeiling !== undefined) out.progressCeiling = config.progressCeiling
+  if (config.progressMode) out.progressMode = config.progressMode
+  if (config.checkEvery !== undefined) out.checkEvery = config.checkEvery
   Object.assign(out, pickThresholds(config))
   return Object.keys(out).length ? out : null
 }
@@ -131,8 +143,11 @@ export function serializeProject(
     taskIds,
     ...(project.parentPath ? { parent: `[[${project.parentPath.replace(/\.md$/, '')}]]` } : {}),
     ...(project.archived ? { archived: true } : {}),
+    ...(project.start ? { start: project.start } : {}),
+    ...(project.due ? { due: project.due } : {}),
     customFields: project.customFields,
     teamMembers: project.teamMembers,
+    ...(project.owners?.length ? { owners: project.owners } : {}),
     savedViews: project.savedViews.length ? project.savedViews : [],
     createdAt: project.createdAt,
     updatedAt: project.updatedAt
@@ -197,9 +212,13 @@ export function buildTaskFrontmatter(
   if (task.progressWeight !== undefined) fm.progressWeight = task.progressWeight
   if (task.progressScale !== undefined) fm.progressScale = task.progressScale
   if (task.progressCeiling !== undefined) fm.progressCeiling = task.progressCeiling
+  if (task.progressMode) fm.progressMode = task.progressMode
+  if (task.checkEvery !== undefined) fm.checkEvery = task.checkEvery
+  if (task.checkedOn) fm.checkedOn = task.checkedOn
   Object.assign(fm, pickThresholds(task))
   if (task.keyMilestone) fm.keyMilestone = true
   if (task.external) fm.external = true
+  if (task.distributedFrom) fm.distributedFrom = refs.source(task.distributedFrom) ?? task.distributedFrom
   if (Object.keys(task.customFields).length) fm.customFields = task.customFields
   return fm
 }

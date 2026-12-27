@@ -1,10 +1,12 @@
-import { parsePlainDate } from '../dates'
+import { parsePlainDate, today } from '../dates'
 import {
+  type ProgressMode,
   type ProgressRules,
   type ProgressScale,
   type StatusCategory,
   type StatusConfig,
   type TaskType,
+  PROGRESS_MODES,
   PROGRESS_ROLLUPS
 } from '../types'
 
@@ -20,12 +22,23 @@ export interface ProgressTask {
   progressWeight?: number
   progressScale?: ProgressScale
   progressCeiling?: number
+  progressMode?: ProgressMode
+  checkEvery?: number
+  checkedOn?: string
   subtasks: ProgressTask[]
 }
 
 export interface ProgressContext extends ProgressRules {
   statuses: StatusConfig[]
+  /**
+   * How far the tasks handed down to sub-projects are together. Null for a task that has none.
+   * Their projects count that work, so the task they came from is left out of its own project's.
+   */
+  copiesProgress?: (taskId: string) => number | null
 }
+
+const isHandedDown = (task: ProgressTask, ctx: ProgressContext): boolean =>
+  (ctx.copiesProgress?.(task.id) ?? null) !== null
 
 /**
  * The category a status counts as. `complete` stays the authority, since the rest of the
@@ -77,6 +90,7 @@ export function weightedAverage(items: Weighted[]): number | null {
 
 /** A milestone marks a date rather than work, so it only counts once given a weight of its own. */
 function taskWeight(task: ProgressTask, ctx: ProgressContext): number {
+  if (isHandedDown(task, ctx)) return 0
   const own = task.progressWeight
   if (own === 0 || (task.type === 'milestone' && own === undefined)) return 0
   if (ctx.progressRollup === 'average') return 1
@@ -121,24 +135,80 @@ export function milestonesProgress<T extends ProgressTask>(
   valueOf: (task: T) => number = (task) => taskProgress(task, ctx)
 ): number | null {
   const milestones = countedTasks(tasks, ctx).filter(
-    (task) => task.type === 'milestone' && task.progressWeight === undefined
+    (task) => task.type === 'milestone' && task.progressWeight === undefined && !isHandedDown(task, ctx)
   )
   return weightedAverage(milestones.map((task) => ({ value: valueOf(task), weight: 1 })))
 }
 
-export type ProgressSource = 'done' | 'subtasks' | 'own'
+/**
+ * Percent of the days gone by the end of `asOf`, growing evenly over calendar days with both
+ * ends counted. A missing or later start leaves the finish date as the only day. Null
+ * without a finish date.
+ */
+export function elapsedPercent(start: string, due: string, asOf: string): number | null {
+  const to = parsePlainDate(due)
+  const now = parsePlainDate(asOf)
+  if (!to || !now) return null
+  const span = spanDays(start, due)
+  const left = Math.max(now.until(to, { largestUnit: 'day' }).days, 0)
+  return Math.max(((span - left) * 100) / span, 0)
+}
 
-/** Where a task's progress comes from: its status, its subtasks, or the number typed into it. */
+export function progressModeOf(task: ProgressTask, ctx: ProgressContext): ProgressMode {
+  return task.type === 'milestone' ? 'manual' : (task.progressMode ?? ctx.progressMode)
+}
+
+/** Null for a task kept by hand, and for one without both dates to go by. */
+function progressByDate(task: ProgressTask, ctx: ProgressContext): number | null {
+  if (progressModeOf(task, ctx) !== 'by-date' || !parsePlainDate(task.start)) return null
+  return elapsedPercent(task.start, task.due, today().toString())
+}
+
+export type ProgressSource = 'done' | 'copies' | 'subtasks' | 'by-date' | 'own'
+
+/** Where a task's progress comes from: its status, what it was handed down as, its subtasks, its dates, or the number typed into it. */
 export function progressSource(task: ProgressTask, ctx: ProgressContext): ProgressSource {
   if (categoryOf(task, ctx) === 'done') return 'done'
-  return tasksProgress(task.subtasks, ctx) === null ? 'own' : 'subtasks'
+  if (isHandedDown(task, ctx)) return 'copies'
+  if (tasksProgress(task.subtasks, ctx) !== null) return 'subtasks'
+  return progressByDate(task, ctx) === null ? 'own' : 'by-date'
 }
 
 /** One task's progress, 0-100 unrounded. Only a finished task passes the ceiling. */
 export function taskProgress(task: ProgressTask, ctx: ProgressContext): number {
   if (categoryOf(task, ctx) === 'done') return 100
-  const value = tasksProgress(task.subtasks, ctx) ?? task.progress
+  const value =
+    ctx.copiesProgress?.(task.id) ?? tasksProgress(task.subtasks, ctx) ?? progressByDate(task, ctx) ?? task.progress
   return Math.max(0, Math.min(value, task.progressCeiling ?? ctx.progressCeiling))
+}
+
+/** The tasks behind a total whose progress is reckoned from their dates, at any depth. */
+export function tasksByDate<T extends ProgressTask & { subtasks: T[] }>(tasks: T[], ctx: ProgressContext): T[] {
+  return weighedTasks(tasks, ctx).flatMap(({ task }) => {
+    const source = progressSource(task, ctx)
+    if (source === 'subtasks') return tasksByDate(task.subtasks, ctx)
+    return source === 'by-date' ? [task] : []
+  })
+}
+
+/**
+ * Days since the progress of a task kept by hand was last looked at, once that is as long as
+ * it asks for. Null while nothing is due. Only work under way is asked about: what hasn't
+ * begun or is finished has nothing to look at.
+ */
+export function checkDue(task: ProgressTask, ctx: ProgressContext): number | null {
+  const every = task.checkEvery ?? ctx.checkEvery
+  if (every <= 0 || task.type === 'milestone' || task.archived) return null
+  if (categoryOf(task, ctx) !== 'in-progress' || progressSource(task, ctx) !== 'own') return null
+  // Never looked at: counted from when it began.
+  const since = [task.checkedOn ?? '', task.start]
+    .filter((date) => parsePlainDate(date))
+    .sort()
+    .at(-1)
+  const from = since ? parsePlainDate(since) : null
+  if (!from) return null
+  const days = from.until(today(), { largestUnit: 'day' }).days
+  return days >= every ? days : null
 }
 
 export function shownProgress(task: ProgressTask, ctx: ProgressContext): number {
@@ -165,6 +235,15 @@ export function readWeight(raw: unknown): number | undefined {
 
 export function readCeiling(raw: unknown): number | undefined {
   return typeof raw === 'number' && raw >= 0 && raw <= 100 ? raw : undefined
+}
+
+export function readProgressMode(raw: unknown): ProgressMode | undefined {
+  return PROGRESS_MODES.find((known) => known === raw)
+}
+
+/** Whole days, up to a year. */
+export function readCheckEvery(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 365 ? raw : undefined
 }
 
 export function readScale(raw: unknown): ProgressScale | undefined {
@@ -199,6 +278,10 @@ export function readProgressRules(raw: Record<string, unknown>): Partial<Progres
   if (scale !== undefined) rules.progressScale = scale
   const ceiling = readCeiling(raw.progressCeiling)
   if (ceiling !== undefined) rules.progressCeiling = ceiling
+  const mode = readProgressMode(raw.progressMode)
+  if (mode) rules.progressMode = mode
+  const every = readCheckEvery(raw.checkEvery)
+  if (every !== undefined) rules.checkEvery = every
   return rules
 }
 
@@ -218,6 +301,8 @@ export function resolveProgressRules(
     progressRollup: nearest('progressRollup'),
     defaultTaskWeight: nearest('defaultTaskWeight'),
     progressScale: nearest('progressScale'),
-    progressCeiling: nearest('progressCeiling')
+    progressCeiling: nearest('progressCeiling'),
+    progressMode: nearest('progressMode'),
+    checkEvery: nearest('checkEvery')
   }
 }

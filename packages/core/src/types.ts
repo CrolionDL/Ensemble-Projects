@@ -1,3 +1,6 @@
+import { DEFAULT_TASK_LAYOUT, type TaskLayout } from './store/TaskLayout'
+import type { CalendarColor, CalendarGrid, CalendarScale } from './store/CalendarLayout'
+import type { HolidayRegion } from './store/WorkCalendar'
 import type { ProgressShares } from './store/Shares'
 import { today } from './dates'
 import { t } from './i18n'
@@ -7,7 +10,17 @@ export type TaskStatus = string
 export type TaskPriority = string
 export type GanttGranularity = 'day' | 'week' | 'month' | 'quarter' | 'year'
 export type GanttWeekLabel = 'weekNumber' | 'dateRange' | 'both'
-export type ViewMode = 'table' | 'gantt' | 'kanban'
+export const VIEW_MODES = ['table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
+export type ViewMode = (typeof VIEW_MODES)[number]
+/** The pages of a project, in the order their tabs stand. */
+export const PROJECT_PAGES = ['overview', 'table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
+export type ProjectPage = (typeof PROJECT_PAGES)[number]
+/** The modes whose fields can be chosen, and which an exported page can show. */
+/** The modes that show a choice of fields, in the order of their tabs. */
+export const FIELD_MODES = ['table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
+export type FieldMode = (typeof FIELD_MODES)[number]
+/** The modes an exported page has. */
+export type ExportMode = Exclude<FieldMode, 'calendar' | 'matrix'>
 export const GANTT_GRANULARITIES: GanttGranularity[] = ['day', 'week', 'month', 'quarter', 'year']
 export type LineBorders = 'none' | 'horizontal' | 'vertical' | 'both'
 export type DateBucket = 'overdue' | 'today' | 'this-week' | 'this-month'
@@ -38,7 +51,7 @@ export const CUSTOM_FIELD_TYPES = [
   'url'
 ] as const
 
-export const SORT_KEYS = ['title', 'status', 'priority', 'due', 'assignees', 'progress'] as const
+export const SORT_KEYS = ['title', 'status', 'priority', 'start', 'due', 'assignees', 'progress'] as const
 export type SortKey = (typeof SORT_KEYS)[number]
 
 /** One key of a sort; a view sorts by up to `MAX_SORT_RULES` of them, first rule first. */
@@ -80,6 +93,10 @@ export interface Task {
   progressWeight?: number
   progressScale?: ProgressScale
   progressCeiling?: number
+  progressMode?: ProgressMode
+  checkEvery?: number
+  /** YYYY-MM-DD, when its progress was last changed or found unchanged. Kept only where checks are asked for. */
+  checkedOn?: string
   /** Overrides of the project's thresholds for telling how far behind is too far. Absent inherits. */
   attentionLag?: number
   delayedLag?: number
@@ -89,6 +106,8 @@ export interface Task {
   keyMilestone?: boolean
   /** May be named in reports for people outside the team. Off unless set. */
   external?: boolean
+  /** The task in a project above that this one was handed down from, by id. */
+  distributedFrom?: string
   timeLogs?: TimeLog[]
   customFields: Record<string, unknown>
   createdAt: string
@@ -106,10 +125,15 @@ export interface Project {
   tasks: Task[]
   customFields: CustomFieldDef[]
   teamMembers: string[]
+  /** Who answers for the project. Tasks handed down to it are theirs. */
+  owners?: string[]
   createdAt: string
   updatedAt: string
   filePath: string // resolved vault path
   savedViews: SavedView[]
+  /** Its own first and last day, YYYY-MM-DD. Without one, its tasks say. */
+  start?: string
+  due?: string
   /** The project this one sits under, resolved from its `parent` link. */
   parentPath?: string
   /** Kept out of lists, pickers and sweeps. Sub-projects follow their parent. */
@@ -130,7 +154,10 @@ export type ProjectPatch = Partial<
     | 'icon'
     | 'customFields'
     | 'teamMembers'
+    | 'owners'
     | 'savedViews'
+    | 'start'
+    | 'due'
     | 'config'
     | 'parentPath'
     | 'archived'
@@ -194,7 +221,7 @@ export interface GroupColumns {
  */
 export interface GroupState {
   field: string
-  /** What the table's headings stand for, a field or `none`. Left out, its projects. */
+  /** What the headings in the table and beside the timeline stand for, a field or `none`. Left out, its projects. */
   table?: string
   hideEmpty?: boolean
   columns?: Record<string, GroupColumns>
@@ -206,10 +233,12 @@ export interface FieldList {
   /** Written since tags have a column of their own, so a list without them hides them on purpose. */
   knowsTags?: true
   widths?: Record<string, number>
+  /** Where every field stands, the hidden ones too, where that isn't where `visible` alone would put them. */
+  order?: string[]
 }
 
 /** Per view mode. A mode left out shows its default fields. */
-export type ViewFields = Partial<Record<ViewMode, FieldList>>
+export type ViewFields = Partial<Record<FieldMode, FieldList>>
 
 export const PROJECT_SORT_KEYS = ['title', 'progress', 'due'] as const
 export type ProjectSortKey = (typeof PROJECT_SORT_KEYS)[number]
@@ -230,9 +259,21 @@ export interface ProjectListFilter {
 
 export type ProjectGroupBy = 'none' | 'folder' | 'tag'
 
-/** The project list's columns after the title, in their default order. */
-export const PROJECT_LIST_FIELDS = ['progress', 'tasks', 'members', 'due'] as const
+/** The columns the project list can show after the title, in their usual order. */
+export const PROJECT_LIST_FIELDS = [
+  'tasks',
+  'timeline',
+  'actual',
+  'expected',
+  'deviation',
+  'state',
+  'members',
+  'due'
+] as const
 export type ProjectListField = (typeof PROJECT_LIST_FIELDS)[number]
+
+/** The ones it shows until the reader picks. */
+export const DEFAULT_PROJECT_LIST_FIELDS: readonly ProjectListField[] = PROJECT_LIST_FIELDS.slice(0, 6)
 
 /** What the project list shows. Archived projects follow `PMSettings.showArchivedProjects`. */
 export interface ProjectListState {
@@ -240,8 +281,10 @@ export interface ProjectListState {
   /** Empty keeps the order of the project tree. */
   sort: ProjectSortRule[]
   group: ProjectGroupBy
-  /** The columns shown after the title, in order. Left out while every column shows in the default order. */
+  /** The columns shown after the title, in order. Left out while the default ones show. */
   fields?: ProjectListField[]
+  /** Where every column stands, the hidden ones too, once they were arranged by hand. */
+  fieldOrder?: ProjectListField[]
   activeViewId: string | null
 }
 
@@ -257,7 +300,7 @@ export interface ProjectListView {
   isDefault?: boolean
 }
 
-/** Days a timeline leaves out of its axis. Holidays are the dates in `PMSettings.holidays`. */
+/** Days a timeline leaves out of its axis. Holidays are the days off of the work calendar. */
 export interface NonWorkingDays {
   weekends?: boolean
   holidays?: boolean
@@ -269,6 +312,8 @@ export interface SavedView {
   filter: FilterState
   /** Empty keeps the order the tasks are stored in. */
   sort: SortRule[]
+  /** The timeline's own sort. Left out, it keeps the stored order. */
+  ganttSort?: SortRule[]
   group?: GroupState
   fields?: ViewFields
   viewMode?: ViewMode
@@ -286,6 +331,7 @@ export interface PerProjectFilter {
   filter: FilterState
   activeSavedViewId: string | null
   sort: SortRule[]
+  ganttSort?: SortRule[]
   group: GroupState
   fields: ViewFields
   ganttGranularity: GanttGranularity
@@ -298,6 +344,10 @@ export type StatusCategory = (typeof STATUS_CATEGORIES)[number]
 export const PROGRESS_ROLLUPS = ['weight', 'duration', 'average'] as const
 export type ProgressRollup = (typeof PROGRESS_ROLLUPS)[number]
 
+/** Typed in by hand, or growing evenly from the start date to the due date. */
+export const PROGRESS_MODES = ['manual', 'by-date'] as const
+export type ProgressMode = (typeof PROGRESS_MODES)[number]
+
 /** A step in percent, or the exact levels a task can be set to. */
 export type ProgressScale = number | number[]
 
@@ -309,6 +359,9 @@ export interface ProgressRules {
   progressScale: ProgressScale
   /** The most an unfinished task can report. 100 turns it off. */
   progressCeiling: number
+  progressMode: ProgressMode
+  /** Days after which progress kept by hand should be looked at again. 0 never asks. */
+  checkEvery: number
 }
 
 /**
@@ -345,13 +398,16 @@ export interface ProjectConfig extends Partial<ProgressRules>, Partial<StateThre
   priorityIcons?: PriorityIconSet
   /** Inherited field ids this project leaves out. Its own fields are never listed. */
   hiddenCustomFields?: string[]
-  defaultView?: ViewMode
+  /** The page the project opens on. */
+  defaultView?: ProjectPage
   autoSchedule?: boolean
   pullForwardOnEarlyFinish?: boolean
   sameDayDependencies?: boolean
   autoArchiveDays?: number
   showSubtreeConnections?: boolean
   lineBorders?: LineBorders
+  /** What a task's page shows. Sub-projects without one of their own go by it too. */
+  taskLayout?: TaskLayout
 }
 
 /**
@@ -370,6 +426,10 @@ export interface ResolvedProjectConfig extends ProgressRules {
   autoArchiveDays: number
   showSubtreeConnections: boolean
   lineBorders: LineBorders
+  /** Left out of an exported page, which has no task pages. */
+  taskLayout?: TaskLayout
+  /** See `ProgressContext`. */
+  copiesProgress?: (taskId: string) => number | null
 }
 
 export interface PriorityConfig {
@@ -404,15 +464,37 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   /** Where new projects are created. Projects are discovered vault-wide, wherever they live. */
   projectsFolder: string
   peopleFolder: string
+  /** What a task's page shows, and in what order. */
+  taskLayout: TaskLayout
   /** Folders discovery skips, for templates and archives holding pm-project notes. */
   excludedFolders: string[]
   defaultView: ViewMode
   ganttGranularity: GanttGranularity
   ganttWeekLabel: GanttWeekLabel
-  /** `YYYY-MM-DD` dates a timeline can leave out, for the whole vault. */
+  /** Whether the timeline rules off its days, weeks or months from top to bottom. */
+  ganttGridLines: boolean
+  /** Whose public holidays are days off. */
+  holidayRegion: HolidayRegion
+  /** `YYYY-MM-DD` days off and working days set by hand, for the whole vault. */
   holidays: string[]
+  workdays: string[]
+  /** Whether the working days left take in today, and the due date itself. */
+  countFirstDay: boolean
+  countLastDay: boolean
   statuses: StatusConfig[]
   priorities: PriorityConfig[]
+  /** How many priorities, counted from the highest, the four quadrants take as important. */
+  importantRanks: number
+  /** Days ahead within which a due date makes a task urgent there. */
+  urgentDays: number
+  calendarScale: CalendarScale
+  /** How several months stand on one page: columns by rows. */
+  calendarGrid: CalendarGrid
+  calendarColor: CalendarColor
+  /** Whether the calendar draws a task from its start to its due date, or on its due date alone. */
+  calendarSpans: boolean
+  /** Whether the calendar lists the tasks without a date beside it. */
+  calendarUndated: boolean
   /** Icons for priorities that don't carry their own. */
   priorityIcons: PriorityIconSet
   /** Task properties every project starts with. A project adds to these, or overrides one by id. */
@@ -424,6 +506,8 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   autoArchiveDays: number
   /** The day the archive sweep last ran, so it runs at most once a day. */
   lastAutoArchiveDate: string
+  /** The day the reminders last came up by themselves, so they do at most once a day. */
+  lastReminderDate: string
   autoSchedule: boolean
   pullForwardOnEarlyFinish: boolean
   /** Whether a dependent may start, or a milestone fall, on the day its predecessor ends. */
@@ -445,16 +529,25 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   projectFilters: Record<string, PerProjectFilter>
   /** The fields a scope shows before it has an entry in `projectFilters`. */
   defaultFields: ViewFields
+  /**
+   * By project path, or '' for the page of all projects: the projects ticked to show there,
+   * and whether the project's own sub-projects are left out.
+   */
+  projectSets: Record<string, { added?: string[]; alone?: boolean }>
   /** Saved views for a scope covering several projects, which has no file to keep them in. */
   scopeViews: Record<string, SavedView[]>
   /** Collapsed task ids per project path. Lives here so a toggle doesn't rewrite task files. */
   collapsedTasks: Record<string, string[]>
   /** Paths of projects whose sub-projects are collapsed in the project list. */
   collapsedProjects: string[]
+  /** Paths of projects whose sub-projects are folded in the weekly deviation. */
+  collapsedHeat: string[]
   /** Whether the project list shows archived projects. */
   showArchivedProjects: boolean
   projectList: ProjectListState
   projectListViews: ProjectListView[]
+  /** Dragged column widths of the project tables in px, by `project` or a `ProjectListField`. */
+  projectColumnWidths: Record<string, number>
   /** A localhost HTTP and MCP server for other tools on this machine. Desktop only. */
   localApiEnabled: boolean
   localApiPort: number
@@ -515,19 +608,34 @@ export const LOCAL_API_PORT_SPAN = 100
 export const DEFAULT_SETTINGS: PMSettings = {
   projectsFolder: 'Projects',
   peopleFolder: 'People',
+  taskLayout: DEFAULT_TASK_LAYOUT,
   excludedFolders: [],
   defaultView: 'table',
   ganttGranularity: 'week',
   ganttWeekLabel: 'weekNumber',
+  ganttGridLines: true,
+  holidayRegion: 'cn',
   holidays: [],
+  workdays: [],
+  countFirstDay: true,
+  countLastDay: true,
   statuses: DEFAULT_STATUSES,
   priorities: DEFAULT_PRIORITIES,
+  importantRanks: 2,
+  urgentDays: 3,
+  calendarScale: 'month',
+  calendarGrid: '3x1',
+  calendarColor: 'task',
+  calendarSpans: false,
+  calendarUndated: true,
   priorityIcons: 'chevrons',
   customFields: [],
   progressRollup: 'weight',
   defaultTaskWeight: 1,
   progressScale: 10,
   progressCeiling: 90,
+  progressMode: 'manual',
+  checkEvery: 0,
   attentionLag: 5,
   delayedLag: 10,
   attentionDays: false,
@@ -542,6 +650,7 @@ export const DEFAULT_SETTINGS: PMSettings = {
   notificationLeadDays: 2,
   autoArchiveDays: 0,
   lastAutoArchiveDate: '',
+  lastReminderDate: '',
   autoSchedule: true,
   pullForwardOnEarlyFinish: false,
   sameDayDependencies: true,
@@ -551,12 +660,15 @@ export const DEFAULT_SETTINGS: PMSettings = {
   projectSurface: 'overview',
   projectFilters: {},
   defaultFields: {},
+  projectSets: {},
   scopeViews: {},
   collapsedTasks: {},
   collapsedProjects: [],
+  collapsedHeat: [],
   showArchivedProjects: false,
   projectList: makeDefaultProjectList(),
   projectListViews: [],
+  projectColumnWidths: {},
   localApiEnabled: false,
   localApiPort: LOCAL_API_PORT_BASE,
   localApiToken: '',

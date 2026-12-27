@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS, flattenTasks, makeTask, type Project } from '@dotpm/c
 import { ProjectStore } from '../../src/store/ProjectStore'
 import { VaultIndex } from '../../src/store/VaultIndex'
 
-const FOLDER = '示例项目'
+const FOLDER = 'Demo projects'
 type Row = [title: string, start: string, due: string, progress: number, note?: string]
 
 interface Demo {
@@ -23,60 +23,66 @@ interface Demo {
 // Sixteen weeks from 2026-11-02; the week of 2026-12-21 is the eighth.
 const DEMOS: Demo[] = [
   {
-    title: '用户中心',
-    owner: '张经理',
+    title: 'Accounts',
+    owner: 'Alice Zhang',
     color: '#4f8fd9',
     expected: 66,
     rows: [
-      ['用户中心需求分析', '2026-11-02', '2026-11-15', 100],
-      ['用户中心总体方案', '2026-11-16', '2026-12-06', 100],
-      ['用户中心接口定义', '2026-12-07', '2026-12-20', 100],
-      ['用户中心详细设计', '2026-12-21', '2027-01-17', 30],
-      ['用户中心联调验证', '2027-01-18', '2027-01-29', 0]
+      ['Accounts requirements', '2026-11-02', '2026-11-15', 100],
+      ['Accounts outline design', '2026-11-16', '2026-12-06', 100],
+      ['Accounts interface definition', '2026-12-07', '2026-12-20', 100],
+      ['Accounts detailed design', '2026-12-21', '2027-01-17', 30],
+      ['Accounts integration test', '2027-01-18', '2027-01-29', 0]
     ],
-    milestone: ['用户中心方案评审', '2026-12-04']
+    milestone: ['Accounts design review', '2026-12-04']
   },
   {
-    title: '订单',
-    owner: '李经理',
+    title: 'Orders',
+    owner: 'Ben Li',
     color: '#3fa796',
     expected: 52,
     rows: [
-      ['订单需求分析', '2026-11-02', '2026-11-22', 100],
-      ['订单总体方案', '2026-11-23', '2026-12-13', 100],
-      ['订单接口定义', '2026-12-14', '2026-12-27', 30],
-      ['订单详细设计', '2026-12-14', '2027-01-24', 30],
-      ['订单联调验证', '2027-01-25', '2027-02-07', 0]
+      ['Orders requirements', '2026-11-02', '2026-11-22', 100],
+      ['Orders outline design', '2026-11-23', '2026-12-13', 100],
+      ['Orders interface definition', '2026-12-14', '2026-12-27', 30],
+      ['Orders detailed design', '2026-12-14', '2027-01-24', 30],
+      ['Orders integration test', '2027-01-25', '2027-02-07', 0]
     ],
-    milestone: ['订单方案评审', '2026-12-11']
+    milestone: ['Orders design review', '2026-12-11']
   },
   {
-    title: '支付',
-    owner: '王经理',
+    title: 'Payments',
+    owner: 'Clara Wang',
     color: '#d99a3d',
     expected: 44,
     rows: [
-      ['支付需求分析', '2026-11-02', '2026-11-22', 100],
-      ['支付总体方案', '2026-11-23', '2026-12-20', 30],
-      ['支付接口定义', '2026-12-07', '2027-01-03', 30, '等待风控规则方案确认。'],
-      ['支付详细设计', '2026-12-14', '2027-01-31', 30],
-      ['支付对账方案', '2026-12-14', '2027-02-14', 30]
+      ['Payments requirements', '2026-11-02', '2026-11-22', 100],
+      ['Payments outline design', '2026-11-23', '2026-12-20', 30],
+      ['Payments interface definition', '2026-12-07', '2027-01-03', 30, 'Waiting for the risk rules to be agreed on.'],
+      ['Payments detailed design', '2026-12-14', '2027-01-31', 30],
+      ['Payments reconciliation design', '2026-12-14', '2027-02-14', 30]
     ],
-    milestone: ['支付方案评审', '2027-01-08']
+    milestone: ['Payments design review', '2027-01-08']
   },
   {
-    title: '风控',
-    owner: '赵经理',
+    title: 'Risk control',
+    owner: 'David Zhao',
     color: '#cc6666',
     expected: 26,
     rows: [
-      ['风控需求分析', '2026-11-16', '2026-12-06', 100],
-      ['风控规则方案', '2026-12-07', '2026-12-20', 30, '规则口径未定，后续工作无法开始。'],
-      ['风控接口定义', '2026-12-21', '2027-01-10', 0],
-      ['风控模型方案', '2026-12-21', '2027-01-31', 0],
-      ['风控联调验证', '2027-02-01', '2027-02-21', 0]
+      ['Risk control requirements', '2026-11-16', '2026-12-06', 100],
+      [
+        'Risk control rules design',
+        '2026-12-07',
+        '2026-12-20',
+        30,
+        'The rules are not settled, so later work cannot start.'
+      ],
+      ['Risk control interface definition', '2026-12-21', '2027-01-10', 0],
+      ['Risk control model design', '2026-12-21', '2027-01-31', 0],
+      ['Risk control integration test', '2027-02-01', '2027-02-21', 0]
     ],
-    milestone: ['风控方案评审', '2027-01-15']
+    milestone: ['Risk control design review', '2027-01-15']
   }
 ]
 
@@ -94,11 +100,11 @@ it('writes the demo projects', async () => {
   const settings = () => DEFAULT_SETTINGS
   const store = new ProjectStore(typed, settings, new VaultIndex(typed, settings))
 
-  const root = await store.createProject('系统设计总项目', FOLDER, {
+  const root = await store.createProject('System design', FOLDER, {
     icon: '🎼',
     color: '#7a6fc2',
     teamMembers: DEMOS.map((demo) => demo.owner),
-    description: '虚构数据，仅用于测试。'
+    description: 'Made-up data, for testing only.'
   })
   const ids = new Map<string, string>()
   const projects: Project[] = []
@@ -108,7 +114,7 @@ it('writes the demo projects', async () => {
       icon: '📁',
       parentPath: root.filePath,
       teamMembers: [demo.owner],
-      description: '虚构数据，仅用于测试。'
+      description: 'Made-up data, for testing only.'
     })
     projects.push(project)
     let previous: string | undefined

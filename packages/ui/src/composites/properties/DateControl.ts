@@ -1,20 +1,22 @@
 import { setIcon } from '#platform'
-import { createDateInput } from '#primitives/dateInput'
-import { Popover } from '#primitives/Popover'
-import { formatDate, today, type DueTone, t } from '@dotpm/core'
+import type { Popover } from '#primitives/Popover'
+import { openDatePicker } from '../datePicker'
+import { formatDate, type DueTone, t } from '@dotpm/core'
 
 export interface DateControlOpts {
   container: HTMLElement
   value: string
   onChange: (value: string) => void
   emptyLabel?: string
+  /** False where there has to be a date. */
+  clearable?: boolean
   hint?: { text: string; tone: DueTone } | null
 }
 
-/** Backs Due, Start, and Completed. */
+/** A date and the picker behind it. */
 export function renderDateControl(opts: DateControlOpts): void {
   const has = !!opts.value
-  const trigger = opts.container.createEl('button', { cls: 'pm-prop-inline' })
+  const trigger = opts.container.createEl('button', { cls: 'pm-prop-inline pm-prop-inline--date' })
   if (!has) trigger.addClass('pm-prop-inline--empty')
   const icon = trigger.createSpan({ cls: 'pm-glyph-icon' })
   setIcon(icon, 'calendar')
@@ -30,44 +32,11 @@ export function renderDateControl(opts: DateControlOpts): void {
       pop.close()
       return
     }
-    // A native date input fires `change` as soon as its value is valid again, which for
-    // an already-set date is after the first edited segment; committing there would
-    // re-render the modal and yank focus mid-edit. So the value is held until close.
-    let next: string | null = null
-    pop = new Popover({
+    pop = openDatePicker({
       anchor: trigger,
-      width: 160,
-      onClose: () => {
-        pop = null
-        const value = next ?? field.value
-        if (value !== opts.value) opts.onChange(value)
-      }
+      value: opts.value,
+      onPick: opts.onChange,
+      clearable: opts.clearable ?? true
     })
-    const field = createDateInput(pop.contentEl, 'pm-pop-field')
-    field.value = opts.value
-    field.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        pop?.close()
-      }
-    })
-    const actions = pop.contentEl.createDiv('pm-pop-actions')
-    const todayBtn = actions.createEl('button', { cls: 'pm-pop-item pm-pop-item--center', text: t('dates.today') })
-    todayBtn.addEventListener('click', () => {
-      next = today().toString()
-      pop?.close()
-    })
-    if (has) {
-      const clearBtn = actions.createEl('button', {
-        cls: 'pm-pop-item pm-pop-item--center pm-pop-item--danger',
-        text: t('common.clear')
-      })
-      clearBtn.addEventListener('click', () => {
-        next = ''
-        pop?.close()
-      })
-    }
-    pop.open()
-    field.focus()
   })
 }

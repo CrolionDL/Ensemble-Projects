@@ -8,8 +8,9 @@ import {
   formatDateLong,
   formatDateShort,
   percentText,
+  planStateLabel,
   t,
-  thresholdsText,
+  thresholdRules,
   tn
 } from '@dotpm/core'
 import { renderPlanState, safeAsync } from '@dotpm/ui'
@@ -90,7 +91,12 @@ class SnapshotViewModal extends Modal {
     }
 
     const foot = contentEl.createDiv('pm-week-foot')
-    foot.createSpan({ cls: 'pm-card-note', text: `${t('plan.thresholds')}: ${thresholdsText(project)}` })
+    const rules = foot.createDiv('pm-week-rules')
+    for (const { state, text } of thresholdRules(project)) {
+      const rule = rules.createDiv('pm-week-rule')
+      rule.createSpan({ cls: `pm-week-rule-name pm-week-rule-name--${state}`, text: planStateLabel(state) })
+      rule.createSpan({ text })
+    }
     new ButtonComponent(foot).setButtonText(t('snapshot.openNote')).onClick(
       safeAsync(async () => {
         this.close()
@@ -122,7 +128,7 @@ class SnapshotViewModal extends Modal {
       if (now === null || then === null || then === undefined) return ''
       const points = Math.round((now - then) * 10) / 10
       if (points === 0) return t('snapshot.unchanged')
-      return t('snapshot.change', { points: `${points > 0 ? '+' : '−'}${Math.abs(points)}` })
+      return t('snapshot.change', { points: `${points > 0 ? '+' : '−'}${Math.abs(points)}%` })
     }
     const { actual, expected, deviation, forecast, finish } = project
     figure(t('plan.actual'), actual === null ? '—' : percentText(actual), change(actual, before?.actual))
@@ -142,6 +148,7 @@ class SnapshotViewModal extends Modal {
       forecast ? formatDateShort(forecast) : '—',
       late > 0 ? tn('plan.daysLate', late) : ''
     )
+    if (project.byDate) card.createDiv({ cls: 'pm-card-note', text: tn('progress.byDateCount', project.byDate) })
   }
 
   private renderProjects(parent: HTMLElement, { projects }: SnapshotRef): void {

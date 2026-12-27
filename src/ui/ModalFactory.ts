@@ -80,7 +80,7 @@ class TextPromptModal extends Modal {
     new ButtonComponent(btnRow).setButtonText(t('common.ok')).setCta().onClick(submit)
 
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault()
         submit()
       }

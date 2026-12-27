@@ -7,7 +7,8 @@ import { serializeProject, serializeTask, type RefWriter } from './YamlSerialize
 const refs: RefWriter = {
   link: (targetPath, title) => `[[${targetPath.replace(/^.*\//, '').replace(/\.md$/, '')}|${title}]]`,
   task: (task) => (task.filePath ? refs.link(task.filePath, task.title) : null),
-  dependency: () => null
+  dependency: () => null,
+  source: () => null
 }
 
 function reversedKeys<T extends object>(value: T): T {

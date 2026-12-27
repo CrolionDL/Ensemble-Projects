@@ -4,6 +4,7 @@ import {
   type PriorityConfig,
   type StatusConfig,
   type Task,
+  type Temporal,
   displayName,
   formatDateShort,
   getPriorityConfig,
@@ -13,12 +14,13 @@ import {
 } from '@dotpm/core'
 import { cardCustomValues } from '../views/boardCards'
 import { svgEl, svgText } from '#dom'
-import type { GanttCanvas } from './canvas'
+import { type GanttCanvas, ruleAt, todayX } from './canvas'
 import {
   BAR_BORDER_RADIUS,
   BAR_PADDING,
   HEADER_HEIGHT,
   ROW_HEIGHT,
+  type TimelineCfg,
   dateToX,
   headerBands,
   textWidth,
@@ -96,6 +98,30 @@ export function barAsideText(task: Task, fields: string[], source: LabelSource):
  * The bar itself: fill, progress, recurrence mark, label, the `aside` text past its end,
  * and tooltip. Nothing interactive.
  */
+/** No bar is drawn narrower, in px. */
+const MIN_BAR = 8
+
+/**
+ * Where a bar from `start` to before `end` is drawn: just inside the lines of its first and last
+ * day. One too short to be seen is widened, but not across the next line.
+ */
+function barEdges(
+  cfg: TimelineCfg,
+  start: Temporal.PlainDate,
+  end: Temporal.PlainDate
+): { left: number; right: number } {
+  const inset = Math.min(scaled(1.5), cfg.dayWidth * 0.15)
+  const left = Math.max(0, dateToX(cfg, start)) + inset
+  const right = Math.min(cfg.totalWidth, dateToX(cfg, end)) - inset
+  if (right - left >= MIN_BAR) return { left, right }
+  let line = end
+  for (let days = 0; days < 31 && !ruleAt(cfg, line); days++) line = line.add({ days: 1 })
+  const widened = Math.min(left + MIN_BAR, dateToX(cfg, line) - inset)
+  const wide = Math.min(MIN_BAR, Math.max(cfg.dayWidth - inset * 2, MIN_BAR / 2))
+  if (widened - left >= wide) return { left, right: widened }
+  return { left: Math.max(0, widened - wide), right: Math.max(0, widened - wide) + wide }
+}
+
 export function drawTaskBar(
   g: SVGGElement,
   canvas: GanttCanvas,
@@ -104,7 +130,8 @@ export function drawTaskBar(
   row: number,
   color: string,
   aside = '',
-  progress = task.progress
+  progress = task.progress,
+  priorities: PriorityConfig[] = []
 ): DrawnBar | null {
   const startDate = parsePlainDate(task.start)
   const endDate = parsePlainDate(task.due)
@@ -116,9 +143,8 @@ export function drawTaskBar(
   const y = HEADER_HEIGHT + row * ROW_HEIGHT + BAR_PADDING
   const height = ROW_HEIGHT - BAR_PADDING * 2
   const midY = y + height / 2
-  const x = Math.max(0, dateToX(canvas.cfg, effectiveStart))
-  const xEnd = Math.min(canvas.cfg.totalWidth, dateToX(canvas.cfg, effectiveEnd))
-  const width = Math.max(8, xEnd - x)
+  const { left: x, right } = barEdges(canvas.cfg, effectiveStart, effectiveEnd)
+  const width = right - x
 
   const barGroup = svgEl('g', { class: 'pm-gantt-bar-group' })
   g.appendChild(barGroup)
@@ -142,6 +168,7 @@ export function drawTaskBar(
         x,
         y,
         width: (progress / 100) * width,
+        'data-percent': progress,
         height,
         rx: BAR_BORDER_RADIUS,
         ry: BAR_BORDER_RADIUS,
@@ -171,7 +198,7 @@ export function drawTaskBar(
   const tooltip = svgEl('title', {})
   const lines = [
     task.title,
-    `${statusConfig?.label ?? task.status} · ${task.priority}`,
+    `${statusConfig?.label ?? task.status} · ${getPriorityConfig(priorities, task.priority)?.label ?? task.priority}`,
     `${t('gantt.tooltipStart', { date: task.start || '—' })}  ${t('gantt.tooltipDue', { date: task.due || '—' })}`,
     t('gantt.tooltipProgress', { percent: progress })
   ]
@@ -205,7 +232,7 @@ export function barSpan(canvas: GanttCanvas, task: Task): { left: number; right:
   }
   const from = start ?? due
   if (!from) return null
-  return { left: dateToX(canvas.cfg, from), right: dateToX(canvas.cfg, (due ?? from).add({ days: 1 })) }
+  return barEdges(canvas.cfg, from, (due ?? from).add({ days: 1 }))
 }
 
 export function drawMilestoneDiamond(
@@ -253,10 +280,13 @@ type Extent = [from: number, to: number]
 /** What the header's top row already says: its months, or its years. */
 function headerExtents(canvas: GanttCanvas): Extent[] {
   const texts = canvas.headerSvgEl.querySelectorAll('.pm-gantt-header-month-top, .pm-gantt-header-year')
-  return Array.from(texts, (text) => {
+  const extents = Array.from(texts, (text): Extent => {
     const from = Number(text.getAttribute('x'))
     return [from, from + textWidth(text.textContent ?? '')]
   })
+  const mark = todayX(canvas.cfg)
+  if (mark !== null) extents.push([mark - scaled(6), mark + scaled(6)])
+  return extents
 }
 
 /**

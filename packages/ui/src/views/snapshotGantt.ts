@@ -31,9 +31,20 @@ import {
   scaled,
   buildTimelineConfig,
   dateToX,
-  nonWorkingDay
+  nonWorkingDay,
+  dayOff
 } from '../gantt/TimelineConfig'
-import { customFieldColumns, fieldCatalogOf, filterContextOf, mergedConfig, queryOf, type ViewModel } from './model'
+import { headGanttGroups, NO_GROUPS, tableGroupField } from './tableGroups'
+import { compareTasks, sortTaskTree } from './tableSort'
+import {
+  customFieldColumns,
+  fieldCatalogOf,
+  filterContextOf,
+  filterSetupOf,
+  mergedConfig,
+  queryOf,
+  type ViewModel
+} from './model'
 
 const granularities = (): { id: GanttGranularity; label: string }[] => [
   { id: 'day', label: t('granularity.day') },
@@ -43,16 +54,25 @@ const granularities = (): { id: GanttGranularity; label: string }[] => [
   { id: 'year', label: t('granularity.year') }
 ]
 
-function visibleGroups(model: ViewModel): GanttGroup[] {
+function visibleGroups(model: ViewModel, field: string): GanttGroup[] {
   const query = queryOf(model)
   const context = filterContextOf(model)
-  return model.projects.map((project) => ({
+  const sort = model.ganttSort ?? []
+  const { statuses, priorities } = mergedConfig(model)
+  const sorted = (tasks: Task[]): Task[] =>
+    sort.length ? sortTaskTree(tasks, (a, b) => compareTasks(a, b, sort, statuses, priorities)) : tasks
+  const projects = model.projects.map((project) => ({
     id: project.id,
     title: project.title,
     color: project.color,
     parentId: project.parentId ?? null,
     progress: project.progress ?? null,
-    tasks: applyTaskFilterPromote(project.tasks, query, context)
+    tasks: sorted(applyTaskFilterPromote(project.tasks, query, context))
+  }))
+  if (field === 'project') return projects
+  return headGanttGroups(projects, field, filterSetupOf(model)).map((group) => ({
+    ...group,
+    tasks: sorted(group.tasks)
   }))
 }
 
@@ -67,11 +87,12 @@ function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth
 }
 
 function renderBody(container: HTMLElement, model: ViewModel, granularity: GanttGranularity): void {
-  const groups = visibleGroups(model)
+  const field = tableGroupField(filterSetupOf(model), model.group)
+  const groups = visibleGroups(model, field)
   const tasks = groups.flatMap((group) => group.tasks)
-  const rows = layoutRows(groups, new Set())
+  const rows = layoutRows(groups, new Set(), field !== NO_GROUPS)
   const cfg = buildTimelineConfig(tasks, granularity, {
-    isHidden: nonWorkingDay(model.nonWorkingDays, model.settings.holidays)
+    isHidden: nonWorkingDay(model.nonWorkingDays, model.settings)
   })
   const config = mergedConfig(model)
   const statuses = config.statuses
@@ -97,7 +118,13 @@ function renderBody(container: HTMLElement, model: ViewModel, granularity: Gantt
   const canvasSvg = svgEl('svg', { width: cfg.totalWidth, height: svgHeight, class: 'pm-gantt-svg' })
   svgContainer.appendChild(canvasSvg)
 
-  const canvas: GanttCanvas = { svgEl: canvasSvg, headerSvgEl, cfg, weekLabel: model.settings.ganttWeekLabel }
+  const canvas: GanttCanvas = {
+    svgEl: canvasSvg,
+    headerSvgEl,
+    cfg,
+    weekLabel: model.settings.ganttWeekLabel,
+    isOff: dayOff(model.settings)
+  }
   renderTimelineHeader(canvas)
   renderGridLines(canvas, rows.count)
   renderTodayLine(canvas, svgHeight)
@@ -110,7 +137,19 @@ function renderBody(container: HTMLElement, model: ViewModel, granularity: Gantt
     const color = barColor(canvas, statuses, task)
     drawRowHover(barsGroup, canvas, row)
     if (task.type === 'milestone') drawMilestoneDiamond(barsGroup, canvas, task, row, color)
-    else drawTaskBar(barsGroup, canvas, statuses, task, row, color, barAsideText(task, labelFields, labelSource))
+    else {
+      drawTaskBar(
+        barsGroup,
+        canvas,
+        statuses,
+        task,
+        row,
+        color,
+        barAsideText(task, labelFields, labelSource),
+        task.progress,
+        labelSource.priorities
+      )
+    }
   }
   const drawGroup = (row: GanttGroupRow): void => {
     renderGroupLabel(leftBody, row)
