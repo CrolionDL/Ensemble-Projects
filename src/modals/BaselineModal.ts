@@ -2,7 +2,14 @@ import { ButtonComponent, Modal, Notice } from 'obsidian'
 import type PMPlugin from '#main'
 import { type BaselineTask, daysBetween, formatDateLong, t, tn, today } from '@dotpm/core'
 import { Checkbox, safeAsync } from '@dotpm/ui'
-import { type BaselineDraft, type ProjectRef, draftBaselines, setBaseline } from '#store'
+import {
+  type BaselineDraft,
+  type ProjectRef,
+  BaselineChangedError,
+  draftBaselines,
+  draftSignature,
+  setBaseline
+} from '#store'
 import { byId, changeText, compareTasks, movedBy, renderTaskName, spanOfTasks } from './baselineChanges'
 
 const MAX_NAMED = 5
@@ -24,7 +31,8 @@ export class BaselineModal extends Modal {
     void this.fill()
   }
 
-  private async fill(): Promise<void> {
+  /** `typed` and `shown` are given when it is filled again because the dates moved meanwhile. */
+  private async fill(typed = '', shown?: BaselineDraft[]): Promise<void> {
     let drafts: BaselineDraft[]
     try {
       drafts = await draftBaselines(this.plugin, this.ref.path)
@@ -34,6 +42,8 @@ export class BaselineModal extends Modal {
       return
     }
     const { index } = this.plugin
+    this.contentEl.empty()
+    if (shown) this.renderChangedSince(shown, drafts)
     const again = drafts.some(({ current }) => current)
     const undated = drafts.flatMap(({ ref }) => index.undatedOf(ref))
     const action = t(again ? 'plan.resetBaseline' : 'plan.setBaseline')
@@ -57,16 +67,37 @@ export class BaselineModal extends Modal {
     field.createSpan({ cls: 'pm-prop-label', text: t(again ? 'plan.reasonNeeded' : 'plan.reasonOptional') })
     const reason = field.createEl('textarea', { cls: 'pm-input', attr: { rows: '2' } })
     reason.placeholder = again ? t('plan.reasonPlaceholder') : ''
+    reason.value = typed
 
     const buttons = this.contentEl.createDiv('pm-modal-btn-row')
     new ButtonComponent(buttons).setButtonText(t('common.cancel')).onClick(() => this.close())
     const confirm = new ButtonComponent(buttons)
       .setButtonText(action)
       .setCta()
-      .setDisabled(again)
-      .onClick(safeAsync(() => this.save(reason.value, confirm)))
+      .setDisabled(again && !typed.trim())
+      .onClick(safeAsync(() => this.save(reason.value, confirm, drafts)))
     reason.addEventListener('input', () => confirm.setDisabled(again && !reason.value.trim()))
     reason.focus()
+  }
+
+  /** What moved while the dialog was open, by name, above the list that has it already. */
+  private renderChangedSince(shown: BaselineDraft[], drafts: BaselineDraft[]): void {
+    const alert = this.contentEl.createDiv({ cls: 'pm-review-alert', text: t('baseline.changedSince') })
+    const before = byId(shown.flatMap((draft) => draft.tasks))
+    const tasks = drafts.flatMap((draft) => draft.tasks)
+    const now = new Set(tasks.map(({ id }) => id))
+    const range = (task: BaselineTask | undefined): string =>
+      task ? [task.start, task.due].map((date) => formatDateLong(date) || '—').join(' – ') : '—'
+    const changed = [
+      ...tasks
+        .filter((task) => range(before.get(task.id)) !== range(task))
+        .map((task) => ({ title: task.title, from: range(before.get(task.id)), to: range(task) })),
+      ...[...before.values()]
+        .filter(({ id }) => !now.has(id))
+        .map((task) => ({ title: task.title, from: range(task), to: t('baseline.removed') }))
+    ]
+    for (const entry of changed.slice(0, MAX_NAMED)) alert.createDiv({ text: t('baseline.changedTask', entry) })
+    if (changed.length > MAX_NAMED) alert.createDiv({ text: t('panel.more', { count: changed.length - MAX_NAMED }) })
   }
 
   /** The baseline in force and the one about to be, side by side: when each is from and what each covers. */
@@ -182,13 +213,18 @@ export class BaselineModal extends Modal {
     for (const task of changes?.dropped ?? []) row(task, ['', '', task.due], t('baseline.removed'), false)
   }
 
-  private async save(reason: string, confirm: ButtonComponent): Promise<void> {
+  private async save(reason: string, confirm: ButtonComponent, drafts: BaselineDraft[]): Promise<void> {
     if (this.saving) return
     this.saving = true
     confirm.setDisabled(true)
     try {
-      await setBaseline(this.plugin, this.ref.path, { reason })
+      await setBaseline(this.plugin, this.ref.path, { reason, confirmed: draftSignature(drafts) })
     } catch (e) {
+      if (e instanceof BaselineChangedError) {
+        this.saving = false
+        await this.fill(reason, drafts)
+        return
+      }
       // Nothing was kept, so the dialog stays with what was typed.
       new Notice(e instanceof Error ? e.message : String(e))
       this.saving = false

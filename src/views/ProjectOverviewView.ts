@@ -15,7 +15,15 @@ import { NativeHeader, crumbsAbove, homeCrumb, renderPageHeader, siblingPicker }
 import { renderPageTabs, renderProjectActions } from '#ui/pageHead'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
 import { handleMarkdownLinks } from '#ui/markdownLinks'
-import { type Project, collectAllTags, formatDateLong, today, t, DEFAULT_PROJECT_LIST_FIELDS } from '@dotpm/core'
+import {
+  type Project,
+  collectAllTags,
+  formatDateLong,
+  planStateLabel,
+  today,
+  t,
+  DEFAULT_PROJECT_LIST_FIELDS
+} from '@dotpm/core'
 import type { ProjectRef, ProjectRollup } from '#store'
 import {
   safeAsync,
@@ -29,9 +37,16 @@ import {
 } from '@dotpm/ui'
 import { linkedRefs } from './linkedRefs'
 import { checksSignature } from './checks'
-import { renderAttention, renderCard, renderMilestones } from './panels'
+import { dueStat, renderAttention, renderCard, renderMilestones } from './panels'
 import { heatmapSignature, renderHeatmap } from './heatmap'
-import { planSignature, projectDaysLeft, renderPlanStrip, renderProjectDates } from './planPanels'
+import {
+  type OffPlan,
+  planSignature,
+  projectDaysLeft,
+  projectsIn,
+  renderPlanStrip,
+  renderProjectDates
+} from './planPanels'
 import { flatRows, renderProjectTable } from './projectTable'
 import { dressMenu } from '#ui/PluginMenu'
 
@@ -43,6 +58,8 @@ export interface ProjectOverviewState {
 }
 
 const MAX_TAGS = 8
+/** Up to this many projects open their details at once when narrowed to. */
+const FEW = 3
 
 export class ProjectOverviewView extends ItemView implements HoverParent {
   hoverPopover: HoverPopover | null = null
@@ -57,9 +74,10 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
   private container!: HTMLElement
   /** Parent, sub-projects and task totals as last drawn, so an unrelated index change doesn't repaint. */
   private signature = ''
-  /** The sub-project whose details are open. */
   /** The projects whose details are open. */
   private opened = new Set<string>()
+  /** Narrows the sub-projects to those off plan, keeping what was open before. */
+  private only: { state: OffPlan; before: Set<string> } | null = null
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -91,6 +109,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     if (changed) {
       result.history = true
       this.container.scrollTop = 0
+      this.only = null
     }
     if (changed || !this.project) await this.loadProject()
     await super.setState(state, result)
@@ -176,7 +195,11 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.renderPageHeader(project)
     this.renderArchivedBanner(project)
     const ref = this.plugin.index.projectRef(project.filePath) ?? null
-    if (ref) renderPlanStrip(this.container, this.plugin, ref, this.metrics(rollup, refs), this.leaf)
+    if (ref) {
+      renderPlanStrip(this.container, this.plugin, ref, this.metrics(refs, rollup), this.leaf, (state) =>
+        this.showOnly(state)
+      )
+    }
     const grid = this.container.createDiv('pm-page-grid')
     const main = grid.createDiv('pm-page-main')
     const side = grid.createDiv('pm-page-side')
@@ -195,6 +218,20 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     this.renderProperties(side, project, rollup)
   }
 
+  /** The sub-projects in one state, opened where they are few, or all of them again. */
+  private showOnly(state: OffPlan | null): void {
+    const before = this.only?.before ?? this.opened
+    this.only = state && { state, before }
+    const found = state ? projectsIn(this.plugin, this.under(), state).map((ref) => ref.path) : []
+    this.opened = state ? new Set(found.length <= FEW ? found : []) : before
+    this.render()
+    if (state) this.container.querySelector('.pm-plan-card')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  private under(): ProjectRef[] {
+    return this.project ? this.subtree(this.project).slice(1) : []
+  }
+
   /** The project and everything under it that its totals count. */
   private subtree(project: Project): ProjectRef[] {
     const { index } = this.plugin
@@ -208,9 +245,7 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
       index.parentOf(project.filePath)?.path ?? '',
       index.isArchived(project.filePath),
       this.totals(project),
-      [index.projectRef(project.filePath), ...this.children(project)].map(
-        (ref) => ref && planSignature(this.plugin, ref)
-      ),
+      this.subtree(project).map((ref) => ref && planSignature(this.plugin, ref)),
       this.subtree(project).map((ref) => [
         ref.title,
         index.taskRefs(ref.path).map((task) => {
@@ -288,23 +323,29 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
   }
 
   /** The tasks in figures, for the end of the plan's row. */
-  private metrics(rollup: ProjectRollup, refs: ProjectRef[]): MetricStat[] {
+  private metrics(refs: ProjectRef[], rollup: ProjectRollup): MetricStat[] {
     const [own] = refs
     const now = today().toString()
-    const upcoming = this.plugin.index.openTasksDue(refs, 7).filter(({ task }) => task.due >= now).length
+    const due = this.plugin.index.openTasksDue(refs, 7)
     return [
       {
         label: t('overview.tasks'),
         value: t('overview.doneOfTotal', { done: rollup.done, total: rollup.total }),
         sub: t('overview.done')
       },
-      {
-        label: t('overview.overdue'),
-        value: String(rollup.overdue),
-        sub: t('overview.pastDue'),
-        alert: rollup.overdue > 0
-      },
-      { label: t('panel.dueSoon'), value: String(upcoming), sub: t('panel.dueSoonSub') },
+      dueStat(
+        this.plugin,
+        t('overview.overdue'),
+        t('overview.pastDue'),
+        due.filter(({ task }) => task.due < now),
+        true
+      ),
+      dueStat(
+        this.plugin,
+        t('panel.dueSoon'),
+        t('panel.dueSoonSub'),
+        due.filter(({ task }) => task.due >= now)
+      ),
       {
         label: t('overview.latestDue'),
         value: formatDateLong(rollup.latestDue) || '—',
@@ -339,7 +380,14 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
     const { plugin } = this
     const ref = plugin.index.projectRef(project.filePath)
     if (!ref) return
-    const children = this.children(project)
+    const found = this.only && projectsIn(plugin, this.under(), this.only.state)
+    if (this.only && !found?.length) {
+      // The last of them was put right.
+      this.opened = this.only.before
+      this.only = null
+    }
+    const { only } = this
+    const children = only && found ? found : this.children(project)
     if (!children.length && !plugin.index.deliverablesOf(ref).length) return
     renderProjectTable(parent, {
       plugin,
@@ -356,6 +404,12 @@ export class ProjectOverviewView extends ItemView implements HoverParent {
         onFoldAll: (fold: boolean) => {
           this.opened = new Set(fold ? [] : children.map((child) => child.path))
           this.render()
+        }
+      }),
+      ...(only && {
+        narrowed: {
+          label: t('plan.onlyState', { state: planStateLabel(only.state) }),
+          onClear: () => this.showOnly(null)
         }
       }),
       openProject: (path, event) => plugin.router.openProjectOverview(path, clickTarget(event, this.leaf)),

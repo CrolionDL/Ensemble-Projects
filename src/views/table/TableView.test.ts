@@ -15,10 +15,12 @@ import {
   makeTask,
   setLocale
 } from '@dotpm/core'
-import { getVisibleTaskIds, offsetsOf } from './TableRenderer'
+import { type TableContext, type TableState, getVisibleTaskIds, handleTableKeyDown, offsetsOf } from './TableRenderer'
 import { TableView } from './TableView'
 
+const confirmed = vi.hoisted(() => vi.fn(() => Promise.resolve(false)))
 vi.mock('#ui/ModalFactory', () => ({}))
+vi.mock('#ui/confirmDelete', () => ({ confirmDeleteTasks: confirmed }))
 vi.mock('./BulkActionBar', () => ({ renderBulkActionBar: () => {} }))
 vi.mock('../PMViewRouter', () => ({ clickTarget: () => false }))
 
@@ -218,5 +220,97 @@ describe('TableView', () => {
     state.renderWindow?.()
     expect([state.windowStart, state.windowEnd, offsetsOf(state)[90]]).toEqual([...window, end])
     spy.mockRestore()
+  })
+
+  describe('deleting with the keyboard', () => {
+    type Keys = { state: TableState; makeTableContext(): TableContext }
+    const press = async (key: string, init: KeyboardEventInit = {}): Promise<void> => {
+      const { makeTableContext } = view as unknown as Keys
+      handleTableKeyDown(new KeyboardEvent('keydown', { key, ...init }), makeTableContext.call(view))
+      await new Promise((resolve) => setTimeout(resolve))
+    }
+    const state = (): TableState => (view as unknown as Keys).state
+    let made: Project
+
+    beforeEach(async () => {
+      confirmed.mockReset().mockResolvedValue(false)
+      made = await project('P', [task('一'), task('二'), task('三')])
+      show([made])
+    })
+
+    it('asks first, and a no deletes nothing', async () => {
+      state().selectedTaskId = '二'
+      await press('Delete')
+      expect(confirmed).toHaveBeenCalledTimes(1)
+      expect(made.tasks).toHaveLength(3)
+      confirmed.mockResolvedValue(true)
+      await press('Delete')
+      expect(made.tasks.map(({ id }) => id)).toEqual(['一', '三'])
+      expect(state().selectedTaskId).not.toBeNull()
+    })
+
+    it('forgets the picked row once it is no longer listed', async () => {
+      state().selectedTaskId = '二'
+      show([made], '一')
+      state().selectedTaskId = '二'
+      view.refresh()
+      expect(state().selectedTaskId).toBeNull()
+      await press('Delete')
+      expect(confirmed).not.toHaveBeenCalled()
+      expect(made.tasks).toHaveLength(3)
+    })
+
+    describe('renaming with F2', () => {
+      const field = (): HTMLInputElement | null => host.querySelector<HTMLInputElement>('.pm-inline-edit')
+      const type = (key: string, init: KeyboardEventInit = {}): void => {
+        field()?.dispatchEvent(new KeyboardEvent('keydown', { key, ...init }))
+      }
+
+      it('puts the picked row up for it, and Escape leaves the name as it was', async () => {
+        await press('F2')
+        expect(field()).toBeNull()
+        state().selectedTaskId = '二'
+        await press('F2')
+        const input = field()
+        if (!input) throw new Error('no field')
+        expect(input.value).toBe('二')
+        input.value = '改过'
+        input.focus()
+        // The page hears the key as well, and must not leave the field, which would save it.
+        await press('Escape')
+        expect(field()).toBe(input)
+        type('Escape')
+        expect(field()).toBeNull()
+        expect(made.tasks.map(({ title }) => title)).toEqual(['一', '二', '三'])
+      })
+
+      it('leaves Enter and Escape to an input method while it composes, and saves on Enter', async () => {
+        state().selectedTaskId = '二'
+        await press('F2')
+        const input = field()
+        if (!input) throw new Error('no field')
+        input.value = '新名称'
+        type('Enter', { isComposing: true })
+        type('Escape', { isComposing: true })
+        expect(field()).toBe(input)
+        type('Enter')
+        await vi.waitFor(() => expect(made.tasks[1].title).toBe('新名称'))
+        expect(made.tasks[1].id).toBe('二')
+      })
+    })
+
+    it('ignores a key held down, or meant for a field', async () => {
+      state().selectedTaskId = '二'
+      await press('Delete', { repeat: true })
+      const field = activeDocument.body.appendChild(activeDocument.createElement('input'))
+      field.focus()
+      await press('Backspace')
+      const panel = activeDocument.body.appendChild(activeDocument.createElement('button'))
+      panel.focus()
+      await press('Backspace')
+      field.remove()
+      panel.remove()
+      expect(confirmed).not.toHaveBeenCalled()
+    })
   })
 })

@@ -28,6 +28,11 @@
   overflow: hidden;
 }
 
+.pm-kanban-col--empty {
+  flex: 0 1 128px;
+  min-width: 128px;
+}
+
 .pm-kanban-col-header {
   flex-shrink: 0;
 }
@@ -184,4 +189,24 @@ button.pm-kanban-hidden-rail {
   color: var(--text-faint);
   writing-mode: vertical-rl;
   --icon-size: 14px;
+}
+
+/* While a card is dragged that its project won't let into this column. */
+.pm-kanban-col[data-refusal] {
+  position: relative;
+}
+.pm-kanban-col[data-refusal] .pm-kanban-cards {
+  opacity: 0.35;
+}
+.pm-kanban-col[data-refusal]::after {
+  position: absolute;
+  inset: 56px 12px auto;
+  padding: 8px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: center;
+  content: attr(data-refusal);
 }

@@ -1,5 +1,5 @@
 import { clickTarget } from '../PMViewRouter'
-import { type App } from 'obsidian'
+import { type App, Notice } from 'obsidian'
 import {
   getStatusConfig,
   dueUrgency,
@@ -12,7 +12,10 @@ import {
   type CustomFieldDef,
   type Project,
   totalLoggedHours,
-  workCalendar
+  workCalendar,
+  progressFixedReason,
+  duePatch,
+  t
 } from '@dotpm/core'
 import {
   safeAsync,
@@ -37,7 +40,6 @@ import { updateSelectCheckboxes, getSelectableIds, getVisibleTaskIds, offsetsOf 
 import type { TableContext, TableState, TableTreeRow } from './TableRenderer'
 import { openTaskModal } from '#ui/ModalFactory'
 import { attachTaskMenu } from '#ui/TaskContextMenu'
-import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { toggleCollapsed } from '../collapse'
 import { linkedRefs } from '../linkedRefs'
 
@@ -84,7 +86,7 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
   if (!project) return
   const config = ctx.scope.configOf(task.id)
   const isDone = isTerminalStatus(task.status, config.statuses)
-  const statusConfig = getStatusConfig(ctx.statuses, task.status)
+  const statusConfig = getStatusConfig(config.statuses, task.status)
 
   const { el: row } = new TaskRow(tbody, {
     taskId: task.id,
@@ -136,7 +138,7 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
       case 'status':
         new StatusCell(row, {
           task,
-          statuses: ctx.statuses,
+          statuses: config.statuses,
           onChange: safeAsync(async (status) => {
             await ctx.plugin.store.updateTask(project, task.id, { status })
             await ctx.onRefresh()
@@ -146,8 +148,8 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
       case 'priority':
         new PriorityCell(row, {
           task,
-          priorities: ctx.priorities,
-          priorityIcons: ctx.priorityIcons,
+          priorities: config.priorities,
+          priorityIcons: config.priorityIcons,
           onChange: safeAsync(async (priority) => {
             await ctx.plugin.store.updateTask(project, task.id, { priority })
             await ctx.onRefresh()
@@ -170,9 +172,11 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
       case 'due':
         new DueDateCell(row, {
           task,
-          urgency: dueUrgency(task, ctx.statuses),
+          urgency: dueUrgency(task, config.statuses),
           onSave: async (val) => {
-            await ctx.plugin.store.updateTask(project, task.id, { due: val })
+            const patch = duePatch(task, val)
+            await ctx.plugin.store.updateTask(project, task.id, patch)
+            if (patch.start) new Notice(t('edit.startMoved', { date: formatDateLong(patch.start) }))
             await ctx.plugin.store.scheduleAfterChange(project, task.id)
             await ctx.onRefresh()
           }
@@ -180,11 +184,11 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
         break
       case 'workdays': {
         const cell = row.createEl('td', { cls: 'pm-table-cell pm-table-cell-workdays' })
-        const left = isTerminalStatus(task.status, ctx.statuses)
+        const left = isTerminalStatus(task.status, config.statuses)
           ? ''
           : workCalendar(ctx.plugin.settings).leftShort(task.due)
         cell.setText(left || '—')
-        cell.toggleClass('pm-table-cell-workdays--over', left !== '' && dueUrgency(task, ctx.statuses) === 'overdue')
+        cell.toggleClass('pm-table-cell-workdays--over', left !== '' && dueUrgency(task, config.statuses) === 'overdue')
         break
       }
       case 'progress':
@@ -211,7 +215,7 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     }
   }
 
-  attachTaskMenu(row, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
+  attachTaskMenu(row, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh, onRename: () => startRename(row) })
 }
 
 function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project, ctx: TableContext): void {
@@ -310,6 +314,11 @@ export function updateSelectAllCheckbox(state: TableState): void {
     selectAllCb.checked = false
     selectAllCb.indeterminate = false
   }
+}
+
+/** Puts a row's name up for editing. */
+export function startRename(row: Element): void {
+  row.querySelector<HTMLElement>('.pm-task-rename')?.click()
 }
 
 export function updateSelectedRow(state: TableState): void {

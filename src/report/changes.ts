@@ -8,7 +8,7 @@ import {
   t
 } from '@dotpm/core'
 import { type ProjectRef, type TaskRef, type VaultIndex, reportSnapshots } from '#store'
-import { type CountedTask, type ReportPeriod, countedTasks, projectsIn } from './reportData'
+import { type PeriodTask, type ReportPeriod, tasksIn } from './reportData'
 
 /** Work that ran past its date since the last report, or was given another one. */
 export interface PeriodChange {
@@ -51,16 +51,15 @@ export function periodChanges(
   const since = previous?.date ?? period.from
   const list: PeriodChange[] = []
   let finished = 0
-  for (const project of projectsIn(index, ref, snapshot)) {
-    for (const { task, done } of countedTasks(index, project)) {
-      if (finishedIn({ task, done }, period.from, snapshot.date)) finished++
-      const to = now?.get(task.id)
-      if (!to) continue
-      const from = before?.get(task.id) ?? to
-      // Late already when last reported is no news.
-      if (to < snapshot.date && from >= since) list.push({ kind: 'late', task, project, from, to })
-      else if (from !== to) list.push({ kind: 'moved', task, project, from, to })
-    }
+  for (const entry of tasksIn(index, ref, snapshot)) {
+    if (finishedIn(entry, period.from, snapshot.date)) finished++
+    const { task, project } = entry
+    const to = now?.get(entry.id)
+    if (!to || !task) continue
+    const from = before?.get(entry.id) ?? to
+    // Late already when last reported is no news.
+    if (to < snapshot.date && from >= since) list.push({ kind: 'late', task, project, from, to })
+    else if (from !== to) list.push({ kind: 'moved', task, project, from, to })
   }
   list.sort(
     (a, b) => a.kind.localeCompare(b.kind) || a.to.localeCompare(b.to) || a.task.title.localeCompare(b.task.title)
@@ -71,8 +70,8 @@ export function periodChanges(
 const datesOf = ({ dues }: WeekSnapshot): Map<string, string> | null =>
   dues ? new Map(dues.map(({ id, due }) => [id, due])) : null
 
-const finishedIn = ({ task, done }: CountedTask, from: string, to: string): boolean =>
-  done && task.completed !== '' && task.completed >= from && task.completed <= to
+const finishedIn = ({ done, completed }: PeriodTask, from: string, to: string): boolean =>
+  done && completed !== '' && completed >= from && completed <= to
 
 /** Percentage points gained since the last snapshot, to one decimal. Null when either has no figure. */
 export function pointsSince(project: SnapshotProject, previous: WeekSnapshot | null): number | null {

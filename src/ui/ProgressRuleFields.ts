@@ -1,14 +1,11 @@
 import type PMPlugin from '#main'
 import {
-  type ProgressContext,
   type ProgressMode,
   type ProgressRollup,
   type ProgressRules,
   type ProgressScale,
-  type ProgressTask,
   formatScale,
   parseScale,
-  progressSource,
   readCeiling,
   readCheckEvery,
   readWeight,
@@ -31,15 +28,6 @@ export const modeLabels = (): Record<ProgressMode, string> => ({
 /** "Every 7 days", or that nothing is asked. */
 export const checkText = (days: number): string =>
   days > 0 ? tn('progress.checkEvery', days) : t('progress.checkNever')
-
-/** Why a task's progress can't be typed in, undefined when it can. */
-export function progressFixedReason(task: ProgressTask, ctx: ProgressContext): string | undefined {
-  const source = progressSource(task, ctx)
-  if (source === 'own') return undefined
-  if (source === 'copies') return t('progress.fromCopies')
-  if (source === 'by-date') return t('progress.fromDates')
-  return t(source === 'done' ? 'progress.fromStatus' : 'progress.fromSubtasks')
-}
 
 const parseNumber = (text: string): number => (text.trim() === '' ? NaN : Number(text.replace(/%$/, '')))
 

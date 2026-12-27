@@ -17,7 +17,8 @@ import {
   t,
   tasksProgress,
   tn,
-  today
+  today,
+  progressFixedReason
 } from '@dotpm/core'
 import {
   ChipButton,
@@ -34,10 +35,9 @@ import {
   safeAsync,
   setTooltip
 } from '@dotpm/ui'
-import type { ProjectRef } from '#store'
+import type { ProjectRef, VaultIndex } from '#store'
 import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
 import { NativeHeader, homeCrumb, renderUpButton } from '#ui/pageNav'
-import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { openSnapshot } from '#modals/SnapshotModal'
 import { UpdateResultModal, reviewUpdate } from '#modals/UpdateReviewModal'
 import type { DraftEntry, UpdateField } from '../update/UpdateDraft'
@@ -60,8 +60,18 @@ export interface WeeklyUpdateState {
   /** A project to narrow the page to, with everything under it. */
   root?: string
   showFinished?: boolean
+  /** Narrows the page to what still needs a look. */
+  only?: Only
   [key: string]: unknown
 }
+
+const ONLY = ['check', 'changed', 'conflict'] as const
+type Only = (typeof ONLY)[number]
+const ONLY_LABEL = {
+  check: 'update.onlyCheck',
+  changed: 'update.onlyChanged',
+  conflict: 'update.onlyConflict'
+} as const
 
 interface Group {
   ref: ProjectRef
@@ -89,6 +99,8 @@ export class WeeklyUpdateView extends ItemView {
   private header: ViewHeader | null = null
   private countEl!: HTMLElement
   private discardButton: ChipButton | null = null
+  private onlyButtons = new Map<Only, ChipButton>()
+  private onlyCounts: Record<Only, number> = { check: 0, changed: 0, conflict: 0 }
   private projects = new Map<string, Project>()
   private timer: number | null = null
   private saving = false
@@ -126,7 +138,7 @@ export class WeeklyUpdateView extends ItemView {
   }
 
   async setState(state: WeeklyUpdateState, result: ViewStateResult): Promise<void> {
-    this.state = { root: state.root, showFinished: state.showFinished }
+    this.state = { root: state.root, showFinished: state.showFinished, only: ONLY.find((only) => only === state.only) }
     await super.setState(state, result)
     this.renderHeader()
     await this.reload()
@@ -233,13 +245,25 @@ export class WeeklyUpdateView extends ItemView {
       .setActive(!!this.state.showFinished)
       .onClick(() => this.narrow({ showFinished: !this.state.showFinished }))
 
-    this.discardButton = new ChipButton(header.actions)
+    this.onlyButtons = new Map(
+      ONLY.map((only) => {
+        const label = t(ONLY_LABEL[only])
+        const button = new ChipButton(header.query)
+          .setLabel(label)
+          .setAriaLabel(`${t('update.only')}: ${label}`)
+          .onClick(() => this.narrow({ only: this.state.only === only ? undefined : only }))
+        return [only, button]
+      })
+    )
+
+    // Beside the save button, but folding into Tune with the rest when the row is short.
+    this.discardButton = new ChipButton(header.options)
       .setIcon('undo-2')
       .setLabel('')
       .setAriaLabel(t('update.discardAll'))
       .setTooltip(t('update.discardAll'))
       .onClick(() => this.discard())
-    new ChipButton(header.actions)
+    new ChipButton(header.options)
       .setIcon('camera')
       .setLabel(t('snapshot.save'))
       .setAriaLabel(t('snapshot.save'))
@@ -249,6 +273,37 @@ export class WeeklyUpdateView extends ItemView {
       .setIcon('save')
       .setLabel(t('update.save'))
       .onClick(() => this.save())
+    header.setTuneItems(() => {
+      const { count } = this.draft
+      return [
+        [
+          {
+            icon: 'folder-kanban',
+            label: t('update.scope'),
+            state: root?.title ?? t('header.allProjects'),
+            onOpen: (anchor) => this.pickScope(anchor)
+          },
+          {
+            icon: this.state.showFinished ? 'check' : 'circle-check',
+            label: t('update.showFinished'),
+            state: t(this.state.showFinished ? 'common.on' : 'common.off'),
+            onOpen: () => this.narrow({ showFinished: !this.state.showFinished })
+          }
+        ],
+        ONLY.map((only) => ({
+          icon: this.state.only === only ? 'check' : 'list-filter',
+          label: t(ONLY_LABEL[only]),
+          state: String(this.onlyCounts[only]),
+          onOpen: () => this.narrow({ only: this.state.only === only ? undefined : only })
+        })),
+        [
+          { icon: 'camera', label: t('snapshot.save'), onOpen: () => openSnapshot(this.plugin, this.state.root) },
+          ...(count
+            ? [{ icon: 'undo-2', label: t('update.discardAll'), state: String(count), onOpen: () => this.discard() }]
+            : [])
+        ]
+      ]
+    })
     this.syncHeader()
   }
 
@@ -289,6 +344,10 @@ export class WeeklyUpdateView extends ItemView {
     this.countEl.createSpan({ cls: 'pm-update-count-short', text: String(count), attr: { 'aria-label': text } })
     this.countEl.toggleClass('pm-update-count--some', count > 0)
     this.discardButton?.setDisabled(count === 0)
+    for (const [only, button] of this.onlyButtons) {
+      button.setBadge(this.onlyCounts[only]).setActive(this.state.only === only)
+    }
+    this.header?.tune.setBadge(this.state.only ? 1 : 0).setActive(!!this.state.only)
     this.header?.fit()
   }
 
@@ -357,8 +416,13 @@ export class WeeklyUpdateView extends ItemView {
     const evaluation = evaluateDraft(project, config, entries)
     // An unfinished or changed task brings the ones above it along, so its place stays clear.
     const keep = new Set<string>()
+    const { only } = this.state
+    const wanted = new Set(
+      evaluation.changes.filter(({ issue }) => only !== 'conflict' || issue).map(({ entry }) => entry.taskId)
+    )
     const flat = flattenTasks(project.tasks).filter(({ task }) => !task.archived)
     for (const row of flat) {
+      if (only && !wanted.has(row.task.id)) continue
       const open = !isTerminalStatus(row.task.status, config.statuses)
       if (!this.state.showFinished && !open && !entries.some((entry) => entry.taskId === row.task.id)) continue
       for (let id: string | null = row.task.id; id && !keep.has(id); id = project.taskIndex.get(id)?.parentId ?? null) {
@@ -378,12 +442,21 @@ export class WeeklyUpdateView extends ItemView {
 
     const refs = this.refs()
     const groups = refs.map((ref) => this.group(ref)).filter((group) => group !== null)
-    const shown = groups.filter((group) => group.rows.length)
+    const { only } = this.state
+    const shown = only === 'check' ? [] : groups.filter((group) => group.rows.length)
+    const changes = groups.flatMap((group) => group.evaluation.changes)
+    const tasksOf = (list: DraftChange[]): number => new Set(list.map(({ entry }) => entry)).size
+    const checks = this.checks(refs)
+    this.onlyCounts = {
+      check: checks.length,
+      changed: tasksOf(changes),
+      conflict: tasksOf(changes.filter(({ issue }) => issue))
+    }
     this.renderElsewhere(groups)
-    this.renderChecks(refs)
+    if (!only || only === 'check') this.renderChecks(checks)
     this.syncHeader()
     if (!shown.length) {
-      this.renderNothing(refs.length > 0)
+      if (only !== 'check' || !checks.length) this.renderNothing(refs.length > 0)
       return
     }
     // Two columns split where the rows balance, in order, so wrapping to one keeps the order.
@@ -411,7 +484,9 @@ export class WeeklyUpdateView extends ItemView {
     const state = new EmptyState(this.bodyEl).setIcon('clipboard-check')
     if (!this.plugin.index.ready) state.setTitle(t('list.looking'))
     else if (!anyProject) state.setTitle(t('list.empty'))
-    else state.setTitle(t('update.nothingOpen')).setBody(t('update.nothingOpenBody'))
+    else if (this.state.only) {
+      state.setTitle(t('update.noneMatch')).setAction(t('plan.showAllProjects'), () => this.narrow({ only: undefined }))
+    } else state.setTitle(t('update.nothingOpen')).setBody(t('update.nothingOpenBody'))
   }
 
   /** Changes with no row to sit in: their task is gone, or its project is outside the page as narrowed. */
@@ -434,6 +509,7 @@ export class WeeklyUpdateView extends ItemView {
     const card = this.bodyEl.createDiv('pm-card pm-card--flush pm-update-elsewhere')
     const head = card.createDiv('pm-card-head')
     head.createSpan({ cls: 'pm-card-title', text: t('update.elsewhere') })
+    head.createSpan({ cls: 'pm-card-note', text: String(changes.length) })
     for (const change of changes) {
       const row = card.createDiv('pm-update-row')
       const name = row.createDiv('pm-update-name')
@@ -446,12 +522,15 @@ export class WeeklyUpdateView extends ItemView {
   }
 
   /** Work kept by hand that has gone long enough without a change to ask about. */
-  private renderChecks(refs: ProjectRef[]): void {
+  private checks(refs: ProjectRef[]): ReturnType<VaultIndex['checksDue']> {
     // A change waiting to be saved answers the question.
-    const due = this.plugin.index.checksDue(refs).filter(({ task, project }) => {
+    return this.plugin.index.checksDue(refs).filter(({ task, project }) => {
       const next = this.draft.get(project.id, task.id)?.next
       return next?.progress === undefined && next?.status === undefined
     })
+  }
+
+  private renderChecks(due: ReturnType<VaultIndex['checksDue']>): void {
     if (!due.length) return
     const card = this.bodyEl.createDiv('pm-card pm-card--flush pm-update-elsewhere')
     const head = card.createDiv('pm-card-head pm-update-head')

@@ -20,6 +20,11 @@
 .pm-vh--terse .pm-update-count--some .pm-update-count-short {
   display: inline;
 }
+/* The unsaved count and the button to save them are what the page is for, so they go last. */
+.pm-update-page .pm-vh--bare .pm-vh-view:not(:empty),
+.pm-update-page .pm-vh--bare .pm-vh-actions:not(:empty) {
+  display: flex;
+}
 .pm-update-page .pm-vh--terse .pm-chip-btn-chevron {
   display: none;
 }
@@ -224,9 +229,31 @@ button.pm-update-action {
 .pm-review-table td:nth-child(n + 3) {
   white-space: nowrap;
 }
+.pm-review-table td.pm-review-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .pm-review-from {
   color: var(--text-muted);
 }
 .pm-review-to {
   font-weight: 600;
+}
+
+/* Notes sharing a task id, each with the way to let it keep the id. */
+.pm-conflict-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.pm-conflict-about {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

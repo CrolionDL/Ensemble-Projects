@@ -47,6 +47,8 @@ export class KanbanColumn {
     const { column } = props
     const color = column.color ?? 'var(--text-muted)'
     col.dataset.column = column.id
+    // Nothing in it: narrower, so that the ones with cards come into view. Still a place to drop on.
+    col.toggleClass('pm-kanban-col--empty', props.cards.length === 0)
     this.el = col
 
     const header = col.createDiv('pm-kanban-col-header')
@@ -96,6 +98,8 @@ export class KanbanColumn {
     }
 
     cardsEl.addEventListener('dragover', (e) => {
+      // Set by the board while a card that can't go here is dragged.
+      if (col.dataset.refusal) return
       e.preventDefault()
       cardsEl.addClass('pm-kanban-drop-target')
       const afterEl = getDragAfterElement(cardsEl, e.clientY)

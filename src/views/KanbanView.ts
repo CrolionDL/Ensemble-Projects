@@ -16,6 +16,8 @@ import {
   totalLoggedHours,
   matchesQuery,
   dueUrgency,
+  refusedEdit,
+  refusedEditText,
   getPriorityConfig,
   t,
   tn
@@ -103,10 +105,12 @@ export class KanbanView implements SubView {
         onCardDragStart: (task) => {
           this.dragTask = task
           this.dragFrom = column.id
+          this.markRefusals(board, task, column.id)
         },
         onCardDragEnd: () => {
           this.dragTask = null
           this.dragFrom = null
+          for (const el of board.querySelectorAll<HTMLElement>('[data-refusal]')) delete el.dataset.refusal
         },
         onDrop: (taskId, to) => this.handleDrop(taskId, to)
       })
@@ -206,13 +210,27 @@ export class KanbanView implements SubView {
     menu.showAtMouseEvent(e)
   }
 
+  /** Says on each column the dragged card can't go to why not. After the drag began, or it would end at once. */
+  private markRefusals(board: HTMLElement, task: Task, from: string): void {
+    const config = this.scope.configOf(task.id)
+    window.setTimeout(() => {
+      if (this.dragTask !== task) return
+      for (const el of board.querySelectorAll<HTMLElement>('.pm-kanban-col')) {
+        const to = el.dataset.column ?? ''
+        const patch = to === from ? null : this.dropPatch(task, from, to)
+        const refused = patch && refusedEdit(task, patch, config)
+        if (refused) el.dataset.refusal = refusedEditText(refused, task, config)
+      }
+    }, 0)
+  }
+
   private async handleDrop(taskId: string, to: string): Promise<void> {
     const task = this.dragTask
     const from = this.dragFrom
     if (!task || task.id !== taskId || from === null || from === to) return
     const owner = this.scope.projectOf(taskId)
     const patch = this.dropPatch(task, from, to)
-    if (!owner || !patch) return
+    if (!owner || !patch || refusedEdit(task, patch, this.scope.configOf(task.id))) return
     await this.plugin.store.updateTask(owner, task.id, patch)
     await this.onRefresh()
   }

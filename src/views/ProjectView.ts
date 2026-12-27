@@ -252,6 +252,9 @@ export class ProjectView extends ItemView {
       nonWorkingDays: structuredClone(this.nonWorkingDays)
     }
   }
+  exportsAsTable(): boolean {
+    return !isArranged(this.currentView)
+  }
   getIcon(): string {
     return 'chart-gantt'
   }

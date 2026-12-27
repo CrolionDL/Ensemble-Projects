@@ -91,13 +91,20 @@ export class GanttView implements SubView {
   private cfg!: TimelineCfg
   private drag: DragState = makeDragState()
   private link: LinkState = makeLinkState()
-  private labelWidth: number = LABEL_WIDTH
+  /** As dragged. Until then it leaves the bars most of a narrow page. */
+  private draggedWidth: number | null = null
 
-  getLabelWidth(): number {
-    return this.labelWidth
+  private get labelWidth(): number {
+    if (this.draggedWidth !== null) return this.draggedWidth
+    const width = this.container.clientWidth
+    return width ? Math.min(LABEL_WIDTH, Math.max(scaled(150), Math.round(width * 0.4))) : LABEL_WIDTH
+  }
+
+  getLabelWidth(): number | null {
+    return this.draggedWidth
   }
   setLabelWidth(w: number): void {
-    this.labelWidth = w
+    this.draggedWidth = w
   }
   private cleanupFns: (() => void)[] = []
   /** `anchorDate` lands `offset` px from the left edge; without one, at the edge. */
@@ -220,7 +227,7 @@ export class GanttView implements SubView {
     const onMouseMove = (e: MouseEvent) => {
       if (!resizing) return
       const newWidth = Math.max(scaled(150), Math.min(scaled(600), startWidth + (e.clientX - startX)))
-      this.labelWidth = newWidth
+      this.draggedWidth = newWidth
       leftPanel.style.width = `${newWidth}px`
       leftPanel.style.minWidth = `${newWidth}px`
     }

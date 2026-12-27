@@ -37,6 +37,13 @@
   background: var(--background-primary);
   border-right: 1px solid var(--background-modifier-border);
   z-index: 5;
+  container: pm-gantt-left / inline-size;
+}
+/* Short of room, the names go before the figures, which the bars show as well. */
+@container pm-gantt-left (max-width: 300px) {
+  .pm-gantt-label-progress {
+    display: none;
+  }
 }
 
 .pm-gantt-left-header {

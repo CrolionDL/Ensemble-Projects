@@ -13,6 +13,8 @@ export interface MilestonePoint {
   key?: boolean
   /** How late it is against the baseline, in words. */
   late?: string
+  /** How long its day has gone by with it unfinished, in words. */
+  over?: string
   /** How far the tasks it depends on are, in words. */
   before?: string
   tooltip?: string
@@ -212,7 +214,7 @@ function renderPoint(timeline: HTMLElement, point: MilestonePoint): { label: HTM
   const states = [
     `pm-timeline-item--${point.state}`,
     point.key && 'pm-timeline-item--key',
-    point.late && 'pm-timeline-item--late'
+    (point.late || point.over) && 'pm-timeline-item--late'
   ].filter((name): name is string => Boolean(name))
   const item = timeline.createDiv('pm-timeline-item')
   item.addClass(...states)
@@ -225,10 +227,11 @@ function renderPoint(timeline: HTMLElement, point: MilestonePoint): { label: HTM
   // Names stop after two lines, so the whole of one is a hover away.
   setTooltip(label, [point.name, point.tooltip].filter(Boolean).join('\n'))
   if (point.before) label.createDiv({ cls: 'pm-timeline-before', text: point.before })
-  if (point.key || point.late) {
+  if (point.key || point.late || point.over) {
     const notes = label.createDiv('pm-timeline-notes')
     if (point.key) notes.createSpan({ cls: 'pm-timeline-key', text: t('plan.keyShort') })
     if (point.late) notes.createSpan({ cls: 'pm-timeline-late', text: point.late })
+    if (point.over) notes.createSpan({ cls: 'pm-timeline-over', text: point.over })
   }
   const { onOpen } = point
   if (onOpen) {

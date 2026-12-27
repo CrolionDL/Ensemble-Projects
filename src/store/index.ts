@@ -1,8 +1,14 @@
-export { BaselineReasonRequiredError, draftBaselines, setBaseline } from './Baselines'
+export {
+  BaselineChangedError,
+  BaselineReasonRequiredError,
+  draftBaselines,
+  draftSignature,
+  setBaseline
+} from './Baselines'
 export type { BaselineDraft, BaselineOptions } from './Baselines'
 export { applyCopyUpdate, copyUpdates, distributeTask, SHARED_FIELDS } from './Distribution'
 export type { CopyUpdate } from './Distribution'
-export { reportSnapshots, saveSnapshots, snapshotRoot, takeSnapshot } from './Snapshots'
+export { countedRefs, reportSnapshots, saveSnapshots, snapshotRoot, takeSnapshot, taskFacts } from './Snapshots'
 export { archiveTask, collectArchivable, unarchiveTask, withoutBlockedDependents } from './ArchiveOps'
 export type { ArchiveCandidate } from './ArchiveOps'
 export { ProjectNameConflictError, ProjectStore, TaskFileNameConflictError } from './ProjectStore'

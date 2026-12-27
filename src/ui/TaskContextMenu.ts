@@ -2,7 +2,8 @@ import { Menu, Notice } from 'obsidian'
 import type PMPlugin from '#main'
 import { type Task, type Project, findTaskById, t } from '@dotpm/core'
 import { safeAsync } from '@dotpm/ui'
-import { openTaskModal, confirmDialog, confirmDuplicateSubtasks, openProjectPicker } from './ModalFactory'
+import { confirmDeleteTasks } from './confirmDelete'
+import { openTaskModal, confirmDuplicateSubtasks, openProjectPicker } from './ModalFactory'
 import { openDistributionSync } from '#modals/DistributionModal'
 import { PluginMenu } from './PluginMenu'
 
@@ -10,6 +11,8 @@ export interface TaskMenuContext {
   plugin: PMPlugin
   project: Project
   onRefresh: () => Promise<void>
+  /** Renames the task where it is listed. */
+  onRename?: () => void
 }
 
 export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContext): Menu {
@@ -26,6 +29,10 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
         })
       })
   )
+  const { onRename } = ctx
+  if (onRename) {
+    menu.addItem((item) => item.setTitle(t('taskMenu.rename')).setIcon('text-cursor-input').onClick(onRename))
+  }
   menu.addItem((item) =>
     item
       .setTitle(t('taskMenu.addSubtask'))
@@ -122,7 +129,7 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
       .setWarning(true)
       .onClick(
         safeAsync(async () => {
-          if (await confirmDialog(ctx.plugin.app, t('task.deleteConfirm', { title: task.title }))) {
+          if (await confirmDeleteTasks(ctx.plugin, [findTaskById(ctx.project, task.id) ?? task])) {
             await ctx.plugin.store.deleteTask(ctx.project, task.id)
             await ctx.onRefresh()
           }

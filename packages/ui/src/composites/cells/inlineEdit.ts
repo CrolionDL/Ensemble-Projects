@@ -5,6 +5,8 @@ export interface InlineEditOpts {
   display: HTMLElement
   inputType: 'text' | 'number'
   value: string
+  /** Emptied, it goes back to what it was. */
+  required?: boolean
   onSave: (newValue: string) => Promise<void>
 }
 
@@ -21,8 +23,13 @@ export function makeInlineEdit(opts: InlineEditOpts): void {
     if (saved) return
     saved = true
     const newVal = input.value.trim()
-    if (newVal !== value) {
-      await onSave(newVal)
+    if (newVal !== value && (newVal || !opts.required)) {
+      try {
+        await onSave(newVal)
+      } catch (err) {
+        input.replaceWith(display)
+        throw err
+      }
     } else {
       input.replaceWith(display)
     }
@@ -36,7 +43,9 @@ export function makeInlineEdit(opts: InlineEditOpts): void {
 
   input.addEventListener('blur', save)
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.isComposing) save()
+    // Both keys belong to an input method while it is composing.
+    if (ev.isComposing) return
+    if (ev.key === 'Enter') save()
     else if (ev.key === 'Escape') cancel()
   })
 }

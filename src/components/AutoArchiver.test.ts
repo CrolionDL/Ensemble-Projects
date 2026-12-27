@@ -98,6 +98,23 @@ describe('AutoArchiver', () => {
     expect(archived(project, task)).toBe(true)
   })
 
+  it('passes over a task whose id another note has too, and archives the rest', async () => {
+    settings.autoArchiveDays = 7
+    const project = await store.createProject('Roadmap', 'Projects')
+    const twice = await addTask(project, 'Twice', done(daysAgo(30)))
+    const old = await addTask(project, 'Old', done(daysAgo(30)))
+    const [file] = app.vault.getMarkdownFiles().filter(({ path }) => path === twice.filePath)
+    const text = await app.vault.read(file)
+    await app.vault.create((twice.filePath ?? '').replace('.md', ' copy.md'), text)
+    index.build()
+
+    await archiver.check()
+
+    expect(archived(project, twice)).toBe(false)
+    expect(archived(project, old)).toBe(true)
+    expect(settings.lastAutoArchiveDate).toBe(today().toString())
+  })
+
   it('runs once a day', async () => {
     settings.autoArchiveDays = 7
     settings.lastAutoArchiveDate = today().toString()

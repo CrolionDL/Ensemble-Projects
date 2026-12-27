@@ -5,9 +5,9 @@ import {
   findTaskById,
   formatDate,
   progressChoices,
-  t
+  t,
+  progressFixedReason
 } from '@dotpm/core'
-import { progressFixedReason } from '#ui/ProgressRuleFields'
 import { UPDATE_FIELDS, type DraftEntry, type UpdateDraft, type UpdateField, type UpdateValues } from './UpdateDraft'
 
 /** One value the reader changed, checked against what the notes and the rules say now. */

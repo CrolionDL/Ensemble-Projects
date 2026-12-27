@@ -1,7 +1,7 @@
 import { type App, TFile } from 'obsidian'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type PMPlugin from '#main'
-import { ProjectStore, VaultIndex } from '#store'
+import { ProjectStore, VaultIndex, takeSnapshot } from '#store'
 import { type FakeVault, makeFakeApp } from '#test/fakeVault'
 import {
   DEFAULT_SETTINGS,
@@ -16,7 +16,12 @@ import {
 } from '@dotpm/core'
 import { type DraftEntry, UpdateDraft, type UpdateField } from './UpdateDraft'
 import { evaluateDraft } from './evaluate'
+import { catchUpWithNotes } from './notes'
 import { planUpdate, saveUpdate } from './save'
+import { exportReport } from '../report/exportReport'
+import { buildReport } from '../report/reportData'
+
+vi.mock('obsidian', async (original) => ({ ...(await original<object>()), Platform: { isDesktopApp: false } }))
 
 describe('weekly update', () => {
   let vault: FakeVault
@@ -115,6 +120,78 @@ describe('weekly update', () => {
     await change('A', 'a1', 'progress', 20)
     expect(draft.count).toBe(0)
     expect(new UpdateDraft('junk').count + new UpdateDraft([null, { taskId: 1 }]).count).toBe(0)
+  })
+
+  it.each([
+    ['external: true\n', '', 'external', undefined],
+    ['', 'keyMilestone: true\n', 'keyMilestone', true],
+    ['', 'attentionLag: 3\n', 'attentionLag', 3],
+    ['', 'delayedDays: false\n', 'delayedDays', false]
+  ] as const)('leaves alone what its note was given since the draft (%s → %s)', async (was, now, field, value) => {
+    await project('A')
+    await task('A', 'a1', `progress: 20\n${was}`)
+    host.index.build()
+    await change('A', 'a1', 'progress', 50)
+    await edit('a1', was || /(?=progress: 20\n)/, now)
+    const result = await saveUpdate(host, draft, await plan())
+    expect(result?.saved).toHaveLength(1)
+    expect(note('a1')).toMatchObject({ progress: 50 })
+    expect(note('a1')[field]).toBe(value)
+  })
+
+  it('shows and saves a start that moves along with an earlier due date', async () => {
+    settings.autoSchedule = false
+    await project('A')
+    await task('A', 'a1', 'start: "2026-01-20"\ndue: "2026-01-30"\n')
+    host.index.build()
+    await change('A', 'a1', 'due', '2026-01-10')
+    const shown = await plan()
+    expect(shown.side).toMatchObject([{ taskId: 'a1', field: 'start', from: '2026-01-20', to: '2026-01-10' }])
+    const result = await saveUpdate(host, draft, shown)
+    expect(result).toMatchObject({ failed: [], sideDiffers: false })
+    expect(note('a1')).toMatchObject({ start: '2026-01-10', due: '2026-01-10' })
+  })
+
+  it('goes through the tasks of a project a set number of times, however many there are', async () => {
+    const visits = async (name: string, count: number): Promise<number> => {
+      await project(name)
+      for (let i = 0; i < count; i++) await task(name, `${name}${i}`)
+      host.index.build()
+      const loaded = await load(name)
+      let seen = 0
+      const { tasks } = loaded
+      Object.defineProperty(loaded, 'tasks', {
+        get: () => {
+          seen++
+          return tasks
+        }
+      })
+      await catchUpWithNotes(host.app, loaded)
+      return seen
+    }
+    expect(await visits('S', 5)).toBe(await visits('L', 120))
+  })
+
+  it('names no task in a report from an earlier snapshot once its permission was withdrawn during the update', async () => {
+    await project('A')
+    await task('A', 'a1', 'progress: 20\nexternal: true\nstart: "2026-01-01"\ndue: "2026-01-12"\n')
+    host.index.build()
+    const top = host.index.projectRef('A/A.md')
+    if (!top) throw new Error('no project')
+    const period = { from: '2026-01-04', next: '2026-01-20' }
+    const texts = { conclusion: '', risks: '', needs: '' }
+    const snapshot = takeSnapshot(host.index, top, '2026-01-10')
+    expect(buildReport(host.index, top, snapshot, period, texts)?.ahead).toHaveLength(1)
+
+    await change('A', 'a1', 'progress', 50)
+    await edit('a1', 'external: true\n', '')
+    await saveUpdate(host, draft, await plan())
+    host.index.build()
+    const report = buildReport(host.index, top, snapshot, period, texts)
+    if (!report) throw new Error('no report')
+    const path = await exportReport(host, top, report, 'html')
+    expect(vault.contentAt(path)).toContain('<!DOCTYPE html>')
+    expect(vault.contentAt(path)).not.toContain('a1')
   })
 
   it('holds a change back when its note took another value meanwhile', async () => {

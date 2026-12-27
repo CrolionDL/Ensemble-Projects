@@ -18,8 +18,9 @@ import {
 } from '@dotpm/core'
 import { openBaseline } from '#modals/BaselineModal'
 import { parseLimit, renderThresholdFields } from '#ui/ThresholdFields'
-import { renderMilestones } from './panels'
-import { baselineSignature, planSignature, renderBaselineCard, renderPlanStrip } from './planPanels'
+import { weeksThatFit } from './heatmap'
+import { nextMilestone, renderAttention, renderMilestones } from './panels'
+import { baselineSignature, planSignature, projectsIn, renderBaselineCard, renderPlanStrip } from './planPanels'
 import { flatRows, renderProjectTable } from './projectTable'
 
 vi.mock('#ui/ModalFactory', () => ({ openTaskByPath: vi.fn<() => Promise<void>>() }))
@@ -188,6 +189,72 @@ describe('plan panels', () => {
     renderMilestones(host, plugin, [ref(p)])
     expect(texts('.pm-timeline-key')).toEqual(['关键'])
     expect(texts('.pm-timeline-late')).toEqual(['晚 3 天'])
+  })
+
+  it('takes the next milestone from today on, and counts no cancelled one as delivered', async () => {
+    const stone = (id: string, day: number, status = 'todo'): Task =>
+      task(id, { type: 'milestone', start: '', due: DAY(day), status })
+    const p = await project('P', [
+      stone('昨天', 9),
+      stone('明天', 11),
+      stone('今天', 10),
+      stone('交付', 5, 'done'),
+      stone('取消', 6, 'cancelled')
+    ])
+    const { next, late } = nextMilestone(plugin, [ref(p)])
+    expect([next?.title, late]).toEqual(['今天', 1])
+    renderMilestones(host, plugin, [ref(p)])
+    expect(host.textContent).toContain('已完成 1/4 · 1 个已取消')
+    expect(texts('.pm-timeline-item--next .pm-timeline-name')).toEqual(['今天'])
+    expect(texts('.pm-timeline-over')).toEqual(['逾期 1 天'])
+    expect(texts('.pm-timeline-name')).not.toContain('取消')
+  })
+
+  it('says beside the state how many sub-projects are off plan, each count showing which', async () => {
+    const root = await project('总项目', [])
+    const slow = await project('慢', [task('a', { progress: 10 })], root)
+    await project('稍慢', [task('b', { progress: 43 })], root)
+    await project('准时', [task('c', { progress: 60 })], root)
+    await baseline(root)
+    const onState = vi.fn<(state: string) => void>()
+    renderPlanStrip(host, plugin, ref(root), [], undefined, onState)
+    expect(texts('.pm-off-plan')).toEqual(['1 个延期', '1 个关注'])
+    button('1 个延期', host).click()
+    expect(onState).toHaveBeenCalledWith('delayed')
+    expect(projectsIn(plugin, index.childRefs(root.filePath), 'delayed').map(({ path }) => path)).toEqual([
+      slow.filePath
+    ])
+    host.empty()
+    renderPlanStrip(host, plugin, ref(slow), [], undefined, onState)
+    expect(texts('.pm-off-plan')).toEqual([])
+  })
+
+  it('opens the rest of what needs attention in place', async () => {
+    const p = await project(
+      'P',
+      Array.from({ length: 15 }, (_, i) => task(`t${i}`, { due: DAY(9) }))
+    )
+    renderAttention(host, plugin, [ref(p)])
+    expect(texts('.pm-attention-title')).toHaveLength(12)
+    button('查看全部 15 项', host).click()
+    expect(texts('.pm-attention-title')).toHaveLength(15)
+    button('收起', host).click()
+    expect(host.querySelectorAll('.pm-hidden .pm-attention-title')).toHaveLength(3)
+  })
+
+  it('counts as overdue the very tasks its list opens', async () => {
+    const root = await project('总项目', [task('a', { due: DAY(3) })])
+    const child = await project('子项目', [task('b', { due: DAY(9) }), task('c', { due: DAY(10) })], root)
+    const due = index.openTasksDue([ref(root), ref(child)], 7).filter((entry) => entry.task.due < DAY(10))
+    expect(due.map((entry) => entry.task.title)).toEqual(['a', 'b'])
+    expect(due).toHaveLength(index.rollupSummary(ref(root)).overdue)
+  })
+
+  it('fits whole weeks beside the names', () => {
+    expect(weeksThatFit(0)).toBe(12)
+    expect(weeksThatFit(832)).toBe(10)
+    expect(weeksThatFit(2000)).toBe(12)
+    expect(weeksThatFit(300)).toBe(3)
   })
 
   it('says how far a milestone’s predecessors are, and leaves whether it is done to its status', async () => {

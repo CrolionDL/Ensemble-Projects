@@ -1,6 +1,7 @@
 import type { App, TFile } from 'obsidian'
 import {
   type SnapshotProject,
+  type SnapshotTask,
   type WeekSnapshot,
   makeId,
   sanitizeFileName,
@@ -8,13 +9,49 @@ import {
   today
 } from '@dotpm/core'
 import { keepProjectId } from './Baselines'
-import type { ProjectRef, SnapshotRef, VaultIndex } from './VaultIndex'
+import type { ProjectRef, SnapshotRef, TaskRef, VaultIndex } from './VaultIndex'
 import { ensureFolder, findIgnoringCase, projectSnapshotFolder } from './vaultFs'
 
 /** The project a snapshot is taken of: the one at the top, so that a week is always whole. */
 export function snapshotRoot(index: VaultIndex, ref: ProjectRef): ProjectRef {
   return index.ancestorRefs(ref.path)[0] ?? ref
 }
+
+export interface CountedTask {
+  task: TaskRef
+  done: boolean
+}
+
+/** Cancelled work, and work put away unfinished, is left out with everything under it. */
+export function countedRefs(index: VaultIndex, ref: ProjectRef): CountedTask[] {
+  const tasks = index.taskRefs(ref.path)
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const dropped = (task: TaskRef): boolean => {
+    const category = index.categoryOf(ref, task)
+    return category === 'cancelled' || (task.archived && category !== 'done')
+  }
+  return tasks.flatMap((task) => {
+    const seen = new Set<string>()
+    for (
+      let at: TaskRef | undefined = task;
+      at && !seen.has(at.id);
+      at = at.parentId ? byId.get(at.parentId) : undefined
+    ) {
+      if (dropped(at)) return []
+      seen.add(at.id)
+    }
+    return [{ task, done: index.categoryOf(ref, task) === 'done' }]
+  })
+}
+
+export const taskFacts = (project: ProjectRef, task: TaskRef, done: boolean): SnapshotTask => ({
+  id: task.id,
+  projectId: project.id,
+  done,
+  completed: task.completed,
+  start: task.start,
+  due: task.due
+})
 
 /** How a project and everything under it stands today. Nothing is written yet. */
 export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string = today().toString()): WeekSnapshot {
@@ -59,7 +96,8 @@ export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string =
       forecast,
       done
     })),
-    dues: refs.flatMap((ref) => index.openTasks(ref).flatMap(({ id, due }) => (due ? [{ id, due }] : [])))
+    dues: refs.flatMap((ref) => index.openTasks(ref).flatMap(({ id, due }) => (due ? [{ id, due }] : []))),
+    tasks: refs.flatMap((ref) => countedRefs(index, ref).map(({ task, done }) => taskFacts(ref, task, done)))
   }
 }
 

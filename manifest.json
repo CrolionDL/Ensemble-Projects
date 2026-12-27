@@ -6,5 +6,5 @@
   "description": "See how every project and sub-project is progressing, over plain Markdown notes. Timeline, table and board views with scheduling, dependencies and custom fields.",
   "author": "CrolionDL",
   "authorUrl": "https://github.com/CrolionDL",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

@@ -78,7 +78,10 @@ export class AutoArchiver {
       const project = await this.plugin.store.loadProjectByPath(path)
       if (!project) continue
       const statuses = this.plugin.store.configFor(project).statuses
+      // Whose id it is has to be settled first; the rest needn't wait for that.
+      const contested = new Set(this.plugin.index.findTaskIdClashes(path).map(([clash]) => clash.id))
       for (const candidate of collectArchivable(project, (status) => isTerminalStatus(status, statuses), cutoff)) {
+        if (candidate.ids.some((id) => contested.has(id))) continue
         entries.push({ project, candidate })
       }
     }

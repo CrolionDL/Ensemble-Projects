@@ -2,7 +2,13 @@ import type { App, Plugin } from 'obsidian'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { makeFakeApp, type FakeAppLike, type FakeVault } from '#test/fakeVault'
 import { DEFAULT_SETTINGS, type PMSettings, type Project, type Task, makeTask } from '@dotpm/core'
-import { BaselineReasonRequiredError, setBaseline } from './Baselines'
+import {
+  BaselineChangedError,
+  BaselineReasonRequiredError,
+  draftBaselines,
+  draftSignature,
+  setBaseline
+} from './Baselines'
 import { ProjectStore } from './ProjectStore'
 import { type ProjectPlan, type ProjectRef, VaultIndex } from './VaultIndex'
 
@@ -122,6 +128,23 @@ describe('plans', () => {
     ])
     expect(plan(p, JAN(4)).expected).toBe(20)
     expect(vault.contentAt(first.path)).toBe(note)
+  })
+
+  it('writes nothing once the dates are no longer those agreed to', async () => {
+    const p = await project('P', [task('a'), task('b')])
+    await baseline(p)
+    const source = { app: fake as unknown as App, index, store }
+    const shown = draftSignature(await draftBaselines(source, p.filePath))
+    await store.updateTask(p, 'a', { due: JAN(25) })
+    vault.resetCounts()
+    const set = (confirmed: string) => setBaseline(source, p.filePath, { reason: '改期', date: JAN(9), confirmed })
+    await expect(set(shown)).rejects.toThrow(BaselineChangedError)
+    expect(vault.createCount.size).toBe(0)
+    expect(index.baselinesOf(ref(p))).toHaveLength(1)
+    const [made] = await set(draftSignature(await draftBaselines(source, p.filePath)))
+    expect(made).toMatchObject({ version: 2, reason: '改期' })
+    expect(made.tasks.find(({ id }) => id === 'a')?.due).toBe(JAN(25))
+    expect(index.baselinesOf(ref(p))).toHaveLength(2)
   })
 
   it('counts work added since by its current dates and names it', async () => {

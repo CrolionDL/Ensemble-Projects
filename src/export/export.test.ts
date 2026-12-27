@@ -1,5 +1,5 @@
 import type { App } from 'obsidian'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, makeDefaultFilter, makeDefaultGroup, makeTask, type PMSettings } from '@dotpm/core'
 import { isSnapshot, type Snapshot } from '@dotpm/api'
 import { makeFakeApp } from '#test/fakeVault'
@@ -7,8 +7,21 @@ import type PMPlugin from '#main'
 import { ProjectScope } from '#store/ProjectScope'
 import { ProjectStore } from '#store/ProjectStore'
 import { VaultIndex } from '#store/VaultIndex'
+import { confirmDialog } from '#ui/ModalFactory'
+import type { ProjectView } from '../views/ProjectView'
+import { exportCounts, exportViewAsHtml } from './exportView'
 import { renderSnapshotHtml } from './html'
-import { buildSnapshot } from './snapshot'
+import { type ExportViewState, buildSnapshot } from './snapshot'
+
+vi.mock('obsidian', async (original) => ({ ...(await original<object>()), Platform: { isDesktopApp: false } }))
+vi.mock('#ui/ModalFactory', () => ({ confirmDialog: vi.fn() }))
+vi.mock('./html', async (original) => {
+  const real = await original<typeof import('./html')>()
+  return {
+    renderSnapshotHtml: (snapshot: Snapshot, template = '<p>__DOTPM_TITLE__</p>') =>
+      real.renderSnapshotHtml(snapshot, template)
+  }
+})
 
 const SETTINGS: PMSettings = { ...DEFAULT_SETTINGS, autoSchedule: false }
 const TEMPLATE =
@@ -91,6 +104,44 @@ describe('buildSnapshot', () => {
       nonWorkingDays: {}
     })
     expect(snapshot.personColors).toEqual({ '[[Jane Doe]]': '#c47070' })
+  })
+})
+
+describe('exportViewAsHtml', () => {
+  const asked = vi.mocked(confirmDialog)
+
+  it('says what goes in beyond the filter, writes nothing when declined, and never over an earlier file', async () => {
+    const { plugin, store, index } = fakePlugin()
+    const project = await store.createProject('Roadmap', 'Projects')
+    await store.insertTask(project, makeTask({ id: 'a', title: 'Alpha', status: 'todo' }))
+    await store.insertTask(project, makeTask({ id: 'b', title: 'Beta', status: 'done' }))
+    await store.insertTask(project, makeTask({ id: 'c', title: 'Gamma', status: 'done' }))
+    await store.archiveTask(project, 'c')
+    index.build()
+    const scope = new ProjectScope({ kind: 'project', path: project.filePath }, [project], store)
+    const state = {
+      mode: 'table',
+      filter: { ...makeDefaultFilter(), conditions: [{ field: 'status', op: 'any', value: ['todo'] }] },
+      sort: [],
+      group: makeDefaultGroup(),
+      fields: {},
+      ganttGranularity: 'week',
+      nonWorkingDays: {}
+    } as unknown as ExportViewState
+    expect(exportCounts(plugin, scope, state)).toEqual({ projects: 1, tasks: 3, archived: 1, hidden: 1 })
+
+    const view = { projectScope: scope, exportState: () => state, exportsAsTable: () => true } as unknown as ProjectView
+    const files = (): number => index.projectRefs().length + plugin.app.vault.getRoot().children.length
+    const before = files()
+    asked.mockResolvedValueOnce(false)
+    expect(await exportViewAsHtml(plugin, view)).toBeNull()
+    expect(files()).toBe(before)
+    expect(plugin.app.vault.getAbstractFileByPath('Projects/Roadmap/Roadmap snapshot.html')).toBeNull()
+    expect(asked.mock.calls[0][1]).toContain('table')
+
+    asked.mockResolvedValue(true)
+    expect(await exportViewAsHtml(plugin, view)).toBe('Projects/Roadmap/Roadmap snapshot.html')
+    expect(await exportViewAsHtml(plugin, view)).toBe('Projects/Roadmap/Roadmap snapshot 2.html')
   })
 })
 

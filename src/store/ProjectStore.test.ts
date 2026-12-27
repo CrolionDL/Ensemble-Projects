@@ -241,10 +241,14 @@ describe('ProjectStore dirty-set save efficiency', () => {
     const child2 = await addNamed(store, project, 'Child two', parent.id)
     vault.resetCounts()
 
+    const oldPath = expectDefined(parent.filePath)
     await store.updateTask(project, parent.id, { title: 'New parent' })
 
-    // Parent file is renamed (create new + trash old), not modified.
-    expect(vault.modifyCount.get(expectDefined(parent.filePath)) ?? 0).toBe(0)
+    // The parent stays the same file under a new name, then its text is written once.
+    expect(parent.filePath).not.toBe(oldPath)
+    expect(vault.trashCount.size).toBe(0)
+    expect(vault.createCount.size).toBe(0)
+    expect(vault.modifyCount.get(expectDefined(parent.filePath))).toBe(1)
     // Children stay at the same path but get rewritten because their Parent link broke.
     expect(vault.modifyCount.get(expectDefined(child1.filePath))).toBe(1)
     expect(vault.modifyCount.get(expectDefined(child2.filePath))).toBe(1)

@@ -16,6 +16,7 @@ import {
 } from 'obsidian'
 import type PMPlugin from '#main'
 import {
+  type ConflictChoice,
   type Project,
   type Task,
   type TaskModule,
@@ -25,6 +26,8 @@ import {
   formatDateShort,
   makeTask,
   findTaskById,
+  mergeEdits,
+  ReadableError,
   flattenTasks,
   getDefaultStatusId,
   getDefaultPriorityId,
@@ -35,7 +38,9 @@ import {
 import { distributeTask, TaskFileNameConflictError } from '#store'
 import { type CrumbAncestor, renderBreadcrumb, safeAsync } from '@dotpm/ui'
 import { saveShortcutLabel } from '../utils'
-import { confirmDialog, openTaskByPath } from '#ui/ModalFactory'
+import { confirmDeleteTasks } from '#ui/confirmDelete'
+import { openTaskByPath } from '#ui/ModalFactory'
+import { resolveEditConflicts } from './EditConflictModal'
 import { renderUpButton, taskCrumbs } from '#ui/pageNav'
 import { renderPersonPicker } from '#ui/PersonPicker'
 import { inheritedDue, renderTaskFormFields } from './TaskFormFields'
@@ -62,6 +67,12 @@ export interface TaskEditorHost {
 const differ = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size !== b.size || [...a].some((entry) => !b.has(entry))
 
+/** The reader went back to the editor instead of choosing between two edits. Nothing was written. */
+class SaveStoppedError extends Error {}
+
+/** The task isn't in its project any more. */
+class TaskGoneError extends Error {}
+
 export class TaskEditor implements HoverParent {
   hoverPopover: HoverPopover | null = null
   private task: Task
@@ -73,6 +84,8 @@ export class TaskEditor implements HoverParent {
   private originalParentId: string | null
   private cancelled = false
   private saved = false
+  /** Set once the editor is on its way out and can't be returned to. */
+  private closing = false
   private persistPromise: Promise<void> | null = null
   private noteSuggest: NoteLinkSuggest | null = null
   private descResizeObserver: ResizeObserver | null = null
@@ -175,7 +188,8 @@ export class TaskEditor implements HoverParent {
       if (conflict) {
         new Notice(t('taskEditor.notSavedConflict', { name: conflict.fileName }))
       } else {
-        void this.persistTask()
+        this.closing = true
+        void this.persistOnClose()
       }
     }
     if (this.saveKeyHandler) {
@@ -187,6 +201,18 @@ export class TaskEditor implements HoverParent {
     this.descResizeObserver?.disconnect()
     this.descResizeObserver = null
     this.containerEl?.empty()
+  }
+
+  /** The editor is gone by now, so whatever stops the save has to say so by itself. */
+  private async persistOnClose(): Promise<void> {
+    try {
+      await this.persistTask()
+    } catch (err) {
+      if (!(err instanceof TaskGoneError)) console.error('[PM]', err)
+      const key = err instanceof TaskGoneError ? 'taskEditor.goneClosed' : 'taskEditor.closeFailed'
+      const why = err instanceof ReadableError ? ` ${err.message}` : ''
+      new Notice(t(key, { title: this.task.title }) + why, 10_000)
+    }
   }
 
   private persistTask(): Promise<void> {
@@ -224,17 +250,25 @@ export class TaskEditor implements HoverParent {
   }
 
   /**
-   * Only what changed. The editor works on a copy taken when it opened, so saving the
-   * whole task would write its stale view of every other field back over disk.
+   * Only what changed. The editor works on a copy taken when it opened, so the edits are
+   * carried over to the task as it is now. Where both were changed, the reader decides.
    */
-  private changedFields(): Partial<Task> {
-    const patch: Partial<Task> = {}
-    for (const key of Object.keys(this.task) as (keyof Task)[]) {
-      if (JSON.stringify(this.task[key]) !== JSON.stringify(this.original[key])) {
-        Object.assign(patch, { [key]: this.task[key] })
-      }
+  private async changedFields(): Promise<Partial<Task>> {
+    let choice: ConflictChoice | null = null
+    let shown = ''
+    for (;;) {
+      const live = findTaskById(this.project, this.task.id)
+      if (!live) throw new TaskGoneError()
+      await this.plugin.store.loadTaskBody(live)
+      const { patch, conflicts } = mergeEdits(this.original, this.task, live, choice ?? 'mine')
+      const listed = JSON.stringify(conflicts)
+      if (!conflicts.length || (choice && listed === shown)) return patch
+      const config = this.plugin.store.configFor(this.project)
+      choice = await resolveEditConflicts(this.app, conflicts, config, !this.closing)
+      if (!choice && !this.closing) throw new SaveStoppedError()
+      choice ??= 'theirs'
+      shown = listed
     }
-    return patch
   }
 
   private async runPersist(): Promise<void> {
@@ -243,7 +277,7 @@ export class TaskEditor implements HoverParent {
       await this.plugin.store.insertTask(this.project, this.task, this.parentId)
       this.plugin.lastTaskProject = this.project.filePath
     } else {
-      const patch = this.changedFields()
+      const patch = await this.changedFields()
       const moved = this.parentId !== this.originalParentId
       const relinked = differ(this.blocks, this.originalBlocks) || differ(this.targets, this.originalTargets)
       if (Object.keys(patch).length === 0 && !moved && !relinked) return
@@ -414,7 +448,8 @@ export class TaskEditor implements HoverParent {
         .setWarning(true)
         .onClick(
           safeAsync(async () => {
-            if (await confirmDialog(this.app, t('task.deleteConfirm', { title: this.task.title }))) {
+            const live = findTaskById(this.project, this.task.id) ?? this.task
+            if (await confirmDeleteTasks(this.plugin, [live])) {
               await this.plugin.store.deleteTask(this.project, this.task.id)
               await this.onSave(this.task, this.project)
               this.cancelled = true
@@ -813,8 +848,13 @@ export class TaskEditor implements HoverParent {
           showTitleError(t('taskEditor.titleConflict', { name: err.fileName }))
           return
         }
+        if (err instanceof SaveStoppedError) return
+        if (err instanceof TaskGoneError) {
+          new Notice(t('taskEditor.gone'), 10_000)
+          return
+        }
         console.error('[PM]', err)
-        new Notice(t('common.somethingWentWrong'))
+        new Notice(err instanceof ReadableError ? err.message : t('common.somethingWentWrong'))
       } finally {
         saving = false
       }

@@ -26,7 +26,8 @@ import {
   tidyProjectFields,
   tn,
   today,
-  withDefault
+  withDefault,
+  planStateLabel
 } from '@dotpm/core'
 import {
   ChipButton,
@@ -62,13 +63,13 @@ import { openProjectCreate } from '#ui/ModalFactory'
 import { NativeHeader, renderPageHeader } from '#ui/pageNav'
 import { renderPageTabs } from '#ui/pageHead'
 import type { ProjectRef } from '#store'
-import { renderAttention, renderMilestones } from './panels'
+import { dueStat, nextMilestone, renderAttention, renderMilestones } from './panels'
 import { openReport } from '#modals/ReportModal'
 import { openSnapshot } from '#modals/SnapshotModal'
 import { renderHeatmap } from './heatmap'
-import { renderPlanStrip } from './planPanels'
+import { type OffPlan, offPlanStat, projectsIn, renderPlanStrip } from './planPanels'
 import { projectListItems } from './ProjectListRenderer'
-import { projectGroupLabel, renderProjectTable } from './projectTable'
+import { flatRows, projectGroupLabel, renderProjectTable } from './projectTable'
 import { dressMenu, PluginMenu } from '#ui/PluginMenu'
 
 export const PM_DASHBOARD_VIEW_TYPE = 'ensemble-dashboard'
@@ -81,6 +82,9 @@ const sortFields = (): SortField<ProjectSortKey>[] => [
 
 const groupLabel = (group: ProjectGroupBy): string =>
   ({ none: t('header.groupNone'), folder: t('header.groupFolder'), tag: t('header.groupTag') })[group]
+
+/** Up to this many projects open their details at once when narrowed to. */
+const FEW = 3
 
 export class DashboardView extends ItemView {
   private plugin: PMPlugin
@@ -104,9 +108,16 @@ export class DashboardView extends ItemView {
   private fieldsButton: ChipButton | null = null
   private items: ProjectListItem[] = []
   private shown = 0
-  /** The project whose details are open in the progress rows. */
   /** The projects whose details are open. */
   private opened = new Set<string>()
+  /** Narrows the projects to those off plan, keeping what was open before. */
+  private only: { state: OffPlan; before: Set<string> } | null = null
+  private emptyEl!: HTMLElement
+  private pageEl!: HTMLElement
+  private summaryEl!: HTMLElement
+  private mainEl!: HTMLElement
+  private restEl!: HTMLElement
+  private sideEl!: HTMLElement
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -161,9 +172,19 @@ export class DashboardView extends ItemView {
     root.addClass('pm-root')
     this.headerEl = root.createDiv('pm-vh-mount')
     this.topEl = this.headerEl.createDiv()
-    this.toolsEl = this.headerEl.createDiv()
     this.native = new NativeHeader(this, this.plugin)
     this.bodyEl = root.createDiv('pm-content pm-project-list-container')
+    this.emptyEl = this.bodyEl.createDiv()
+    this.pageEl = this.bodyEl.createDiv()
+    this.summaryEl = this.pageEl.createDiv()
+    const grid = this.pageEl.createDiv('pm-page-grid')
+    const main = grid.createDiv('pm-page-main')
+    // Right over the list, the only thing it changes. It stays put while the rest is redrawn, focus and all.
+    const list = main.createDiv('pm-list-block')
+    this.toolsEl = list.createDiv('pm-list-tools')
+    this.mainEl = list.createDiv()
+    this.restEl = main.createDiv('pm-page-main')
+    this.sideEl = grid.createDiv('pm-page-side')
     // An untouched list opens with the starred view.
     const starred = this.plugin.settings.projectListViews.find((view) => view.isDefault)
     if (starred && !this.state.activeViewId && sameValue(this.state, makeDefaultProjectList())) {
@@ -509,54 +530,104 @@ export class DashboardView extends ItemView {
     )
     this.shown = shown
     this.syncHeader(shown, total)
-    this.bodyEl.empty()
-
+    const { scrollTop } = this.bodyEl
+    for (const el of [this.emptyEl, this.summaryEl, this.mainEl, this.restEl, this.sideEl]) el.empty()
+    this.pageEl.toggleClass('pm-hidden', total === 0)
     if (total === 0) {
       this.renderNothing()
-      return
-    }
-    if (!groups.length) {
-      new EmptyState(this.bodyEl)
-        .setIcon('search-x')
-        .setTitle(t('list.noMatch'))
-        .setAction(t('filter.clearAllFilters'), () => {
-          this.state.filter = {}
-          this.text = ''
-          this.renderHeader()
-          this.changed()
-        })
       return
     }
     const roots = plugin.index.rootRefs()
     const refs = roots.flatMap((ref) => [ref, ...plugin.index.descendantRefs(ref.path)])
     const [only] = roots.length === 1 ? roots : []
-    if (only) renderPlanStrip(this.bodyEl, plugin, only)
-    this.renderSummary(refs)
-    const grid = this.bodyEl.createDiv('pm-page-grid')
-    const main = grid.createDiv('pm-page-main')
-    renderAttention(grid.createDiv('pm-page-side'), plugin, refs)
+    const searched = isProjectQueryActive(this.state.filter, this.text)
+    if (searched) this.only = null
+    // Everything but the list goes by all projects, which has to be said once the list doesn't.
+    const scope = searched || this.only ? t('header.allProjects') : ''
+    if (scope) this.summaryEl.createDiv({ cls: 'pm-scope-note', text: scope })
+    if (only) renderPlanStrip(this.summaryEl, plugin, only, [], undefined, (state) => this.showOnly(state))
+    this.renderSummary(refs, !only)
+    this.renderProjects(groups, refs, !only, searched ? t('list.matches', { shown, total }) : '')
+    const heat = roots.flatMap((root) => [
+      { ref: root, level: 'head' as const },
+      ...plugin.index.childRefs(root.path).map((ref) => ({ ref, level: 'child' as const }))
+    ])
+    renderHeatmap(this.restEl, plugin, heat, this.leaf, { scope, redraw: () => this.renderList() })
+    renderMilestones(this.restEl, plugin, refs, scope)
+    renderAttention(this.sideEl, plugin, refs, scope)
+    this.bodyEl.scrollTop = scrollTop
+  }
+
+  /** The projects in one state, opened where they are few, or the whole list again. */
+  private showOnly(state: OffPlan | null): void {
+    const { index } = this.plugin
+    const before = this.only?.before ?? this.opened
+    this.only = state && { state, before }
+    const found = state ? projectsIn(this.plugin, index.projectRefs(), state).map((ref) => ref.path) : []
+    this.opened = state ? new Set(found.length <= FEW ? found : []) : before
+    if (state && isProjectQueryActive(this.state.filter, this.text)) {
+      this.state.filter = {}
+      this.text = ''
+      void this.plugin.saveSettings()
+    }
+    this.renderList()
+    if (state) this.toolsEl.scrollIntoView({ block: 'nearest' })
+  }
+
+  private renderProjects(
+    groups: ReturnType<typeof arrangeProjects>['groups'],
+    refs: ProjectRef[],
+    noteByDate: boolean,
+    matches: string
+  ): void {
+    const { plugin } = this
+    const main = this.mainEl
+    const { only } = this
+    const found = only ? projectsIn(plugin, refs, only.state) : []
+    if (only && !found.length) {
+      // The last of them was put right.
+      this.opened = only.before
+      this.only = null
+    }
+    if (!groups.length) {
+      new EmptyState(main)
+        .setIcon('search-x')
+        .setTitle(t('list.noMatch'))
+        .setAction(t('filter.clearAllFilters'), () => this.clearQuery())
+      return
+    }
     renderProjectTable(main, {
       plugin,
       title: t('plan.projectProgress'),
-      noteByDate: !only,
-      fields: this.shownFields(),
-      groups: groups.map(({ key, rows, count }) => ({
-        rows: rows.flatMap(({ item, ...row }) => {
-          const ref = plugin.index.projectRef(item.path)
-          return ref ? [{ ...row, ref }] : []
-        }),
-        ...(key !== null && {
-          heading: {
-            label: projectGroupLabel(this.state.group, key),
-            count,
-            collapsed: this.collapsedGroups.has(key),
-            onToggle: () => {
-              if (!this.collapsedGroups.delete(key)) this.collapsedGroups.add(key)
-              this.renderList()
-            }
+      noteByDate,
+      narrowed: this.only
+        ? {
+            label: t('plan.onlyState', { state: planStateLabel(this.only.state) }),
+            onClear: () => this.showOnly(null)
           }
-        })
-      })),
+        : matches
+          ? { label: matches, onClear: () => this.clearQuery() }
+          : undefined,
+      fields: this.shownFields(),
+      groups: this.only
+        ? [{ rows: flatRows(found) }]
+        : groups.map(({ key, rows, count }) => ({
+            rows: rows.flatMap(({ item, ...row }) => {
+              const ref = plugin.index.projectRef(item.path)
+              return ref ? [{ ...row, ref }] : []
+            }),
+            ...(key !== null && {
+              heading: {
+                label: projectGroupLabel(this.state.group, key),
+                count,
+                collapsed: this.collapsedGroups.has(key),
+                onToggle: () => {
+                  if (!this.collapsedGroups.delete(key)) this.collapsedGroups.add(key)
+                  this.renderList()
+                }
+              }
+            })
+          })),
       opened: this.opened,
       onOpen: (path, open) => {
         if (open) this.opened.add(path)
@@ -600,38 +671,50 @@ export class DashboardView extends ItemView {
       openProject: (path, event) => plugin.router.openProjectLink(path, clickTarget(event, this.leaf)),
       redraw: () => this.renderList()
     })
-    const heat = roots.flatMap((root) => [
-      { ref: root, level: 'head' as const },
-      ...plugin.index.childRefs(root.path).map((ref) => ({ ref, level: 'child' as const }))
-    ])
-    renderHeatmap(main, plugin, heat, this.leaf, { redraw: () => this.renderList() })
-    renderMilestones(main, plugin, refs)
+  }
+
+  private clearQuery(): void {
+    this.state.filter = {}
+    this.text = ''
+    this.renderHeader()
+    this.changed()
   }
 
   /** The live projects as a whole, whatever the list below is filtered to. */
-  private renderSummary(refs: ProjectRef[]): void {
+  private renderSummary(refs: ProjectRef[], states: boolean): void {
     const { index } = this.plugin
     const totals = refs.map((ref) => index.summary(ref))
-    const sum = (key: 'done' | 'total' | 'overdue'): number => totals.reduce((acc, entry) => acc + entry[key], 0)
+    const sum = (key: 'done' | 'total'): number => totals.reduce((acc, entry) => acc + entry[key], 0)
     const latest = index.rootRefs().reduce((last, ref) => {
       const finish = index.finishOf(ref)
       return finish > last ? finish : last
     }, '')
     const now = today().toString()
-    const upcoming = this.plugin.index.openTasksDue(refs, 7).filter(({ task }) => task.due >= now).length
-    const [next] = refs
-      .flatMap((ref) => index.openTasks(ref))
-      .filter((task) => task.type === 'milestone' && task.due !== '')
-      .sort((a, b) => a.due.localeCompare(b.due))
-    const overdue = sum('overdue')
-    renderMetricStrip(this.bodyEl, [
+    const due = index.openTasksDue(refs, 7)
+    const { next, late } = nextMilestone(this.plugin, refs)
+    const offPlan = states ? offPlanStat(this.plugin, refs, (state) => this.showOnly(state)) : null
+    renderMetricStrip(this.summaryEl, [
+      ...(offPlan ? [offPlan] : []),
       { label: t('overview.tasks'), value: `${sum('done')}/${sum('total')}`, sub: t('overview.done') },
-      { label: t('overview.overdue'), value: String(overdue), sub: t('overview.pastDue'), alert: overdue > 0 },
-      { label: t('panel.dueSoon'), value: String(upcoming), sub: t('panel.dueSoonSub') },
+      dueStat(
+        this.plugin,
+        t('overview.overdue'),
+        t('overview.pastDue'),
+        due.filter(({ task }) => task.due < now),
+        true
+      ),
+      dueStat(
+        this.plugin,
+        t('panel.dueSoon'),
+        t('panel.dueSoonSub'),
+        due.filter(({ task }) => task.due >= now)
+      ),
       {
         label: t('panel.nextMilestone'),
         value: next?.title ?? '—',
-        sub: next ? formatDateLong(next.due) : t('overview.noMilestones')
+        sub:
+          [next && formatDateLong(next.due), late && tn('panel.milestonesLate', late)].filter(Boolean).join(' · ') ||
+          t('overview.noMilestones')
       },
       { label: t('overview.latestDue'), value: formatDateLong(latest) || '—', sub: t('panel.latestDueSub') }
     ])
@@ -639,7 +722,7 @@ export class DashboardView extends ItemView {
 
   private renderNothing(): void {
     const { index } = this.plugin
-    const state = new EmptyState(this.bodyEl).setIcon('folder-kanban')
+    const state = new EmptyState(this.emptyEl).setIcon('folder-kanban')
     if (!index.ready) {
       state.setTitle(t('list.looking'))
       return

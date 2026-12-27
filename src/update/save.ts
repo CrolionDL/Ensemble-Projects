@@ -1,5 +1,5 @@
 import type PMPlugin from '#main'
-import { type Project, type Task, findTaskById, flattenTasks, t } from '@dotpm/core'
+import { type Project, type Task, duePatch, findTaskById, flattenTasks, t } from '@dotpm/core'
 import type { TaskSource } from '#store'
 import type { UpdateDraft, UpdateValues } from './UpdateDraft'
 import { type DraftChange, dropSatisfied, evaluateDraft, missingChanges, valueText } from './evaluate'
@@ -104,7 +104,10 @@ async function write(
   }
   for (const { project, patches } of jobs) {
     await attempt(project, () =>
-      store.updateTasks(project, [...patches.keys()], (task) => ({ ...patches.get(task.id) }))
+      store.updateTasks(project, [...patches.keys()], (task) => {
+        const patch = { ...patches.get(task.id) }
+        return patch.due === undefined ? patch : { ...patch, ...duePatch(task, patch.due) }
+      })
     )
   }
   await settle?.()

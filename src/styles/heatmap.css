@@ -3,7 +3,6 @@
   flex-wrap: wrap;
 }
 button.pm-plan-link.pm-heat-save {
-  margin-left: auto;
   font-size: var(--font-ui-smaller);
 }
 .pm-heat-scroll {
@@ -11,7 +10,6 @@ button.pm-plan-link.pm-heat-save {
 }
 .pm-heat {
   width: 100%;
-  min-width: 880px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 2px;
@@ -44,6 +42,12 @@ button.pm-plan-link.pm-heat-save {
   gap: 8px;
   max-width: 260px;
   font-weight: 400;
+}
+.pm-heat-scroll--narrow .pm-heat th:first-child {
+  width: 120px;
+}
+.pm-heat-scroll--narrow .pm-heat-row--child .pm-heat-name {
+  padding-left: 8px;
 }
 .pm-heat-row--head .pm-heat-name {
   font-weight: 600;
@@ -373,14 +377,28 @@ button.pm-week-row:focus-visible {
   height: 1400px;
 }
 
-.pm-report-auto {
+.pm-report-preview {
+  display: block;
+  width: 100%;
+  height: 340px;
   margin: 4px 0 0;
-  padding: 10px 14px;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
-  background: var(--background-secondary);
+  background: #fff;
+}
+.pm-report-status:empty {
+  display: none;
+}
+.pm-report-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text-muted);
   font-size: var(--font-ui-small);
-  line-height: 1.6;
+}
+.pm-report-status--failed {
+  color: var(--text-error);
 }
 .pm-report-more .pm-baseline-reason {
   margin-top: 8px;
@@ -439,4 +457,11 @@ button.pm-week-row:focus-visible {
 .pm-baseline-stone--key {
   outline: 1.5px solid var(--color-purple);
   outline-offset: 1.5px;
+}
+
+.pm-heat-pager {
+  margin-left: auto;
+}
+.pm-heat-pager .is-disabled {
+  opacity: 0.35;
 }

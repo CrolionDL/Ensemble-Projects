@@ -1,13 +1,14 @@
 import {
   type PlanStatus,
   type SnapshotProject,
+  type SnapshotTask,
   type StateThresholds,
   type WeekSnapshot,
   STATE_THRESHOLDS,
   Temporal,
   parsePlainDate
 } from '@dotpm/core'
-import type { ProjectRef, TaskRef, VaultIndex } from '#store'
+import { type ProjectRef, type TaskRef, type VaultIndex, countedRefs, taskFacts } from '#store'
 import { type PeriodChange, periodChanges, pointsSince, writeConclusion } from './changes'
 
 /** What is added by hand to a report, all of it optional. One paragraph or point to a line. */
@@ -72,6 +73,8 @@ export interface ReportCandidate {
   kind: ReportKind
   task: TaskRef
   project: ProjectRef
+  completed: string
+  due: string
 }
 
 export function defaultPeriod(date: string, earlier: WeekSnapshot[]): ReportPeriod {
@@ -102,36 +105,30 @@ function subtreeOf(snapshot: WeekSnapshot, projectId: string): { project: Snapsh
 const sameThresholds = (a: StateThresholds, b: StateThresholds): boolean =>
   STATE_THRESHOLDS.every((key) => a[key] === b[key])
 
-export interface CountedTask {
-  task: TaskRef
-  done: boolean
-}
-
 /** The projects of a snapshot that a report on `ref` takes in, as they are now. */
 export function projectsIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): ProjectRef[] {
   const inReport = new Set(subtreeOf(snapshot, ref.id)?.map(({ project }) => project.id))
   return [ref, ...index.descendantRefs(ref.path, true)].filter((project) => inReport.has(project.id))
 }
 
-/** Cancelled work, and work put away unfinished, is left out with everything under it. */
-export function countedTasks(index: VaultIndex, ref: ProjectRef): CountedTask[] {
-  const tasks = index.taskRefs(ref.path)
-  const byId = new Map(tasks.map((task) => [task.id, task]))
-  const dropped = (task: TaskRef): boolean => {
-    const category = index.categoryOf(ref, task)
-    return category === 'cancelled' || (task.archived && category !== 'done')
+/** A task as the snapshot has it, or as it is now where the snapshot is too old to say. */
+export interface PeriodTask extends SnapshotTask {
+  /** Null once it was deleted: with no note, nothing allows it to be named. */
+  task: TaskRef | null
+  project: ProjectRef
+}
+
+export function tasksIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): PeriodTask[] {
+  const projects = projectsIn(index, ref, snapshot)
+  if (!snapshot.tasks) {
+    return projects.flatMap((project) =>
+      countedRefs(index, project).map(({ task, done }) => ({ ...taskFacts(project, task, done), task, project }))
+    )
   }
-  return tasks.flatMap((task) => {
-    const seen = new Set<string>()
-    for (
-      let at: TaskRef | undefined = task;
-      at && !seen.has(at.id);
-      at = at.parentId ? byId.get(at.parentId) : undefined
-    ) {
-      if (dropped(at)) return []
-      seen.add(at.id)
-    }
-    return [{ task, done: index.categoryOf(ref, task) === 'done' }]
+  const byId = new Map(projects.map((project) => [project.id, project]))
+  return snapshot.tasks.flatMap((facts) => {
+    const project = byId.get(facts.projectId)
+    return project ? [{ ...facts, task: index.task(facts.id) ?? null, project }] : []
   })
 }
 
@@ -145,24 +142,20 @@ export function reportCandidates(
   snapshot: WeekSnapshot,
   period: ReportPeriod
 ): ReportCandidate[] {
-  const projects = projectsIn(index, ref, snapshot)
   const gates = new Set(snapshot.milestones.map((milestone) => milestone.id))
   const { date } = snapshot
   // In a set order, since the index lists a note last once it was written to.
-  const order = ({ task }: ReportCandidate): string => `${task.completed || task.due || '9'} ${task.title}`
-  const found = projects.flatMap((project) =>
-    countedTasks(index, project).flatMap(({ task, done }): ReportCandidate[] => {
-      if (gates.has(task.id)) return [{ kind: 'milestone', task, project }]
-      if (done && task.completed && task.completed <= date) {
-        return task.completed >= period.from ? [{ kind: 'done', task, project }] : []
-      }
-      // Finished without a day, so nothing says which period it belongs to.
-      if (done && !task.completed) return []
-      const starts = task.start && task.start <= period.next
-      const ends = task.due && task.due <= period.next
-      return starts || ends ? [{ kind: 'ahead', task, project }] : []
-    })
-  )
+  const order = ({ task, completed, due }: ReportCandidate): string => `${completed || due || '9'} ${task.title}`
+  const found = tasksIn(index, ref, snapshot).flatMap((entry): ReportCandidate[] => {
+    const { task, project, done, completed, start, due } = entry
+    if (!task) return []
+    const candidate = (kind: ReportKind): ReportCandidate[] => [{ kind, task, project, completed, due }]
+    if (gates.has(task.id)) return candidate('milestone')
+    if (done && completed && completed <= date) return completed >= period.from ? candidate('done') : []
+    // Finished without a day, so nothing says which period it belongs to.
+    if (done && !completed) return []
+    return (start && start <= period.next) || (due && due <= period.next) ? candidate('ahead') : []
+  })
   return found.sort((a, b) => order(a).localeCompare(order(b)))
 }
 
@@ -188,22 +181,25 @@ export function buildReport(
   if (!tree) return null
   const [{ project: top }] = tree
   const changes = periodChanges(index, ref, snapshot, period)
+  const named = new Map([ref, ...index.descendantRefs(ref.path, true)].map(({ id, title }) => [id, title]))
   const projects = tree.map(({ project, depth }) => ({
     ...project,
+    // Names go by today: an earlier one may have been changed for being too telling.
+    title: named.get(project.id) ?? project.title,
     depth,
     points: pointsSince(project, changes.previous),
     ownThresholds: !sameThresholds(project, top)
   }))
   const shown = reportCandidates(index, ref, snapshot, period).filter(({ task }) => isExternal(task))
-  const listed = (kind: ReportKind, day: (task: TaskRef) => string): ReportTask[] =>
+  const listed = (kind: ReportKind, day: 'completed' | 'due'): ReportTask[] =>
     shown
       .filter((entry) => entry.kind === kind)
-      .map(({ task, project }) => ({ title: task.title, project: project.title, date: day(task) }))
+      .map(({ task, project, [day]: date }) => ({ title: task.title, project: project.title, date }))
       .sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || a.title.localeCompare(b.title))
   const open = new Map(shown.filter((entry) => entry.kind === 'milestone').map((entry) => [entry.task.id, entry]))
   return {
     ...period,
-    title: top.title,
+    title: projects[0].title,
     date: snapshot.date,
     overall: projects[0],
     projects,
@@ -211,9 +207,16 @@ export function buildReport(
       .flatMap((milestone): ReportMilestone[] => {
         const entry = open.get(milestone.id)
         if (!entry) return []
-        const { title, planned, forecast, done } = milestone
+        const { planned, forecast, done } = milestone
         return [
-          { title, project: entry.project.title, date: planned, forecast, done, late: daysLate(planned, forecast) }
+          {
+            title: entry.task.title,
+            project: entry.project.title,
+            date: planned,
+            forecast,
+            done,
+            late: daysLate(planned, forecast)
+          }
         ]
       })
       .sort((a, b) => a.date.localeCompare(b.date)),
@@ -226,8 +229,8 @@ export function buildReport(
         from,
         date: to
       })),
-    done: listed('done', (task) => task.completed),
-    ahead: listed('ahead', (task) => task.due),
+    done: listed('done', 'completed'),
+    ahead: listed('ahead', 'due'),
     conclusion: [...writeConclusion(projects, changes), ...lines(texts.conclusion)],
     risks: lines(texts.risks),
     needs: lines(texts.needs)

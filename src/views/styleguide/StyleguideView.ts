@@ -644,7 +644,7 @@ export class StyleguideView extends ItemView {
 
   private renderMetricStrip(): void {
     const sec = this.section('MetricStrip', 'metric-strip')
-    const row = this.row(sec, 'four stats, one with a progress bar, one flagged')
+    const row = this.row(sec, 'four stats, one with a progress bar, one flagged and opening what it counts')
     renderMetricStrip(row, [
       {
         label: 'Progress',
@@ -655,7 +655,7 @@ export class StyleguideView extends ItemView {
         }
       },
       { label: 'Tasks', value: '30 of 48', sub: 'done' },
-      { label: 'Overdue', value: '4', sub: 'tasks past due', alert: true },
+      { label: 'Overdue', value: '4', sub: 'tasks past due', alert: true, openLabel: 'Show these tasks', onOpen: noop },
       {
         label: 'Time',
         value: '',
@@ -669,12 +669,12 @@ export class StyleguideView extends ItemView {
 
   private renderMilestoneTimeline(): void {
     const sec = this.section('MilestoneTimeline', 'milestone-timeline')
-    const row = this.row(sec, 'done / next / planned, with a crowded pair on the lower row')
+    const row = this.row(sec, 'done / past due / next / planned, with a crowded pair on the lower row')
     renderMilestoneTimeline(
       row,
       [
         { name: 'Feature freeze', dateLabel: "Jul 24, '26", pos: 4, state: 'done' },
-        { name: 'Internal beta', dateLabel: "Aug 7, '26", pos: 30, state: 'done' },
+        { name: 'Internal beta', dateLabel: "Aug 7, '26", pos: 30, state: 'plan', over: '5 days past due' },
         { name: 'Public beta', dateLabel: "Sep 12, '26", pos: 55, state: 'next' },
         { name: 'Store submission', dateLabel: "Sep 20, '26", pos: 62, state: 'plan' },
         { name: 'GA release', dateLabel: "Oct 30, '26", pos: 96, state: 'plan' }

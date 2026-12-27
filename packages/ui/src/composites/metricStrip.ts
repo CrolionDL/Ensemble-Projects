@@ -7,6 +7,9 @@ export interface MetricStat {
   /** Rendered after the note under the value: links to what it speaks of. */
   links?: { text: string; onClick: () => void }[]
   alert?: boolean
+  /** Given, the value is a button that opens what it counts. */
+  onOpen?: (anchor: HTMLElement) => void
+  openLabel?: string
 }
 
 /** The stats row at the top of a project overview: one bordered shell, one cell per stat. */
@@ -17,7 +20,12 @@ export function renderMetricStrip(parent: HTMLElement, stats: MetricStat[]): HTM
     cell.createDiv({ cls: 'pm-metric-label', text: stat.label })
     const value = cell.createDiv('pm-metric-value')
     if (stat.alert) value.addClass('pm-metric-value--alert')
-    if (stat.value) value.createSpan({ text: stat.value })
+    const { onOpen } = stat
+    if (onOpen) {
+      const button = value.createEl('button', { cls: 'pm-metric-open', text: stat.value })
+      if (stat.openLabel) button.setAttr('aria-label', `${stat.value} · ${stat.openLabel}`)
+      button.addEventListener('click', () => onOpen(button))
+    } else if (stat.value) value.createSpan({ text: stat.value })
     stat.extra?.(value)
     if (!stat.sub && !stat.links?.length) continue
     const sub = cell.createDiv({ cls: 'pm-metric-sub', text: stat.sub ?? '' })

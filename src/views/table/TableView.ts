@@ -1,7 +1,9 @@
 import { Notice, type KeymapEventHandler, type Scope } from 'obsidian'
+import { confirmDeleteTasks } from '#ui/confirmDelete'
 import { confirmDialog } from '#ui/ModalFactory'
 import type PMPlugin from '#main'
 import {
+  ReadableError,
   makeDefaultGroup,
   t,
   tn,
@@ -16,13 +18,38 @@ import { personKeyer, type ProjectScope } from '#store'
 import { safeAsync, tableGroupField } from '@dotpm/ui'
 import type { SubView } from '../SubView'
 import { collapsedTaskIds } from '../collapse'
-import { renderTable, refreshTableBody, handleTableKeyDown, ROW_HEIGHT_ESTIMATE } from './TableRenderer'
+import {
+  getSelectableIds,
+  renderTable,
+  refreshTableBody,
+  handleTableKeyDown,
+  ROW_HEIGHT_ESTIMATE
+} from './TableRenderer'
 import type { TableState } from './TableRenderer'
 import { updateSelectAllCheckbox } from './TableRow'
 import { renderBulkActionBar } from './BulkActionBar'
+import { type BulkEdit, planBulkEdit } from './bulkEdits'
 import type { BulkAction } from './BulkActionBar'
 
-const TABLE_KEYS = ['Escape', 'ArrowDown', 'ArrowUp', 'j', 'k', 'Enter', 'e', 'Delete', 'Backspace']
+const TABLE_KEYS = ['Escape', 'ArrowDown', 'ArrowUp', 'j', 'k', 'Enter', 'e', 'F2', 'Delete', 'Backspace']
+
+const MAX_NAMED = 5
+
+/** The change a bulk action makes to a task's own values, or null where it does something else. */
+function bulkEditOf(action: BulkAction): BulkEdit | null {
+  switch (action.type) {
+    case 'set-status':
+      return { status: action.status }
+    case 'set-priority':
+      return { priority: action.priority }
+    case 'set-progress':
+      return { progress: action.progress }
+    case 'set-due-date':
+      return { due: action.due }
+    default:
+      return null
+  }
+}
 
 export class TableView implements SubView {
   private state: TableState
@@ -126,12 +153,16 @@ export class TableView implements SubView {
     const groups = this.scope.groupByProject(ids)
     try {
       if (action.type === 'delete') {
-        if (!(await confirmDialog(this.plugin.app, tn('table.deleteTasksConfirm', ids.length)))) {
-          return
-        }
+        const listed = new Set(getSelectableIds(this.state))
+        const tasks = ids.flatMap((id) => this.scope.taskById(id) ?? [])
+        const hidden = ids.filter((id) => !listed.has(id)).length
+        if (!(await confirmDeleteTasks(this.plugin, tasks, hidden))) return
       }
-      for (const { project, taskIds } of groups) {
-        await this.applyBulkAction(action, project, taskIds)
+      const edit = bulkEditOf(action)
+      if (edit) {
+        if (!(await this.applyBulkEdit(groups, edit))) return
+      } else {
+        for (const { project, taskIds } of groups) await this.applyBulkAction(action, project, taskIds)
       }
       switch (action.type) {
         case 'set-parent':
@@ -151,19 +182,43 @@ export class TableView implements SubView {
       await this.onRefresh()
     } catch (err) {
       console.error('Bulk action failed', err)
-      new Notice(t('bulk.failed'))
+      new Notice(err instanceof ReadableError ? err.message : t('bulk.failed'))
       await this.onRefresh()
     }
   }
 
+  /**
+   * Each task by its own project's rules. Where that leaves some out, or moves more than was
+   * asked, it is said first. False when nothing was changed.
+   */
+  private async applyBulkEdit(groups: { project: Project; taskIds: string[] }[], edit: BulkEdit): Promise<boolean> {
+    const { store, app } = this.plugin
+    const { jobs, taken, skipped, startsMoved } = planBulkEdit(groups, edit, (project) => store.configFor(project))
+    if (skipped.length || startsMoved.length) {
+      const reasons = [...new Set(skipped.map(({ reason }) => reason))].map((reason) => {
+        const titles = skipped.filter((entry) => entry.reason === reason).map(({ task }) => task.title)
+        const names = titles.slice(0, MAX_NAMED).join(t('report.auto.nameSeparator'))
+        const more = titles.length > MAX_NAMED ? '…' : ''
+        return t('bulk.skipped', { count: titles.length, reason, names: names + more })
+      })
+      const lines = [taken ? tn('bulk.taken', taken) : t('bulk.takenNone'), ...reasons]
+      if (startsMoved.length) lines.push(tn('bulk.startsMoved', startsMoved.length))
+      if (!taken) {
+        new Notice(lines.join('\n'), 10_000)
+        return false
+      }
+      if (!(await confirmDialog(app, lines.join('\n'), t('bulk.apply'), false))) return false
+    }
+    for (const { project, patches } of jobs) {
+      await store.updateTasks(project, [...patches.keys()], (task) => patches.get(task.id) ?? null)
+      if (edit.due === undefined) continue
+      for (const id of patches.keys()) await store.scheduleAfterChange(project, id)
+    }
+    return true
+  }
+
   private async applyBulkAction(action: BulkAction, project: Project, ids: string[]): Promise<void> {
     switch (action.type) {
-      case 'set-status':
-        await this.plugin.store.updateTasks(project, ids, { status: action.status })
-        break
-      case 'set-priority':
-        await this.plugin.store.updateTasks(project, ids, { priority: action.priority })
-        break
       case 'set-assignee':
         if (action.assignee === '') {
           await this.plugin.store.updateTasks(project, ids, { assignees: [] })
@@ -177,15 +232,6 @@ export class TableView implements SubView {
         } else {
           await this.bulkAddToArray(project, ids, 'tags', action.tag)
         }
-        break
-      case 'set-due-date':
-        await this.plugin.store.updateTasks(project, ids, { due: action.due })
-        for (const id of ids) {
-          await this.plugin.store.scheduleAfterChange(project, id)
-        }
-        break
-      case 'set-progress':
-        await this.plugin.store.updateTasks(project, ids, { progress: action.progress })
         break
       case 'set-parent':
         await this.plugin.store.moveTasks(project, ids, action.parentId)

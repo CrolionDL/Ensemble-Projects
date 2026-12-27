@@ -2,9 +2,6 @@
 .pm-plan-strip {
   margin-bottom: 12px;
 }
-.pm-plan-strip .pm-metric {
-  flex-basis: 112px;
-}
 .pm-plan-strip .pm-metric-value {
   min-height: 26px;
 }
@@ -12,7 +9,7 @@
   flex-grow: 1.6;
 }
 .pm-plan-strip .pm-plan-link {
-  margin-right: 10px;
+  display: block;
   white-space: nowrap;
 }
 .pm-plan-gaps {
@@ -475,7 +472,8 @@ button.pm-plan-title:focus-visible,
   font-weight: 600;
   color: var(--text-muted);
 }
-.pm-timeline-late {
+.pm-timeline-late,
+.pm-timeline-over {
   font-size: var(--font-ui-smaller);
   font-weight: 600;
   color: var(--text-error);

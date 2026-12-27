@@ -69,6 +69,7 @@ import {
 import { Reminders } from './components/Reminders'
 import { AutoArchiver } from './components/AutoArchiver'
 import { IdRepair } from './components/IdRepair'
+import { IdConflictModal } from './modals/IdConflictModal'
 import { migrateBoardCardConfig, migrateProjects, migrateProjectLayout, migrateTaskRefs } from './migration'
 import { LocalApi } from './api/LocalApi'
 import { exportViewAsHtml } from './export/exportView'
@@ -299,6 +300,12 @@ export default class PMPlugin extends Plugin {
         this.index.build()
         this.showNotice(tn('commands.rebuildIndexDone', this.index.projectRefs(true).length))
       }
+    })
+
+    this.addCommand({
+      id: 'settle-id-conflicts',
+      name: t('commands.idConflicts'),
+      callback: () => new IdConflictModal(this).open()
     })
 
     this.addCommand({
@@ -787,6 +794,18 @@ export default class PMPlugin extends Plugin {
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings)
     this.reminders?.refresh()
+  }
+
+  /** Stays until it is seen to, since the tasks it is about can't be changed before then. */
+  tellIdConflicts(count: number): void {
+    const text = createFragment()
+    text.createDiv({ text: tn('idConflict.found', count) })
+    const button = text.createEl('button', { text: t('idConflict.settle') })
+    const notice = new Notice(text, 0)
+    button.addEventListener('click', () => {
+      notice.hide()
+      new IdConflictModal(this).open()
+    })
   }
 
   showNotice(msg: string, duration = 3000): void {

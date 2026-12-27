@@ -7,9 +7,14 @@ import { PersonLookupModal, ProjectPickerModal, TaskPickerModal } from '#modals/
 import { ImportModal } from '#modals/ImportModal'
 import { ProjectCreateModal } from '#modals/ProjectCreateModal'
 
-export function confirmDialog(app: App, message: string, confirmLabel = t('common.delete')): Promise<boolean> {
+export function confirmDialog(
+  app: App,
+  message: string,
+  confirmLabel = t('common.delete'),
+  destructive = true
+): Promise<boolean> {
   return new Promise((resolve) => {
-    const modal = new ConfirmModal(app, message, confirmLabel, resolve)
+    const modal = new ConfirmModal(app, message, confirmLabel, destructive, resolve)
     modal.open()
   })
 }
@@ -110,6 +115,7 @@ class ConfirmModal extends Modal {
     app: App,
     private message: string,
     private confirmLabel: string,
+    private destructive: boolean,
     private resolve: (value: boolean) => void
   ) {
     super(app)
@@ -137,13 +143,12 @@ class ConfirmModal extends Modal {
       this.close()
     })
 
-    new ButtonComponent(btnRow)
-      .setButtonText(this.confirmLabel)
-      .setDestructive()
-      .onClick(() => {
-        this.finish(true)
-        this.close()
-      })
+    const confirm = new ButtonComponent(btnRow).setButtonText(this.confirmLabel).onClick(() => {
+      this.finish(true)
+      this.close()
+    })
+    if (this.destructive) confirm.setDestructive()
+    else confirm.setCta()
   }
 
   onClose(): void {

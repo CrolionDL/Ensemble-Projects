@@ -4,6 +4,7 @@ import { makeFakeApp, type FakeAppLike, type FakeVault } from '#test/fakeVault'
 import { DEFAULT_SETTINGS, type PMSettings, type Project, type Task, makeTask, setLocale } from '@dotpm/core'
 import { saveSnapshots, setBaseline, takeSnapshot, type ProjectRef, ProjectStore, VaultIndex } from '#store'
 import { exportReport } from './exportReport'
+import { openOnDisk } from './openTasks'
 import { htmlToPdf } from './pdf'
 import { periodChanges } from './changes'
 import { type Report, buildReport, defaultPeriod, reportCandidates } from './reportData'
@@ -174,6 +175,60 @@ describe('reports', () => {
       projects: [{ title: '订单' }]
     })
     expect(buildReport(index, ref(root), { ...snapshot, projects: [] }, period, NONE)).toBeNull()
+  })
+
+  describe('from a snapshot of an earlier day', () => {
+    const PERIOD = { from: JAN(4), next: JAN(20) }
+    const from = async (): Promise<ReturnType<typeof takeSnapshot>> => {
+      await saveSnapshots({ app: app(), index }, [takeSnapshot(index, ref(root), JAN(10))])
+      return expectDefined(index.snapshotsOf(ref(root)).at(-1))
+    }
+    const build = (snapshot: ReturnType<typeof takeSnapshot>): Report =>
+      expectDefined(buildReport(index, ref(root), snapshot, PERIOD, NONE))
+
+    it('lists work as it stood then, whatever was finished or moved since', async () => {
+      const snapshot = await from()
+      const before = build(snapshot)
+      await store.updateTask(child, '公开计划', { status: 'done', completed: JAN(9), due: JAN(9) })
+      await store.updateTask(child, '以后', { start: JAN(11), due: JAN(12) })
+      await store.updateTask(child, '公开完成', { completed: '', status: 'in-progress' })
+      const after = build(snapshot)
+      expect(after.done).toEqual(before.done)
+      expect(after.ahead).toEqual(before.ahead)
+      expect(after.conclusion).toEqual(before.conclusion)
+    })
+
+    it('names nothing that may no longer be shown, was deleted, or by a name since changed', async () => {
+      const snapshot = await from()
+      await store.updateTask(child, '公开评审', { title: '改名评审' })
+      await store.updateTask(child, '公开计划', { external: undefined })
+      await store.deleteTask(child, '公开完成')
+      const html = renderReportHtml(build(snapshot))
+      expect(html).toContain('改名评审')
+      for (const hidden of ['公开评审', '公开计划', '公开完成']) expect(html).not.toContain(hidden)
+    })
+
+    it('goes by the tasks as they are now where the snapshot kept none', async () => {
+      const { tasks, ...old } = await from()
+      expect(tasks).toHaveLength(8)
+      await store.updateTask(child, '公开计划', { status: 'done', completed: JAN(9) })
+      expect(build(old).done.map(({ title }) => title)).toEqual(['公开完成', '公开计划'])
+    })
+
+    it('trusts the note on disk over the index for what is open to others', async () => {
+      const listed = child.tasks.flatMap(({ id }) => index.task(id) ?? [])
+      const at = expectDefined(child.tasks.find(({ id }) => id === '公开计划')?.filePath)
+      const live = app().vault
+      const read = live.read.bind(live)
+      vi.spyOn(live, 'read').mockImplementation(async (file) =>
+        file.path === at ? (await read(file)).replace('external: true', 'external: false') : read(file)
+      )
+      const open = await openOnDisk(app(), listed)
+      expect(index.task('公开计划')?.external).toBe(true)
+      expect(open.has('公开计划')).toBe(false)
+      expect(open.has('公开完成')).toBe(true)
+      expect(open.has('秘密计划')).toBe(false)
+    })
   })
 
   it('starts the period after the last snapshot before it, or a week back', () => {

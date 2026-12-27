@@ -71,6 +71,8 @@ export interface TaskSource {
     handling: 'move' | 'copy'
   ): Promise<number>
   updateTask(project: Project, taskId: string, patch: Partial<Task>): Promise<void>
+  /** Gives each of these task notes an id of its own. */
+  renewTaskIds(paths: string[]): Promise<void>
   updateTasks(
     project: Project,
     taskIds: string[],

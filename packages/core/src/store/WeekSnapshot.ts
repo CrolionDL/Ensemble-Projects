@@ -46,6 +46,17 @@ export interface SnapshotDue {
   due: string
 }
 
+/** A task as it stood. Without its name: a report names a task only by its note, and only if that still allows it. */
+export interface SnapshotTask {
+  id: string
+  projectId: string
+  done: boolean
+  /** YYYY-MM-DD, each empty when unset. */
+  completed: string
+  start: string
+  due: string
+}
+
 /** How a project and everything under it stood on a day. One note, written once and never again. */
 export interface WeekSnapshot {
   id: string
@@ -60,6 +71,8 @@ export interface WeekSnapshot {
   milestones: SnapshotMilestone[]
   /** The due dates of open work, to tell later what slipped or moved. Absent from the earliest snapshots. */
   dues?: SnapshotDue[]
+  /** Every task that counted, so a later report tells that day and not today. Absent from earlier snapshots. */
+  tasks?: SnapshotTask[]
 }
 
 /** The Monday a day's week starts on. Empty for something that is no date. */
@@ -137,6 +150,16 @@ export function hydrateSnapshot(frontmatter: Record<string, unknown>, fallbackId
       dues: records(frontmatter.dues).flatMap((raw) =>
         date(raw.due) ? [{ id: text(raw.id), due: date(raw.due) }] : []
       )
+    }),
+    ...(Array.isArray(frontmatter.tasks) && {
+      tasks: records(frontmatter.tasks).map((raw) => ({
+        id: text(raw.id),
+        projectId: text(raw.projectId),
+        done: raw.done === true,
+        completed: date(raw.completed),
+        start: date(raw.start),
+        due: date(raw.due)
+      }))
     })
   }
 }
@@ -169,9 +192,10 @@ export function thresholdRules({ attentionLag, delayedLag }: StateThresholds): {
 
 /** Like a baseline, the body repeats the properties as tables, readable without the plugin. */
 export function serializeSnapshot(snapshot: WeekSnapshot, projectTitle: string): string {
-  const { projects, milestones, dues, ...fields } = snapshot
+  const { projects, milestones, dues, tasks, ...fields } = snapshot
   const lines = ['---']
-  appendYaml(lines, { [SNAPSHOT_FRONTMATTER_KEY]: true, ...fields, projects, milestones, ...(dues && { dues }) }, 0)
+  const kept = { ...fields, projects, milestones, ...(dues && { dues }), ...(tasks && { tasks }) }
+  appendYaml(lines, { [SNAPSHOT_FRONTMATTER_KEY]: true, ...kept }, 0)
   lines.push('---', '')
   lines.push(`# ${t('snapshot.noteTitle', { title: cell(projectTitle), date: formatDateLong(snapshot.date) })}`, '')
   if (snapshot.note) lines.push(cell(snapshot.note), '')

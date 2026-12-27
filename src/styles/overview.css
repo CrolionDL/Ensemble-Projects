@@ -94,8 +94,9 @@
 
 .pm-metric {
   margin-left: -1px;
-  flex: 1 1 120px;
-  min-width: 0;
+  /* By what is in it, so that no figure, date or button runs into the next; the strip wraps instead. */
+  flex: 1 1 auto;
+  min-width: min(100%, max-content);
   padding: 0 14px;
   border-left: 1px solid var(--background-modifier-border);
 }
@@ -118,6 +119,7 @@
 }
 .pm-metric-value .pm-progress {
   flex: 1;
+  min-width: 56px;
 }
 .pm-metric-value--alert {
   color: var(--color-red);
@@ -300,4 +302,77 @@
   font-size: var(--font-ui-smaller);
   white-space: nowrap;
   color: var(--text-muted);
+}
+
+/* A figure that opens what it counts. */
+button.pm-metric-open {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+button.pm-metric-open:hover {
+  background: transparent;
+  box-shadow: none;
+  text-decoration-color: currentcolor;
+}
+.pm-due-list-title {
+  padding: 4px 8px 6px;
+}
+.pm-due-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+button.pm-plan-link.pm-attention-more {
+  font-size: var(--font-ui-smaller);
+  align-self: flex-start;
+  margin: 4px 0;
+}
+.pm-scope-note {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+
+/* Projects off plan, beside the state of the whole. */
+button.pm-off-plan {
+  height: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  box-shadow: none;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.pm-off-plan--delayed {
+  background: color-mix(in srgb, var(--text-error) 12%, transparent);
+  color: var(--text-error);
+}
+button.pm-off-plan--attention {
+  background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+}
+button.pm-off-plan:hover {
+  text-decoration: underline;
+}
+
+button.pm-plan-link.pm-narrowed-clear {
+  font-size: var(--font-ui-smaller);
+}
+
+/* The project list with what searches and arranges it. */
+.pm-list-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }

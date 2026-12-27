@@ -38,7 +38,8 @@ import {
   getDefaultStatusId,
   type WorkdaySettings,
   type DueTone,
-  workCalendar
+  workCalendar,
+  progressFixedReason
 } from '@dotpm/core'
 import {
   renderPropRow,
@@ -53,14 +54,7 @@ import {
 import { projectOwners } from '#store/Distribution'
 import { linkedRefs } from '../views/linkedRefs'
 import { renderCustomFieldInput } from './CustomFieldInputs'
-import {
-  RULE_TEXT,
-  checkText,
-  modeLabels,
-  progressFixedReason,
-  renderRuleInput,
-  ruleSource
-} from '#ui/ProgressRuleFields'
+import { RULE_TEXT, checkText, modeLabels, renderRuleInput, ruleSource } from '#ui/ProgressRuleFields'
 import { KEY_MILESTONE_ICON, MILESTONE_ICON } from '#ui/icons'
 import { renderPersonPicker } from '#ui/PersonPicker'
 import { renderThresholdFields } from '#ui/ThresholdFields'

@@ -10,13 +10,13 @@ import {
   priorityIcon,
   today,
   t,
-  scaleValues
+  progressChoices
 } from '@dotpm/core'
 import { addPaletteMenuItem, openDatePicker } from '@dotpm/ui'
 import { promptText } from '#ui/ModalFactory'
 import { peopleSource } from '#ui/PersonPicker'
 import { TaskPickerModal } from '#modals/PickerModals'
-import type { TableContext } from './TableRenderer'
+import { type TableContext, getSelectableIds } from './TableRenderer'
 import { updateSelectAllCheckbox } from './TableRow'
 import { PluginMenu } from '#ui/PluginMenu'
 
@@ -63,10 +63,15 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
 
   const left = bar.createDiv('pm-bulk-bar-left')
   left.createSpan({ text: t('common.selectedCount', { count }), cls: 'pm-bulk-bar-count' })
+  const listed = new Set(getSelectableIds(ctx.state))
+  const hidden = [...ctx.state.selectedTaskIds].filter((id) => !listed.has(id)).length
+  if (hidden) left.createSpan({ text: t('bulk.hidden', { count: hidden }), cls: 'pm-card-note' })
+  const picked = [...ctx.state.selectedTaskIds].flatMap((id) => ctx.scope.taskById(id) ?? [])
 
   new ButtonComponent(left).setButtonText(t('bulk.setStatus')).onClick((e) => {
     const menu = new PluginMenu()
-    for (const s of ctx.statuses) {
+    const usable = new Set(picked.flatMap((task) => ctx.scope.configOf(task.id).statuses.map(({ id }) => id)))
+    for (const s of ctx.statuses.filter(({ id }) => usable.has(id))) {
       addPaletteMenuItem(menu, s, { onClick: () => onAction({ type: 'set-status', status: s.id }) })
     }
     menu.showAtMouseEvent(e)
@@ -74,7 +79,8 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
 
   new ButtonComponent(left).setButtonText(t('bulk.setPriority')).onClick((e) => {
     const menu = new PluginMenu()
-    for (const p of ctx.priorities) {
+    const usable = new Set(picked.flatMap((task) => ctx.scope.configOf(task.id).priorities.map(({ id }) => id)))
+    for (const p of ctx.priorities.filter(({ id }) => usable.has(id))) {
       addPaletteMenuItem(
         menu,
         { ...p, namedIcon: priorityIcon(ctx.priorities, p.id, ctx.priorityIcons) },
@@ -160,8 +166,8 @@ function updateBarContent(bar: HTMLElement, ctx: TableContext, onAction: (a: Bul
 
   new ButtonComponent(left).setButtonText(t('bulk.setProgress')).onClick((e) => {
     const menu = new PluginMenu()
-    const { progressScale, progressCeiling } = ctx.scope.config
-    for (const pct of scaleValues(progressScale).filter((value) => value <= progressCeiling)) {
+    const choices = picked.flatMap((task) => progressChoices(task, ctx.scope.configOf(task.id)))
+    for (const pct of [...new Set(choices)].sort((a, b) => a - b)) {
       menu.addItem((item) => item.setTitle(`${pct}%`).onClick(() => onAction({ type: 'set-progress', progress: pct })))
     }
     menu.showAtMouseEvent(e)

@@ -32,12 +32,14 @@ import {
   compareTasks,
   headTableRows
 } from '@dotpm/ui'
+import { confirmDeleteTasks } from '#ui/confirmDelete'
 import { openTaskModal } from '#ui/ModalFactory'
 import { openAddTask } from '../addTask'
 import { projectGroups } from '../projectGroups'
 import {
   renderHeadingRow,
   renderTaskRow,
+  startRename,
   updateSelectedRow,
   updateHeadingCheckboxes,
   updateSelectAllCheckbox
@@ -301,6 +303,10 @@ function fillTableBody(ctx: TableContext): void {
   // When filtering, show all matches regardless of collapsed parent. A folded project
   // stays folded: its heading still counts them.
   ctx.state.visibleRows = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
+  // A row that searching, grouping or folding took away can't stay picked, or a key would act on it unseen.
+  if (ctx.state.selectedTaskId && !getVisibleTaskIds(ctx.state).includes(ctx.state.selectedTaskId)) {
+    ctx.state.selectedTaskId = null
+  }
   ctx.state.offsets = null
   ctx.state.renderWindow = () => renderWindowRows(ctx)
   // The data changed, so repaint even if the window bounds happen to match.
@@ -476,14 +482,17 @@ export function updateSelectCheckboxes(state: TableState): void {
 
 export function handleTableKeyDown(e: KeyboardEvent, ctx: TableContext): void {
   const active = activeDocument.activeElement
+  // A checkbox takes no text, and is where the focus is after picking rows with it.
   const isInput =
-    active?.instanceOf(HTMLInputElement) ||
+    (active?.instanceOf(HTMLInputElement) && active.type !== 'checkbox') ||
     active?.instanceOf(HTMLTextAreaElement) ||
-    (active?.instanceOf(HTMLElement) && active.contentEditable === 'true')
+    active?.instanceOf(HTMLSelectElement) ||
+    (active?.instanceOf(HTMLElement) && active.isContentEditable)
 
   if (e.key === 'Escape') {
     if (isInput) {
-      active.blur()
+      // Leaving it saves it; the name being typed puts itself back on this key.
+      if (!active.hasClass('pm-inline-edit')) active.blur()
       return
     }
     if (ctx.state.selectedTaskIds.size > 0) {
@@ -537,22 +546,36 @@ export function handleTableKeyDown(e: KeyboardEvent, ctx: TableContext): void {
       }
       break
     }
+    case 'F2': {
+      const id = ctx.state.selectedTaskId
+      if (!id || !rows.includes(id) || !focusIsOnPage(active, ctx.container)) return
+      e.preventDefault()
+      updateSelectedRow(ctx.state)
+      const row = ctx.state.tableBody?.querySelector(`tr[data-task-id="${id}"]`)
+      if (row) startRename(row)
+      break
+    }
     case 'Delete':
     case 'Backspace': {
+      // Held down, the key would ask again and again. With the focus in a panel or menu over
+      // the table, it was meant for that.
+      if (e.repeat || !focusIsOnPage(active, ctx.container)) return
       e.preventDefault()
       if (ctx.state.selectedTaskIds.size > 0) {
         ctx.onBulkDelete()
         break
       }
-      if (!ctx.state.selectedTaskId) return
       const id = ctx.state.selectedTaskId
-      const currentIdx = rows.indexOf(id)
-      const nextIdx = currentIdx < rows.length - 1 ? currentIdx + 1 : currentIdx - 1
-      ctx.state.selectedTaskId = nextIdx >= 0 ? rows[nextIdx] : null
-      void deleteTask(id, ctx)
+      if (id && rows.includes(id)) void deleteTask(id, ctx)
       break
     }
   }
+}
+
+/** Nothing focused, or something on the page the table is part of. */
+function focusIsOnPage(active: Element | null, container: HTMLElement): boolean {
+  if (!active || active === activeDocument.body) return true
+  return (container.closest('.pm-root') ?? container).contains(active)
 }
 
 export function getVisibleTaskIds(state: TableState): string[] {
@@ -566,7 +589,17 @@ export function getSelectableIds(state: TableState): string[] {
 
 async function deleteTask(id: string, ctx: TableContext): Promise<void> {
   const owner = ctx.scope.projectOf(id)
-  if (!owner) return
+  const task = owner && findTaskById(owner, id)
+  if (!owner || !task || !(await confirmDeleteTasks(ctx.plugin, [task]))) return
+  const rows = getVisibleTaskIds(ctx.state)
+  const at = rows.indexOf(id)
+  // The next row that isn't going too.
+  const going = new Set(flattenTasks([task]).map((flat) => flat.task.id))
+  const stays = (row: string): boolean => !going.has(row)
+  if (ctx.state.selectedTaskId === id) {
+    ctx.state.selectedTaskId =
+      rows.slice(at + 1).find(stays) ?? rows.slice(0, Math.max(at, 0)).filter(stays).at(-1) ?? null
+  }
   await ctx.plugin.store.deleteTask(owner, id)
   await ctx.onRefresh()
 }

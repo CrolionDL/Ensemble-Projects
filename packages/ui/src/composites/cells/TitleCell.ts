@@ -53,16 +53,24 @@ export class TitleCell {
     const name = inner.createSpan('pm-task-name')
     const titleSpan = name.createSpan({ text: task.title, cls: 'pm-task-title-text' })
     titleSpan.addEventListener('click', () => props.onTitleClick())
-    titleSpan.addEventListener('dblclick', (e) => {
-      e.stopPropagation()
-      makeInlineEdit({
-        container: name,
-        display: titleSpan,
-        inputType: 'text',
-        value: task.title,
-        onSave: props.onTitleSave
+
+    // A click opens the task, so renaming has a button of its own; F2 and the row's menu press it.
+    const rename = new IconButton(name)
+      .setIcon('pencil')
+      .setTooltip(t('taskMenu.rename'))
+      .setRevealOnHover(true)
+      .onClick((e) => {
+        e.stopPropagation()
+        makeInlineEdit({
+          container: name,
+          display: titleSpan,
+          inputType: 'text',
+          value: task.title,
+          required: true,
+          onSave: props.onTitleSave
+        })
       })
-    })
+    rename.el.addClass('pm-task-rename')
 
     new IconButton(name)
       .setIcon('plus')

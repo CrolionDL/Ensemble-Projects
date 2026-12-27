@@ -1,21 +1,63 @@
 import { Notice, Platform, normalizePath } from 'obsidian'
-import { sanitizeFileName, t } from '@dotpm/core'
+import { applyTaskFilterFlat, flattenTasks, sanitizeFileName, t } from '@dotpm/core'
 import type PMPlugin from '#main'
-import { folderOf } from '#store'
+import { type ProjectScope, findIgnoringCase, folderOf, personKeyer } from '#store'
+import { confirmDialog } from '#ui/ModalFactory'
 import type { ProjectView } from '../views/ProjectView'
 import { renderSnapshotHtml } from './html'
-import { buildSnapshot } from './snapshot'
+import { type ExportViewState, buildSnapshot } from './snapshot'
 
-/** Writes the view as one HTML file beside the project note and opens it on desktop. */
-export async function exportViewAsHtml(plugin: PMPlugin, view: ProjectView): Promise<string> {
+export interface ExportCounts {
+  projects: number
+  tasks: number
+  archived: number
+  /** In the file though the view leaves them out. */
+  hidden: number
+}
+
+export function exportCounts(plugin: PMPlugin, scope: ProjectScope, { filter }: ExportViewState): ExportCounts {
+  const all = scope.projects.flatMap((project) => flattenTasks(project.tasks))
+  const open = all.filter(({ task }) => !task.archived)
+  const shown = applyTaskFilterFlat(open, { filter, text: '' }, scope.filterContext(personKeyer(plugin.app)))
+  return {
+    projects: scope.projects.length,
+    tasks: all.length,
+    archived: all.length - open.length,
+    hidden: open.length - shown.length
+  }
+}
+
+function freePath(plugin: PMPlugin, base: string): string {
+  let path = normalizePath(`${base}.html`)
+  for (let n = 2; findIgnoringCase(plugin.app, path); n++) path = normalizePath(`${base} ${n}.html`)
+  return path
+}
+
+/**
+ * Writes the view as one HTML file beside the project note, never over an earlier one, and opens
+ * it on desktop. The file holds every task whatever the filter, so what goes in is said first.
+ * Null when that was declined.
+ */
+export async function exportViewAsHtml(plugin: PMPlugin, view: ProjectView): Promise<string | null> {
   const scope = view.projectScope
   const primary = scope?.primary
   if (!scope || !primary) throw new Error('nothing to export: the view holds no project')
-  const snapshot = await buildSnapshot(plugin, scope, view.exportState())
-  const html = renderSnapshotHtml(snapshot)
   const folder = folderOf(primary.filePath)
-  const path = normalizePath(`${folder ? folder + '/' : ''}${sanitizeFileName(snapshot.title)} snapshot.html`)
-  await plugin.app.vault.adapter.write(path, html)
+  const base = `${folder ? folder + '/' : ''}${sanitizeFileName(scope.label())} snapshot`
+  const state = view.exportState()
+  const counts = exportCounts(plugin, scope, state)
+  const lines = [
+    t('export.confirm'),
+    t('export.counts', { ...counts }),
+    ...(counts.hidden ? [t('export.hidden', { count: counts.hidden })] : []),
+    ...(view.exportsAsTable() ? [t('export.asTable')] : []),
+    t('export.target', { path: freePath(plugin, base) }),
+    t('export.reportInstead')
+  ]
+  if (!(await confirmDialog(plugin.app, lines.join('\n'), t('export.action'), false))) return null
+  const html = renderSnapshotHtml(await buildSnapshot(plugin, scope, state))
+  const path = freePath(plugin, base)
+  await plugin.app.vault.create(path, html)
   new Notice(t('export.saved', { path }))
   if (Platform.isDesktopApp) {
     const app = plugin.app as typeof plugin.app & { openWithDefaultApp?: (path: string) => Promise<void> }

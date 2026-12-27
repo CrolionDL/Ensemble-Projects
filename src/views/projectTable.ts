@@ -45,6 +45,8 @@ export interface ProjectTableOpts {
   /** The projects whose details are open. */
   opened: ReadonlySet<string>
   onOpen: (path: string, open: boolean) => void
+  /** The rows are only some of them: what they are, and the way back to all. */
+  narrowed?: { label: string; onClear: () => void }
   /** Folds or unfolds every row. Leave it out where there is only one. */
   onFoldAll?: (fold: boolean) => void
   /** A column was dragged shut. Leave it out where the columns are fixed. */
@@ -99,6 +101,12 @@ export function renderProjectTable(parent: HTMLElement, opts: ProjectTableOpts):
       opts.groups.some(({ heading }) => heading && !heading.collapsed) ||
       shown.some((row) => (row.childCount > 0 && row.collapsible && !row.collapsed) || opts.opened.has(row.ref.path))
     renderFoldAll(card, anyOpen, opts.onFoldAll)
+  }
+  if (opts.narrowed) {
+    const head = card.querySelector<HTMLElement>('.pm-card-head') ?? card
+    head.createSpan({ cls: 'pm-card-note pm-narrowed', text: opts.narrowed.label })
+    const clear = head.createEl('button', { cls: 'pm-plan-link pm-narrowed-clear', text: t('plan.showAllProjects') })
+    clear.addEventListener('click', opts.narrowed.onClear)
   }
   const wrapper = card.createDiv('pm-table-wrapper')
   wrapper.setAttr('data-borders', plugin.settings.lineBorders)

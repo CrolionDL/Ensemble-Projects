@@ -79,6 +79,7 @@ export function planIdRepairs(
 export class IdRepair {
   private timer: number | null = null
   private running = false
+  private told = ''
 
   constructor(private plugin: PMPlugin) {}
 
@@ -116,9 +117,19 @@ export class IdRepair {
         await this.plugin.store.reassignIds(project, plan.taskIds, plan.newProjectId)
         this.plugin.showNotice(t('idRepair.repaired', { title: project.title }))
       }
+      this.tellClashes()
     } finally {
       this.running = false
     }
+  }
+
+  /** Which of two notes in one project is the real one only the reader can say, so nothing is changed. */
+  private tellClashes(): void {
+    const clashes = this.plugin.index.findTaskIdClashes()
+    const seen = clashes.map((refs) => refs.map(({ path }) => path).sort()).join('\n')
+    if (seen === this.told) return
+    this.told = seen
+    if (clashes.length) this.plugin.tellIdConflicts(clashes.length)
   }
 
   private noteCtime(path: string): number | null {

@@ -23,6 +23,8 @@ export interface BaselineOptions {
   reason?: string
   /** YYYY-MM-DD, by default today. */
   date?: string
+  /** What was agreed to, by `draftSignature`. Set where someone was shown the dates first. */
+  confirmed?: string
 }
 
 export class BaselineReasonRequiredError extends Error {
@@ -31,6 +33,18 @@ export class BaselineReasonRequiredError extends Error {
     this.name = 'BaselineReasonRequiredError'
   }
 }
+
+/** The dates aren't those agreed to any more. Nothing was written. */
+export class BaselineChangedError extends Error {
+  constructor() {
+    super(t('baseline.changedSince'))
+    this.name = 'BaselineChangedError'
+  }
+}
+
+/** Everything a baseline would record, for telling whether it is still what was shown. */
+export const draftSignature = (drafts: BaselineDraft[]): string =>
+  JSON.stringify(drafts.map(({ ref, version, tasks }) => [ref.id, version, tasks]))
 
 /** Cancelled work is left out; anything added or revived later shows up as unbaselined. */
 function baselineTasks(tasks: Task[], ctx: ProgressContext): BaselineTask[] {
@@ -100,8 +114,11 @@ export async function setBaseline(
   const reason = options.reason?.trim() ?? ''
   const createdAt = new Date().toISOString()
 
+  const drafts = await draftBaselines(source, projectPath)
+  if (options.confirmed !== undefined && options.confirmed !== draftSignature(drafts)) throw new BaselineChangedError()
+
   const planned: { path: string; folder: string; ref: ProjectRef; baseline: Baseline }[] = []
-  for (const { ref, version, tasks } of await draftBaselines(source, projectPath)) {
+  for (const { ref, version, tasks } of drafts) {
     const folder = projectBaselineFolder(app, ref.path)
     if (version > 1 && !reason) throw new BaselineReasonRequiredError(ref.title)
     const name = sanitizeFileName(ref.title).slice(0, 60).trim()

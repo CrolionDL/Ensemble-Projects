@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The overview says beside a project's state how many of its sub-projects are delayed or need attention. A click lists them with their tasks, assignees and due dates; "Show all" goes back to where you were. The page of all projects has the same counts.
+- The figures for overdue and due soon open the tasks they count, and "Show all" opens the rest of what needs attention in place.
+- The weekly update can show only the tasks to check, the changed ones or those with conflicts.
+- Tasks are renamed in the table with F2, with the pencil beside a name or from the right-click menu. Escape puts the name back.
+- "Settle duplicate task IDs" lists notes of one project that share a task ID, such as after a note was copied by hand. You pick the one that keeps it; until then those tasks can't be changed.
+- The report shows the whole page the reader will get before it is exported.
+
+### Changed
+
+- Deleting tasks asks first wherever it starts, naming what goes along: subtasks, attachments, and selected tasks the filters hide. A key no longer deletes a row that isn't shown.
+- When a task was changed elsewhere while its editor was open, both changes are kept. Where they touch the same field, you choose.
+- Changes in bulk go by each task's own project. Where some tasks can't take a value, or a start date has to move along, a summary comes first.
+- A due date before the start takes the start along in the table and the weekly update too, as it did in the calendar.
+- On a board over several projects, a column a card's project doesn't have says so and doesn't take it. Columns without cards are narrower.
+- "Export view as HTML" is now "Export internal copy". It says how many tasks it holds, hidden ones included, and never replaces an earlier file.
+- Search and filters of the page of all projects sit right over its list. While they are on, the other figures are marked as being about all projects.
+- The next milestone is the first from today on, with overdue ones counted beside it. Cancelled milestones no longer count as delivered.
+- The weekly deviation shows only whole weeks, as many as fit, with buttons to go back. The baseline and the link to reset it stand together.
+- The task list of the timeline takes less of a narrow page until you drag it.
+- Installing is limited to the desktop app, which is all the plugin has been made for.
+
+### Fixed
+
+- Saving a task could bring back values that had just been changed in its note, including "Open to others" after it was taken back.
+- Renaming a task that was handed down, or that others wait for, could lose those links.
+- A report could be exported before a tick was saved, or name a milestone by its old title. A report made again from an old snapshot changed with today's tasks; snapshots now keep what a report needs.
+- A baseline could record dates that changed after they were shown. It now stops and shows what changed.
+- A status from another project could be written to a task, which then never counted as finished.
+- A task listed under two parents, or under itself, could appear twice or disappear.
+- The save button of the weekly update was cut off on a narrow page.
+
 ## [0.13.1] - 2026-12-27
 
 The first release since 0.1.1. It gathers everything made in 0.2.0 to 0.13.1, which were not published on their own.

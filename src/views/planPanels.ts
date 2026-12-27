@@ -75,7 +75,9 @@ export function renderPlanStrip(
   plugin: PMPlugin,
   ref: ProjectRef,
   more: MetricStat[] = [],
-  leaf?: WorkspaceLeaf
+  leaf?: WorkspaceLeaf,
+  /** Shows the sub-projects in a state. Given, the project's own state says how many are off plan. */
+  onState?: (state: OffPlan) => void
 ): void {
   const { index } = plugin
   const plan = index.planOf(ref)
@@ -106,13 +108,13 @@ export function renderPlanStrip(
               date: formatDateLong(baseline.date)
             }),
             onClick: () => openBaselineView(plugin, ref, baseline.version, leaf)
-          }
+          },
+          { text: t('plan.resetBaseline'), onClick: () => openBaseline(plugin, ref.path) }
         ]
       },
       {
         label: t('plan.deviation'),
-        value: deviation === null ? '—' : deviationText(deviation, thresholds),
-        links: [{ text: t('plan.resetBaseline'), onClick: () => openBaseline(plugin, ref.path) }]
+        value: deviation === null ? '—' : deviationText(deviation, thresholds)
       }
     )
   }
@@ -125,6 +127,10 @@ export function renderPlanStrip(
       if (!baseline) baselineButton(el, plugin, ref, false)
     }
   })
+  const under = onState
+    ? offPlanStat(plugin, index.descendantRefs(ref.path, index.isArchived(ref.path)), onState)
+    : null
+  if (under) stats.push({ ...under, label: t('plan.subStates') })
   renderMetricStrip(parent, [...stats, ...more]).addClass('pm-plan-strip')
   renderGaps(parent, plugin, ref, plan)
 }
@@ -140,6 +146,35 @@ function renderGaps(parent: HTMLElement, plugin: PMPlugin, ref: ProjectRef, plan
   row.createSpan({ text: gaps.join(' · ') })
   const link = row.createEl('button', { cls: 'pm-plan-link', text: t('plan.resetBaseline') })
   link.addEventListener('click', () => openBaseline(plugin, ref.path))
+}
+
+export type OffPlan = 'delayed' | 'attention'
+
+export const projectsIn = (plugin: PMPlugin, refs: ProjectRef[], state: OffPlan): ProjectRef[] =>
+  refs.filter((ref) => plugin.index.planOf(ref).state === state)
+
+/** How many projects are off plan, each count showing which. Null when none is. */
+export function offPlanStat(
+  plugin: PMPlugin,
+  refs: ProjectRef[],
+  onState: (state: OffPlan) => void
+): MetricStat | null {
+  const counts = (['delayed', 'attention'] as const).flatMap((state) => {
+    const { length: count } = projectsIn(plugin, refs, state)
+    return count ? [{ state, count }] : []
+  })
+  if (!counts.length) return null
+  return {
+    label: t('plan.projectStates'),
+    value: '',
+    extra: (el) => {
+      for (const { state, count } of counts) {
+        const button = el.createEl('button', { cls: `pm-off-plan pm-off-plan--${state}` })
+        button.setText(t(state === 'delayed' ? 'plan.countDelayed' : 'plan.countAttention', { count }))
+        button.addEventListener('click', () => onState(state))
+      }
+    }
+  }
 }
 
 export interface PlanFigures {
@@ -471,15 +506,23 @@ export function renderBaselineCard(card: HTMLElement, plugin: PMPlugin, ref: Pro
     note.createDiv({ cls: 'pm-plan-note-title', text: title })
     note.createDiv({ cls: 'pm-overview-muted', text: hint })
     const names = note.createDiv('pm-plan-note-tasks')
-    for (const task of tasks.slice(0, MAX_TASKS)) {
+    const show = (task: TaskRef): void => {
       const link = names.createEl('button', { cls: 'pm-plan-link', text: task.title })
       link.addEventListener(
         'click',
         safeAsync(() => openTaskByPath(plugin, task.path))
       )
     }
+    for (const task of tasks.slice(0, MAX_TASKS)) show(task)
     if (tasks.length > MAX_TASKS) {
-      names.createSpan({ cls: 'pm-overview-muted', text: t('panel.more', { count: tasks.length - MAX_TASKS }) })
+      const more = names.createEl('button', {
+        cls: 'pm-plan-link pm-attention-more',
+        text: t('panel.showAll', { count: tasks.length })
+      })
+      more.addEventListener('click', () => {
+        more.remove()
+        for (const task of tasks.slice(MAX_TASKS)) show(task)
+      })
     }
   }
   const undated = baseline ? plan.undated : index.undatedOf(ref)

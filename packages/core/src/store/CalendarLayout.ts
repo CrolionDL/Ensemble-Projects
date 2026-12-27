@@ -196,5 +196,5 @@ export function fitWeek(
 
 /** What setting a task's due date by hand changes. Its start moves along only to stay in front of it. */
 export function duePatch(task: Task, due: string): Partial<Task> {
-  return task.start && task.start > due ? { start: due, due } : { due }
+  return due && task.start && task.start > due ? { start: due, due } : { due }
 }

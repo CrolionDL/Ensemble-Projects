@@ -1048,6 +1048,26 @@ export class VaultIndex {
     return collisions
   }
 
+  /**
+   * Tasks of one project whose notes share an id, all of them in use: a note copied by hand
+   * within its folder. An archived one beside the task that replaced it is no such thing.
+   */
+  findTaskIdClashes(projectPath?: string): TaskRef[][] {
+    const byId = new Map<string, TaskRef[]>()
+    for (const ref of this.tasks.values()) {
+      if (!ref.projectPath || ref.archived || (projectPath && ref.projectPath !== projectPath)) continue
+      const key = `${ref.projectPath}\n${ref.id}`
+      const list = byId.get(key)
+      if (list) list.push(ref)
+      else byId.set(key, [ref])
+    }
+    return [...byId.values()].flatMap((refs) => {
+      // One just renamed can be known by both paths for a moment.
+      const there = refs.length > 1 ? refs.filter(({ path }) => this.app.vault.getAbstractFileByPath(path)) : []
+      return there.length > 1 ? [there] : []
+    })
+  }
+
   /** Project ids more than one project note claims. */
   findProjectIdCollisions(): Map<string, ProjectRef[]> {
     const byId = new Map<string, ProjectRef[]>()
