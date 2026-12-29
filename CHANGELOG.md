@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
 ### Added
 
 - Tasks handed down to sub-projects follow their source. Changing its name, description, type, priority or dates changes them too, level by level, wherever the change is made in the plugin. What a sub-project changed itself is kept, and you are told; finished tasks only take the name. Status, progress and assignees stay with the sub-project. "Tasks handed down follow their source" in the settings turns it off.

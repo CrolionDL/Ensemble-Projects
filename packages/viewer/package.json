@@ -1,6 +1,6 @@
 {
   "name": "@dotpm/viewer",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "description": "The dotpm snapshot viewer as hashed static assets, for hosting published project views",
   "license": "MIT",
   "repository": {
