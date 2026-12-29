@@ -1,11 +1,22 @@
 import type { Plugin, TFile } from 'obsidian'
 import type { Project, ProjectPatch, ResolvedProjectConfig, Task, TaskPriority, TaskStatus } from '@dotpm/core'
+import type { FollowReport } from './Distribution'
 import type { TaskFileNameConflictError } from './ProjectStore'
 
 export interface ImportNoteOptions {
   status: TaskStatus
   priority: TaskPriority
   handling: 'move' | 'copy'
+}
+
+/** What a deletion takes along. */
+export interface DeletionScope {
+  /** Every task under those asked for, without them. */
+  subtasks: number
+  /** Files kept with the tasks. */
+  attachments: number
+  /** Changes with the content of any note or file in it, or when one comes or goes. */
+  signature: string
 }
 
 /**
@@ -20,6 +31,9 @@ export interface TaskSource {
    * unsubscribe function.
    */
   onProjectChanged(handler: (path: string) => void): () => void
+
+  /** Hears what an edit changed, or had to leave, in the tasks handed down from those edited. */
+  onCopiesFollowed(handler: (report: FollowReport) => void): () => void
 
   ensureFolder(folderPath: string): Promise<void>
 
@@ -37,6 +51,12 @@ export interface TaskSource {
   /** Null when the path names no file, so callers holding a path don't resolve it themselves. */
   loadProjectByPath(path: string): Promise<Project | null>
   loadTaskBody(task: Task): Promise<void>
+  /**
+   * Brings the loaded project level with its notes on disk, ahead of the delay it follows
+   * them with. The notes of the tasks given are read whether or not they are known to have
+   * changed; a task keeps its object, so whoever holds it sees the new values.
+   */
+  catchUp(project: Project, taskIds?: Iterable<string>): Promise<void>
   loadProjectBody(project: Project): Promise<void>
 
   createProject(title: string, folder: string, patch?: ProjectPatch): Promise<Project>
@@ -70,7 +90,15 @@ export interface TaskSource {
     sources: Map<string, TFile>,
     handling: 'move' | 'copy'
   ): Promise<number>
-  updateTask(project: Project, taskId: string, patch: Partial<Task>): Promise<void>
+  /**
+   * Refused with a `NotesChangedError`, and nothing written, when a field in the patch was
+   * given another value in the note meanwhile. Subtasks missing from `patch.subtasks` stay
+   * where they are: taking one off is `moveTask`, and deleting it `deleteTasks`.
+   *
+   * Tasks handed down from it follow the edit, as `followSource` says, but for those in the
+   * projects at `unlinked`, which are about to be let go of.
+   */
+  updateTask(project: Project, taskId: string, patch: Partial<Task>, unlinked?: ReadonlySet<string>): Promise<void>
   /** Gives each of these task notes an id of its own. */
   renewTaskIds(paths: string[]): Promise<void>
   updateTasks(
@@ -85,8 +113,14 @@ export interface TaskSource {
   reorderTask(project: Project, taskId: string, targetId: string, position: 'before' | 'after'): Promise<void>
   /** Drops the link of tasks handed down to the one they came from. */
   detachCopies(copies: { id: string; projectPath: string | null }[]): Promise<void>
-  deleteTask(project: Project, taskId: string): Promise<void>
-  deleteTasks(project: Project, taskIds: string[]): Promise<void>
+  /** Everything deleting these tasks takes along, read from disk now. Throws where some of it can't be read. */
+  deletionScope(project: Project, taskIds: string[]): Promise<DeletionScope>
+  /**
+   * With `confirmed`, the signature of the scope someone agreed to, nothing is deleted when it
+   * isn't that any more: a `NotesChangedError` says so.
+   */
+  deleteTask(project: Project, taskId: string, confirmed?: string): Promise<void>
+  deleteTasks(project: Project, taskIds: string[], confirmed?: string): Promise<void>
   archiveTask(project: Project, taskId: string): Promise<void>
   archiveTasks(project: Project, taskIds: string[]): Promise<void>
   unarchiveTask(project: Project, taskId: string): Promise<void>

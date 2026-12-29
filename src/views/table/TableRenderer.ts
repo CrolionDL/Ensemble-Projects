@@ -21,15 +21,22 @@ import {
   findTaskById,
   applyTaskFilterFlat,
   isQueryActive,
+  liftMilestones,
+  milestoneLinesFit,
   t
 } from '@dotpm/core'
 import { personKeyer, type ProjectScope } from '#store'
 import {
   type FilterSetup,
+  type MilestoneLine,
   type TableHeading,
   renderAddButton,
   childTreeGuides,
   compareTasks,
+  compareToLine,
+  drawLines,
+  linesAmong,
+  splitMilestones,
   headTableRows
 } from '@dotpm/ui'
 import { confirmDeleteTasks } from '#ui/confirmDelete'
@@ -38,6 +45,7 @@ import { openAddTask } from '../addTask'
 import { projectGroups } from '../projectGroups'
 import {
   renderHeadingRow,
+  renderMilestoneLine,
   renderTaskRow,
   startRename,
   updateSelectedRow,
@@ -54,6 +62,9 @@ export interface TableTreeRow extends FlatTask {
   startsGroup: boolean
 }
 
+/** What the table lists: a task, the heading of a group, or a milestone drawn across it. */
+export type TableEntry = TableTreeRow | TableHeading | MilestoneLine
+
 export interface TableState {
   sort: SortRule[]
   query: TaskQuery
@@ -63,7 +74,7 @@ export interface TableState {
   tableBody: HTMLElement | null
   wrapper: HTMLElement | null
   /** Display list after filter/sort/collapse, project headings included. Drives the virtual window and selection. */
-  visibleRows: (TableTreeRow | TableHeading)[]
+  visibleRows: TableEntry[]
   /** What a row not painted yet is taken for: a guess, then the mean of the first ones painted. */
   rowHeight: number
   /** Each row as tall as it was painted, by task or group. Titles and tags wrap, so no two need be alike. */
@@ -97,6 +108,8 @@ export interface TableContext {
   /** What the headings stand for: a field, or `none`. */
   groupField: string
   groupSetup: FilterSetup
+  /** Milestones are to be lines, wherever the sort and the groups allow it. */
+  milestoneLines: boolean
   state: TableState
   onRefresh: () => Promise<void>
   onSelectionChange: () => void
@@ -248,9 +261,23 @@ function fillTableBody(ctx: TableContext): void {
   // rebuilding the table around it.
   ctx.state.wrapper?.setAttr('data-borders', ctx.lineBorders)
 
-  let flat = flattenTasks(ctx.scope.tasks(), ctx.collapsedIds)
-  const hasActiveFilter = isQueryActive(ctx.state.query)
-  flat = applyTaskFilterFlat(flat, ctx.state.query, ctx.scope.filterContext(personKeyer(ctx.plugin.app)))
+  const { query, sort } = ctx.state
+  const { showArchived } = query.filter
+  const all = ctx.scope.tasks()
+  const asLines = ctx.milestoneLines && milestoneLinesFit(sort, ctx.groupField, query.text)
+  const split = asLines ? splitMilestones(all, showArchived) : { tasks: all, lines: [] }
+  const tree = query.hideMilestones
+    ? liftMilestones(split.tasks, (task) => showArchived || !task.archived)
+    : split.tasks
+  const hasActiveFilter = isQueryActive(query)
+  const matching = applyTaskFilterFlat(
+    flattenTasks(tree, ctx.collapsedIds),
+    query,
+    ctx.scope.filterContext(personKeyer(ctx.plugin.app))
+  )
+  const lines = linesAmong(split.lines, matching, hasActiveFilter, (id) => ctx.scope.projectOf(id)?.id)
+  const lineIds = new Set(lines.map(({ task }) => task.id))
+  const flat = [...matching, ...lines]
 
   const filteredIds = new Set(flat.map((f) => f.task.id))
 
@@ -273,10 +300,12 @@ function fillTableBody(ctx: TableContext): void {
     list.push(f)
   }
   for (const list of childrenByParent.values()) {
-    list.sort((a, b) =>
-      compareTasks(a.task, b.task, ctx.state.sort, ctx.statuses, ctx.priorities, (task) =>
-        ctx.scope.progressOf(task.id)
-      )
+    list.sort(
+      (a, b) =>
+        compareToLine(a.task, b.task, (task) => lineIds.has(task.id), sort[0]?.dir ?? 'asc') ??
+        compareTasks(a.task, b.task, ctx.state.sort, ctx.statuses, ctx.priorities, (task) =>
+          ctx.scope.progressOf(task.id)
+        )
     )
   }
 
@@ -302,7 +331,8 @@ function fillTableBody(ctx: TableContext): void {
   )
   // When filtering, show all matches regardless of collapsed parent. A folded project
   // stays folded: its heading still counts them.
-  ctx.state.visibleRows = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
+  const open = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
+  ctx.state.visibleRows = drawLines(open, lineIds)
   // A row that searching, grouping or folding took away can't stay picked, or a key would act on it unseen.
   if (ctx.state.selectedTaskId && !getVisibleTaskIds(ctx.state).includes(ctx.state.selectedTaskId)) {
     ctx.state.selectedTaskId = null
@@ -328,7 +358,10 @@ function padGuides(trail: boolean[], depth: number): boolean[] {
 const ROW_OVERSCAN = 8
 export const ROW_HEIGHT_ESTIMATE = 36
 
-const rowKey = (row: TableTreeRow | TableHeading): string => ('group' in row ? row.group.id : row.task.id)
+const rowKey = (row: TableEntry): string => {
+  if ('line' in row) return `line:${row.line.id}`
+  return 'group' in row ? row.group.id : row.task.id
+}
 
 export function offsetsOf(state: TableState): number[] {
   if (state.offsets) return state.offsets
@@ -385,6 +418,7 @@ function renderWindowRows(ctx: TableContext): void {
   for (let i = start; i < end; i++) {
     const row = rows[i]
     if ('group' in row) renderHeadingRow(tbody, row, ctx)
+    else if ('line' in row) renderMilestoneLine(tbody, row.line.id, ctx)
     else renderTaskRow(tbody, row, ctx)
   }
   spacerRow(tbody, colCount, offsets[rows.length] - offsets[end])
@@ -584,22 +618,28 @@ export function getVisibleTaskIds(state: TableState): string[] {
 
 /** What "select all" takes: the listed tasks and those a folded heading stands for. */
 export function getSelectableIds(state: TableState): string[] {
-  return [...new Set(state.visibleRows.flatMap((row) => ('task' in row ? [row.task.id] : row.taskIds)))]
+  const idsOf = (row: TableEntry): string[] => {
+    if ('line' in row) return []
+    return 'task' in row ? [row.task.id] : row.taskIds
+  }
+  return [...new Set(state.visibleRows.flatMap(idsOf))]
 }
 
 async function deleteTask(id: string, ctx: TableContext): Promise<void> {
   const owner = ctx.scope.projectOf(id)
   const task = owner && findTaskById(owner, id)
-  if (!owner || !task || !(await confirmDeleteTasks(ctx.plugin, [task]))) return
+  if (!owner || !task) return
+  const agreed = await confirmDeleteTasks(ctx.plugin, [{ project: owner, taskIds: [id] }])
+  if (!agreed) return
   const rows = getVisibleTaskIds(ctx.state)
   const at = rows.indexOf(id)
   // The next row that isn't going too.
-  const going = new Set(flattenTasks([task]).map((flat) => flat.task.id))
+  const going = new Set(flattenTasks([findTaskById(owner, id) ?? task]).map((flat) => flat.task.id))
   const stays = (row: string): boolean => !going.has(row)
+  await ctx.plugin.store.deleteTask(owner, id, agreed[0])
   if (ctx.state.selectedTaskId === id) {
     ctx.state.selectedTaskId =
       rows.slice(at + 1).find(stays) ?? rows.slice(0, Math.max(at, 0)).filter(stays).at(-1) ?? null
   }
-  await ctx.plugin.store.deleteTask(owner, id)
   await ctx.onRefresh()
 }

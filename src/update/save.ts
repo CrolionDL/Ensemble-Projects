@@ -143,6 +143,8 @@ async function rehearse(host: Host, jobs: UpdateJob[]): Promise<Pick<UpdatePlan,
     index: { value: index },
     markDirty: { value: nothing },
     saveProject: { value: () => Promise.resolve() },
+    emitFollowed: { value: nothing },
+    followedDates: { value: new Map() },
     loadProjectByPath: {
       value: async (path: string) => {
         const known = copies.get(path)

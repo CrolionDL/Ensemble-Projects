@@ -64,9 +64,9 @@ export function renderSnapshotKanban(container: HTMLElement, model: ViewModel): 
   container.addClass('pm-kanban-view')
   const board = container.createDiv('pm-kanban-board')
   const fields = shownFields(model.fields, 'kanban', fieldCatalogOf(model))
-  const candidates = boardCandidates(allTasks(model), fields)
-  const query = queryOf(model)
+  const query = queryOf(model, 'kanban')
   const ctx = filterContextOf(model)
+  const candidates = boardCandidates(allTasks(model), fields, query.hideMilestones)
   const tasks = candidates
     .filter((task) => matchesQuery(task, query, ctx))
     .sort((a, b) => compareTasks(a, b, model.sort, config.statuses, config.priorities))

@@ -74,6 +74,8 @@ export async function draftBaselines(
     // The live project, since the index trails a save by a moment.
     const project = await store.loadProjectByPath(ref.path)
     if (!project) throw new Error(t('plan.projectMissing', { path: ref.path }))
+    // Kept for good, so it goes by the notes themselves and not by what was last heard of them.
+    await store.catchUp(project, [...project.taskIndex.keys()])
     drafts.push({
       ref,
       current: index.currentBaseline(ref) ?? null,

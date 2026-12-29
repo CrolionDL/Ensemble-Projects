@@ -55,7 +55,7 @@ const granularities = (): { id: GanttGranularity; label: string }[] => [
 ]
 
 function visibleGroups(model: ViewModel, field: string): GanttGroup[] {
-  const query = queryOf(model)
+  const query = queryOf(model, 'gantt')
   const context = filterContextOf(model)
   const sort = model.ganttSort ?? []
   const { statuses, priorities } = mergedConfig(model)

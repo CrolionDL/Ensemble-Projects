@@ -11,7 +11,7 @@ import {
   progressSource,
   shownProgress
 } from '@dotpm/core'
-import { applyCopyUpdate, copyUpdates, distributeTask } from './Distribution'
+import { type FollowReport, applyCopyUpdate, copyUpdates, distributeTask } from './Distribution'
 import { ProjectStore } from './ProjectStore'
 import { VaultIndex } from './VaultIndex'
 
@@ -29,6 +29,7 @@ describe('handing tasks down', () => {
   let left: Project
   let right: Project
   let source: Task
+  let settings: PMSettings
 
   const project = (title: string, parent?: Project, teamMembers: string[] = []) =>
     store.createProject(title, 'Projects', { parentPath: parent?.filePath, teamMembers })
@@ -47,7 +48,7 @@ describe('handing tasks down', () => {
     const fake: FakeAppLike = made.app
     vault = made.vault
     app = fake as unknown as App
-    const settings: PMSettings = { ...DEFAULT_SETTINGS }
+    settings = { ...DEFAULT_SETTINGS }
     index = new VaultIndex(fake as unknown as App, () => settings)
     index.register({ registerEvent: () => undefined } as unknown as Plugin)
     store = new ProjectStore(fake as unknown as App, () => settings, index)
@@ -137,6 +138,8 @@ describe('handing tasks down', () => {
   })
 
   it('changes only what differs, and leaves the work done alone', async () => {
+    // By hand, that is: the button is for what doesn't follow by itself.
+    settings.followSource = false
     await hand(left, right)
     await store.updateTask(left, copyIn(left).id, { progress: 50, status: 'in-progress' })
     await store.updateTask(top, 'src', { due: '2026-01-20' })
@@ -167,5 +170,121 @@ describe('handing tasks down', () => {
     const copy = found(await store.duplicateTask(left, copyIn(left).id, false))
     expect(copy.distributedFrom).toBeUndefined()
     expect(index.copiesOf('src')).toHaveLength(1)
+  })
+
+  describe('after an edit of the source', () => {
+    let reports: FollowReport[]
+    const reread = async (of: Project): Promise<Project> =>
+      found(await new ProjectStore(app, () => ({ ...DEFAULT_SETTINGS }), index).loadProjectByPath(found(of.filePath)))
+
+    beforeEach(async () => {
+      await hand(left, right)
+      reports = []
+      store.onCopiesFollowed((report) => reports.push(report))
+    })
+
+    it('takes the new name and dates into every sub-project, notes included', async () => {
+      await store.updateTask(top, 'src', { title: 'Rules 2', due: '2026-01-20', priority: 'high' })
+      for (const target of [left, right]) {
+        const copy = found((await reread(target)).tasks.find((task) => task.distributedFrom === 'src'))
+        expect(copy).toMatchObject({ title: 'Rules 2', due: '2026-01-20', priority: 'high', status: 'todo' })
+      }
+      expect(copyIn(left).assignees).toEqual(['Ann', 'Bo'])
+      expect(reports).toEqual([{ updated: 2, kept: 0, refused: [], failed: [] }])
+    })
+
+    it('leaves what a sub-project changed itself, and says so', async () => {
+      await store.updateTask(left, copyIn(left).id, { due: '2026-01-07' })
+      await store.updateTask(top, 'src', { due: '2026-01-20', title: 'Rules 2' })
+      expect(copyIn(left)).toMatchObject({ due: '2026-01-07', title: 'Rules 2' })
+      expect(copyIn(right).due).toBe('2026-01-20')
+      expect(reports).toEqual([{ updated: 2, kept: 1, refused: [], failed: [] }])
+    })
+
+    it('does not move one date past another the sub-project set', async () => {
+      await store.updateTask(left, copyIn(left).id, { due: '2026-01-07' })
+      await store.updateTask(top, 'src', { start: '2026-01-12', due: '2026-01-20' })
+      expect(copyIn(left)).toMatchObject({ start: '2026-01-05', due: '2026-01-07' })
+      expect(reports[0]).toMatchObject({ updated: 1, kept: 1 })
+    })
+
+    it('follows a description, and keeps one written in the sub-project', async () => {
+      await store.loadTaskBody(copyIn(left))
+      await store.updateTask(left, copyIn(left).id, { description: 'Ours' })
+      await store.updateTask(top, 'src', { description: 'Read them twice' })
+      expect(copyIn(left).description).toBe('Ours')
+      expect(vault.contentAt(found(copyIn(right).filePath))).toContain('Read them twice')
+    })
+
+    it('only renames one that is done or put away', async () => {
+      await store.updateTask(left, copyIn(left).id, { status: 'done' })
+      await store.archiveTask(right, copyIn(right).id)
+      await store.updateTask(top, 'src', { title: 'Rules 2', due: '2026-01-20' })
+      expect(copyIn(left)).toMatchObject({ title: 'Rules 2', due: '2026-01-09' })
+      expect(copyIn(right)).toMatchObject({ title: 'Rules 2', due: '2026-01-09' })
+      expect(reports[0].kept).toBe(0)
+    })
+
+    it('keeps the dates when the source loses its own', async () => {
+      await store.updateTask(top, 'src', { start: '', due: '' })
+      expect(copyIn(left)).toMatchObject({ start: '2026-01-05', due: '2026-01-09' })
+      expect(reports).toEqual([])
+    })
+
+    it('takes the dates and not the name where that is taken', async () => {
+      await store.insertTask(right, makeTask({ title: 'Rules 2' }))
+      await store.updateTask(top, 'src', { title: 'Rules 2', due: '2026-01-20' })
+      expect(copyIn(right)).toMatchObject({ title: 'Rules', due: '2026-01-20' })
+      expect(reports).toEqual([{ updated: 2, kept: 0, refused: ['Right'], failed: [] }])
+    })
+
+    it('goes on to tasks handed down further, and never back up', async () => {
+      const below = await project('Below', left)
+      await distributeTask({ store, index }, left, copyIn(left), [below.filePath])
+      const last = found(below.tasks[0])
+      await store.updateTask(top, 'src', { due: '2026-01-20' })
+      expect(last.due).toBe('2026-01-20')
+      await store.updateTask(left, copyIn(left).id, { due: '2026-01-15' })
+      expect(last.due).toBe('2026-01-15')
+      expect(source.due).toBe('2026-01-20')
+    })
+
+    it('follows edits in bulk and of a subtask saved with its parent', async () => {
+      const child = makeTask({ title: 'Child', due: '2026-01-08' })
+      await store.insertTask(top, child, 'src')
+      await distributeTask({ store, index }, top, child, [left.filePath])
+      const copy = found(left.tasks.find((task) => task.distributedFrom === child.id))
+      await store.updateTasks(top, ['src'], () => ({ due: '2026-01-21' }))
+      expect(copyIn(right).due).toBe('2026-01-21')
+      await store.updateTask(top, 'src', { subtasks: [{ ...child, title: 'Child 2' }] })
+      expect(copy.title).toBe('Child 2')
+    })
+
+    it('has the schedule of the sub-project move what waits for the task', async () => {
+      const next = makeTask({ title: 'Next', start: '2026-01-10', due: '2026-01-11', dependencies: [copyIn(left).id] })
+      await store.insertTask(left, next)
+      await store.updateTask(top, 'src', { due: '2026-01-20' })
+      await store.scheduleAfterChange(top, 'src')
+      expect(found(findTaskById(left, next.id)).start >= '2026-01-20').toBe(true)
+    })
+
+    it('follows a source the schedule moved', async () => {
+      const first = makeTask({ title: 'First', start: '2026-01-01', due: '2026-01-02' })
+      await store.insertTask(top, first)
+      await store.updateTask(top, 'src', { dependencies: [first.id] })
+      await store.updateTask(top, first.id, { due: '2026-02-02' })
+      await store.scheduleAfterChange(top, first.id)
+      expect(source.start >= '2026-02-02').toBe(true)
+      expect(copyIn(left)).toMatchObject({ start: source.start, due: source.due })
+    })
+
+    it('leaves projects being unlinked alone, and all of them with the setting off', async () => {
+      await store.updateTask(top, 'src', { due: '2026-01-20' }, new Set([left.filePath]))
+      expect(copyIn(left).due).toBe('2026-01-09')
+      expect(copyIn(right).due).toBe('2026-01-20')
+      settings.followSource = false
+      await store.updateTask(top, 'src', { due: '2026-01-25' })
+      expect(copyIn(right).due).toBe('2026-01-20')
+    })
   })
 })

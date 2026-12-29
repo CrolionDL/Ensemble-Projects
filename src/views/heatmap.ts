@@ -19,9 +19,12 @@ import { type Reading, weeklyReadings } from './heatReadings'
 import { renderCard, renderFoldAll } from './panels'
 
 const WEEKS = 12
-const MIN_WEEKS = 3
+/** The dates a column can be headed with, whichever weeks are in view, so every page holds as many. */
+const YEAR = 53
 /** Room for a figure with its sign, and for the names before it, narrower where the page is. */
 const WEEK_WIDTH = 58
+/** Around the text of a column: the padding of its cells and the gap between them. */
+const CELL_SPACE = 8
 const NAME_WIDTH = 200
 const NARROW_NAME_WIDTH = 120
 const NARROW = 560
@@ -29,11 +32,23 @@ const NARROW = 560
 /** How far back each tab has gone, so a redraw stays there. */
 const turned = new WeakMap<WorkspaceLeaf, number>()
 
-/** How many whole weeks stand beside the names. Everything, where the width isn't known yet. */
-export function weeksThatFit(width: number): number {
+/**
+ * How many whole weeks stand beside the names, down to one. Everything, where the width isn't
+ * known yet. `week` is what a column takes with the text it holds at its size.
+ */
+export function weeksThatFit(width: number, week = scaled(WEEK_WIDTH)): number {
   if (!width) return WEEKS
   const name = scaled(width < scaled(NARROW) ? NARROW_NAME_WIDTH : NAME_WIDTH)
-  return Math.min(WEEKS, Math.max(MIN_WEEKS, Math.floor((width - name) / scaled(WEEK_WIDTH))))
+  return Math.min(WEEKS, Math.max(1, Math.floor((width - name) / week)))
+}
+
+/** The width of the longest of these lines, as the table writes them. 0 where nothing is laid out. */
+function widest(host: HTMLElement, lines: Set<string>): number {
+  const probe = host.createDiv('pm-heat pm-heat-probe')
+  for (const line of lines) probe.createDiv({ text: line })
+  const width = Math.ceil(probe.getBoundingClientRect().width)
+  probe.remove()
+  return width
 }
 
 export interface HeatRow {
@@ -94,10 +109,28 @@ export function renderHeatmap(
   const scroll = card.createDiv('pm-heat-scroll')
   const pager = createDiv('pm-card-folds pm-heat-pager')
   card.querySelector('.pm-heat-save')?.before(pager)
+  const texts = new Set(weeksUpTo(today().toString(), YEAR).map(formatDateShort))
+  for (const { weeks } of entries) {
+    for (const { project } of weeks.values()) {
+      if (project.deviation !== null) texts.add(deviationText(project.deviation, project))
+    }
+  }
+  const weekWidth = (): number => {
+    const text = widest(scroll, texts)
+    return text ? Math.max(text + scaled(CELL_SPACE), scaled(WEEK_WIDTH)) : scaled(WEEK_WIDTH)
+  }
   let shown = 0
+  let width = 0
   const draw = (): void => {
-    shown = weeksThatFit(scroll.clientWidth)
-    const back = turned.get(leaf) ?? 0
+    const week = weekWidth()
+    shown = weeksThatFit(scroll.clientWidth, week)
+    // One week alone has its room before the names have theirs.
+    const names = scroll.clientWidth - week - scaled(CELL_SPACE)
+    scroll.setCssProps({
+      '--pm-heat-names': shown === 1 && names < scaled(NARROW_NAME_WIDTH) ? `${Math.max(names, 0)}px` : ''
+    })
+    // Pages count from the present week, so none is skipped or shown twice after the width changed.
+    const back = Math.floor((turned.get(leaf) ?? 0) / shown) * shown
     const columns = weeksUpTo(today().subtract({ weeks: back }).toString(), shown)
     scroll.empty()
     scroll.toggleClass('pm-heat-scroll--narrow', scroll.clientWidth > 0 && scroll.clientWidth < scaled(NARROW))
@@ -143,14 +176,16 @@ export function renderHeatmap(
         })
       } else if (level === 'head' && foldable.length) name.createSpan('pm-heat-fold-space')
       name.createSpan({ cls: 'pm-attention-dot' }).style.setProperty('--pm-glyph-color', ref.color)
-      name.createSpan({ cls: 'pm-heat-title', text: ref.title })
+      setTooltip(name.createSpan({ cls: 'pm-heat-title', text: ref.title }), ref.title)
       for (const week of columns) renderReading(row.createEl('td'), plugin, ref, weeks.get(week), leaf)
     }
   }
   draw()
   if (typeof ResizeObserver === 'undefined') return
   new ResizeObserver(() => {
-    if (weeksThatFit(scroll.clientWidth) === shown) return
+    if (scroll.clientWidth === width) return
+    width = scroll.clientWidth
+    if (weeksThatFit(width, weekWidth()) === shown && shown > 1) return
     window.requestAnimationFrame(draw)
   }).observe(scroll)
 }

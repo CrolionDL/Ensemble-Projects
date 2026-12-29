@@ -3,6 +3,7 @@ import { type App, Notice } from 'obsidian'
 import {
   getStatusConfig,
   dueUrgency,
+  findTaskById,
   formatDateLong,
   isTerminalStatus,
   progressChoices,
@@ -24,6 +25,7 @@ import {
   CustomFieldCell,
   type CustomFieldValue,
   DueDateCell,
+  MilestoneLineRow,
   PriorityCell,
   ProjectHeadingRow,
   ProgressCell,
@@ -77,6 +79,21 @@ export function renderHeadingRow(tbody: HTMLElement, heading: TableHeading, ctx:
       onAdd: project ? () => openTaskModal(ctx.plugin, project, { onSave: () => ctx.onRefresh() }) : undefined
     }
   })
+}
+
+/** A milestone across the table: its name opens it, and it has the menu any task has. */
+export function renderMilestoneLine(tbody: HTMLElement, id: string, ctx: TableContext): void {
+  const project = ctx.scope.projectOf(id)
+  const task = project && findTaskById(project, id)
+  if (!project || !task) return
+  const { el } = new MilestoneLineRow(tbody, {
+    task,
+    statuses: ctx.scope.configOf(id).statuses,
+    columnCount: ctx.columns.length + 1,
+    project: ctx.scope.isMulti && ctx.groupField !== 'project' ? project.title : undefined,
+    onOpen: () => openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
+  })
+  attachTaskMenu(el, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 }
 
 export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: TableContext): void {

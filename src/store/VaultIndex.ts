@@ -296,6 +296,7 @@ export class VaultIndex {
   private treeDirty = true
   private cachedDependents = new Map<string, string[]>()
   private cachedCopies = new Map<string, TaskRef[]>()
+  private cachedById = new Map<string, TaskRef[]>()
   private dependentsDirty = true
   /** False until the first build, so a view can tell "none yet" from "none at all". */
   ready = false
@@ -898,7 +899,18 @@ export class VaultIndex {
    * project: ids are resolved here rather than inside one project's tree.
    */
   task(taskId: string): TaskRef | null {
-    return this.taskById.get(taskId) ?? null
+    // Of two that shared the id, the one last read may be gone or have been given another.
+    return this.taskById.get(taskId) ?? this.tasksWithId(taskId)[0] ?? null
+  }
+
+  /** Every note with this id: one, unless a note was copied and nobody has said which of them keeps it. */
+  tasksWithId(taskId: string): TaskRef[] {
+    this.dependentsMap()
+    return this.cachedById.get(taskId) ?? []
+  }
+
+  taskAt(path: string): TaskRef | null {
+    return this.tasks.get(normalizePath(path)) ?? null
   }
 
   /**
@@ -1013,7 +1025,11 @@ export class VaultIndex {
     if (!this.dependentsDirty) return this.cachedDependents
     const map = new Map<string, string[]>()
     const copies = new Map<string, TaskRef[]>()
+    const byId = new Map<string, TaskRef[]>()
     for (const ref of this.tasks.values()) {
+      const same = byId.get(ref.id)
+      if (same) same.push(ref)
+      else byId.set(ref.id, [ref])
       if (ref.distributedFrom) copies.set(ref.distributedFrom, [...(copies.get(ref.distributedFrom) ?? []), ref])
       for (const depId of ref.dependencies) {
         const list = map.get(depId)
@@ -1023,6 +1039,7 @@ export class VaultIndex {
     }
     this.cachedDependents = map
     this.cachedCopies = copies
+    this.cachedById = byId
     this.dependentsDirty = false
     return map
   }

@@ -219,3 +219,30 @@ function isAlreadyExistsError(e: unknown): boolean {
   const msg = e instanceof Error ? e.message : String(e)
   return /already exists/i.test(msg)
 }
+
+/**
+ * Every file in a folder and those under it, asked of the disk where it can be: the vault
+ * hears of a new one a moment later, and deleting the folder takes it along all the same.
+ */
+export async function filesUnder(app: App, folder: string): Promise<string[]> {
+  const { adapter } = app.vault as { adapter?: App['vault']['adapter'] }
+  const found = new Set<string>()
+  const known = app.vault.getAbstractFileByPath(folder)
+  const visit = (dir: TFolder): void => {
+    for (const child of dir.children) {
+      if (child instanceof TFolder) visit(child)
+      else found.add(child.path)
+    }
+  }
+  if (known instanceof TFolder) visit(known)
+  if (adapter && (await adapter.exists(folder))) {
+    const read = async (dir: string): Promise<void> => {
+      const { files, folders } = await adapter.list(dir)
+      for (const file of files) found.add(normalizePath(file))
+      for (const child of folders) await read(child)
+    }
+    await read(folder)
+  }
+  // What the system leaves in a folder, such as .DS_Store, comes and goes by itself.
+  return [...found].filter((path) => !path.split('/').at(-1)?.startsWith('.')).sort()
+}

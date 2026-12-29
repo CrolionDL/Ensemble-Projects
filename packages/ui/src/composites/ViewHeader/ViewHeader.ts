@@ -22,6 +22,7 @@ const COMPACT_LEVELS = [
   'pm-vh--terse',
   'pm-vh--bare'
 ]
+const STACKED = 'pm-vh--stacked'
 const TUNE_LEVELS = new Set(['pm-vh--tuned', 'pm-vh--bare'])
 
 /** A phone lays the header out as two rows whatever its width, so nothing is measured there. */
@@ -117,7 +118,7 @@ export class ViewHeader {
   /** Picks the richest level that fits. Call after changing what a slot holds. */
   fit(): void {
     if (this.phone) return
-    this.el.removeClasses(COMPACT_LEVELS)
+    this.el.removeClasses([...COMPACT_LEVELS, STACKED])
     this.el.addClass('pm-vh--measuring')
     for (const level of COMPACT_LEVELS) {
       if (this.row.scrollWidth <= this.row.clientWidth) break
@@ -126,6 +127,10 @@ export class ViewHeader {
       this.el.addClass(level)
     }
     this.el.removeClass('pm-vh--measuring')
+    // Everything given up and still too wide: the count and the actions take a line of their own.
+    // A header with tabs wraps by itself.
+    if (this.tabs.hasChildNodes()) return
+    if (this.row.scrollWidth > this.row.clientWidth) this.el.addClass(STACKED)
   }
 
   destroy(): void {

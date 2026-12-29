@@ -12,6 +12,11 @@ export type GanttGranularity = 'day' | 'week' | 'month' | 'quarter' | 'year'
 export type GanttWeekLabel = 'weekNumber' | 'dateRange' | 'both'
 export const VIEW_MODES = ['table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
 export type ViewMode = (typeof VIEW_MODES)[number]
+/** A milestone in a view: a row or card like any task's, a line across the table at its date, or left out. */
+export const MILESTONE_MODES = ['rows', 'lines', 'hidden'] as const
+export type MilestoneMode = (typeof MILESTONE_MODES)[number]
+/** Per view. One left out goes by the settings, and there by `rows`. */
+export type MilestoneModes = Partial<Record<ViewMode, MilestoneMode>>
 /** The pages of a project, in the order their tabs stand. */
 export const PROJECT_PAGES = ['overview', 'table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
 export type ProjectPage = (typeof PROJECT_PAGES)[number]
@@ -206,6 +211,8 @@ export interface FilterState {
 export interface TaskQuery {
   filter: FilterState
   text: string
+  /** Set by a view that leaves milestones out. Not a filter: it isn't counted or cleared as one. */
+  hideMilestones?: boolean
 }
 
 /** How one board column choice is arranged: the column ids in their order, and the ones hidden. */
@@ -319,6 +326,7 @@ export interface SavedView {
   viewMode?: ViewMode
   ganttGranularity?: GanttGranularity
   nonWorkingDays?: NonWorkingDays
+  milestones?: MilestoneModes
   /** The view a scope opens with. At most one per scope. */
   isDefault?: boolean
 }
@@ -336,6 +344,8 @@ export interface PerProjectFilter {
   fields: ViewFields
   ganttGranularity: GanttGranularity
   nonWorkingDays: NonWorkingDays
+  /** Only what was picked here; left out, the settings decide. */
+  milestones?: MilestoneModes
 }
 
 export const STATUS_CATEGORIES = ['not-started', 'in-progress', 'done', 'cancelled'] as const
@@ -512,6 +522,8 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   pullForwardOnEarlyFinish: boolean
   /** Whether a dependent may start, or a milestone fall, on the day its predecessor ends. */
   sameDayDependencies: boolean
+  /** Whether tasks handed down to sub-projects follow edits of the one they came from. */
+  followSource: boolean
   showSubtreeConnections: boolean
   lineBorders: LineBorders
   showTagColors: boolean
@@ -529,6 +541,8 @@ export interface PMSettings extends ProgressRules, StateThresholds {
   projectFilters: Record<string, PerProjectFilter>
   /** The fields a scope shows before it has an entry in `projectFilters`. */
   defaultFields: ViewFields
+  /** How views show milestones where nothing else was picked in them. */
+  defaultMilestones: MilestoneModes
   /**
    * By project path, or '' for the page of all projects: the projects ticked to show there,
    * and whether the project's own sub-projects are left out.
@@ -654,12 +668,14 @@ export const DEFAULT_SETTINGS: PMSettings = {
   autoSchedule: true,
   pullForwardOnEarlyFinish: false,
   sameDayDependencies: true,
+  followSource: true,
   saveTaskOnClose: true,
   taskEditorSurface: 'modal',
   editorSaveModifier: 'Shift',
   projectSurface: 'overview',
   projectFilters: {},
   defaultFields: {},
+  defaultMilestones: {},
   projectSets: {},
   scopeViews: {},
   collapsedTasks: {},

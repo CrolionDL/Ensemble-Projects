@@ -188,6 +188,37 @@ describe('snapshot table', () => {
   })
 })
 
+describe('milestones on a page', () => {
+  const planned = (): ViewModel => {
+    const page = model({ sort: [{ key: 'due', dir: 'asc' }], group: { ...makeDefaultGroup(), table: 'none' } })
+    page.projects[0].tasks = [
+      makeTask({ id: 'late', title: 'late', due: '2026-03-20' }),
+      makeTask({ id: 'gate', title: 'Gate', due: '2026-03-15', type: 'milestone' }),
+      makeTask({ id: 'early', title: 'early', due: '2026-03-15' })
+    ]
+    page.projects = page.projects.slice(0, 1)
+    return page
+  }
+  const order = (host: HTMLElement): (string | undefined)[] =>
+    Array.from(host.querySelectorAll<HTMLElement>('tbody tr'), (tr) => tr.dataset.taskId ?? tr.dataset.milestoneId)
+
+  it('are lines or left out, as the view had them', () => {
+    const lines = document.body.createDiv()
+    renderSnapshotTable(lines, { ...planned(), milestones: { table: 'lines' } })
+    expect(order(lines)).toEqual(['early', 'gate', 'late'])
+    expect(lines.querySelectorAll('.pm-milestone-line button')).toHaveLength(0)
+    const hidden = document.body.createDiv()
+    renderSnapshotTable(hidden, { ...planned(), milestones: { table: 'hidden' } })
+    expect(order(hidden)).toEqual(['early', 'late'])
+    const board = document.body.createDiv()
+    renderSnapshotKanban(board, { ...planned(), milestones: { kanban: 'hidden' } })
+    expect(board.querySelector('[data-task-id="gate"]')).toBeNull()
+    const timeline = document.body.createDiv()
+    renderSnapshotGantt(timeline, { ...planned(), milestones: { gantt: 'hidden' } })
+    expect(timeline.querySelector('.pm-gantt-milestone, .pm-gantt-milestone-label')).toBeNull()
+  })
+})
+
 describe('snapshot kanban', () => {
   it('puts each task in its status column, in the order the view sorts by', () => {
     const host = document.body.createDiv()

@@ -883,6 +883,41 @@ button.pm-tune-sheet-done {
 .pm-vh--wrapped.pm-vh--measuring > .pm-vh-row > .pm-vh-tabs {
   display: none;
 }
+/* Not even the shortest form fits: what the page is for goes below, in full. */
+.pm-vh--stacked > .pm-vh-row {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 40px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.pm-vh--stacked > .pm-vh-row::after {
+  content: '';
+  order: 2;
+  flex: 1 0 100%;
+}
+.pm-vh--stacked > .pm-vh-row > .pm-vh-context {
+  flex: 1 1 0;
+}
+.pm-vh--stacked > .pm-vh-row > .pm-vh-spacer {
+  display: none;
+}
+.pm-vh--stacked > .pm-vh-row > .pm-vh-view:not(:empty),
+.pm-vh--stacked > .pm-vh-row > .pm-vh-actions:not(:empty) {
+  order: 3;
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
+.pm-vh--stacked > .pm-vh-row > .pm-vh-view {
+  flex: 1 1 0;
+}
+.pm-vh--stacked > .pm-vh-row > .pm-vh-actions {
+  margin-left: auto;
+}
+.pm-vh--stacked .pm-vh-actions .pm-split-btn-label {
+  display: inline;
+}
 /* The calendar's own tools fill the row, so the others keep to their icons. */
 .pm-vh--quiet .pm-added,
 .pm-vh--quiet .pm-vh-count,

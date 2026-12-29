@@ -8,13 +8,13 @@ import {
   t
 } from '@dotpm/core'
 import { type ProjectRef, type TaskRef, type VaultIndex, reportSnapshots } from '#store'
-import { type PeriodTask, type ReportPeriod, tasksIn } from './reportData'
+import { type PeriodProject, type PeriodTask, type ReportPeriod, tasksIn } from './reportData'
 
 /** Work that ran past its date since the last report, or was given another one. */
 export interface PeriodChange {
   kind: 'late' | 'moved'
   task: TaskRef
-  project: ProjectRef
+  project: PeriodProject
   /** The date it had before. The same as `to` for work that is late. */
   from: string
   to: string
@@ -28,6 +28,8 @@ export interface PeriodChanges {
   /** How many tasks and milestones were finished in the period. */
   done: number
   list: PeriodChange[]
+  /** The same as `list`, with the tasks nothing can be said of by name any more. */
+  counts: Record<PeriodChange['kind'], number>
 }
 
 /** The last snapshot from before the period that has the project in it. */
@@ -50,21 +52,24 @@ export function periodChanges(
   const before = previous && datesOf(previous)
   const since = previous?.date ?? period.from
   const list: PeriodChange[] = []
+  const counts = { late: 0, moved: 0 }
   let finished = 0
   for (const entry of tasksIn(index, ref, snapshot)) {
     if (finishedIn(entry, period.from, snapshot.date)) finished++
     const { task, project } = entry
     const to = now?.get(entry.id)
-    if (!to || !task) continue
+    if (!to) continue
     const from = before?.get(entry.id) ?? to
     // Late already when last reported is no news.
-    if (to < snapshot.date && from >= since) list.push({ kind: 'late', task, project, from, to })
-    else if (from !== to) list.push({ kind: 'moved', task, project, from, to })
+    const kind = to < snapshot.date && from >= since ? 'late' : from !== to ? 'moved' : null
+    if (!kind) continue
+    counts[kind]++
+    if (task) list.push({ kind, task, project, from, to })
   }
   list.sort(
     (a, b) => a.kind.localeCompare(b.kind) || a.to.localeCompare(b.to) || a.task.title.localeCompare(b.task.title)
   )
-  return { previous, datesKnown: now !== null && before !== null, done: finished, list }
+  return { previous, datesKnown: now !== null && before !== null, done: finished, list, counts }
 }
 
 const datesOf = ({ dues }: WeekSnapshot): Map<string, string> | null =>
@@ -119,12 +124,11 @@ export function writeConclusion([overall, ...others]: SnapshotProject[], changes
     lines.push(t('report.auto.projects', { count: String(judged), parts: join(parts) }))
   } else if (judged > 1) lines.push(t('report.auto.projectsFine', { count: String(judged) }))
 
-  const count = (kind: PeriodChange['kind']): number => changes.list.filter((change) => change.kind === kind).length
   const events = (
     [
       ['report.auto.done', changes.done],
-      ['report.auto.late', count('late')],
-      ['report.auto.moved', count('moved')]
+      ['report.auto.late', changes.counts.late],
+      ['report.auto.moved', changes.counts.moved]
     ] as const
   ).flatMap(([key, n]) => (n ? [t(key, { count: String(n) })] : []))
   if (events.length) lines.push(t('report.auto.period', { parts: join(events) }))

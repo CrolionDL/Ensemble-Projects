@@ -12,6 +12,8 @@ it('takes a typed subtask on Enter or when the editor saves, but not while an in
     config,
     openSubtask: () => {},
     shown: new Set(),
+    pending: () => [],
+    removeWritten: () => {},
     inheritedDue: 'Jan 5 (inherited)',
     renderPeople: (container, people) => {
       container.createEl('button', { cls: 'test-person' }).addEventListener('click', () => people.add('Ann'))
@@ -52,6 +54,8 @@ it('switches how a subtask keeps its progress, taking over the number the dates 
     config: resolveProjectConfig(makeProject('P', 'P.md'), DEFAULT_SETTINGS),
     openSubtask: () => {},
     shown: new Set(),
+    pending: () => [],
+    removeWritten: () => {},
     renderPeople: () => {}
   })
   const press = (): void => document.querySelector<HTMLElement>('.pm-subtask-mode .pm-icon-btn')?.click()

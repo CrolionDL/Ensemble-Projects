@@ -99,13 +99,18 @@ export class FakeVault {
     return file
   }
 
-  async createBinary(path: string, _data: ArrayBuffer): Promise<TFile> {
+  async readBinary(file: TFile): Promise<ArrayBuffer> {
+    const bytes = new TextEncoder().encode(this.files.get(file.path)?.content ?? '')
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  }
+
+  async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
     const n = normalizePath(path)
     if (this.files.has(n)) throw new Error(`createBinary: ${n} already exists`)
     if (this.caseClash(n)) throw new Error('File already exists.')
     const parent = this.ensureFolderForPath(n)
     const file = makeFile(n, parent)
-    this.files.set(n, { file, content: '' })
+    this.files.set(n, { file, content: new TextDecoder().decode(data) })
     parent.children.push(file)
     bump(this.createCount, n)
     this.emit('create', file)

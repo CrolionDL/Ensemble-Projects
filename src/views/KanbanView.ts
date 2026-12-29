@@ -130,7 +130,7 @@ export class KanbanView implements SubView {
 
   /** Descriptions load lazily from the note body, so previews fill in on a second render. */
   private async hydrateDescriptions(): Promise<void> {
-    const pending = boardCandidates(this.scope.tasks(), this.cardFields).filter(
+    const pending = boardCandidates(this.scope.tasks(), this.cardFields, this.query.hideMilestones).filter(
       (t) => t.filePath && !t.description && matchesQuery(t, this.query, this.filterContext)
     )
     if (!pending.length) return
@@ -139,7 +139,7 @@ export class KanbanView implements SubView {
   }
 
   private visibleTasks(): Task[] {
-    return boardCandidates(this.scope.tasks(), this.cardFields)
+    return boardCandidates(this.scope.tasks(), this.cardFields, this.query.hideMilestones)
       .filter((task) => matchesQuery(task, this.query, this.filterContext))
       .sort((a, b) =>
         compareTasks(a, b, this.sort, this.config.statuses, this.config.priorities, (task) =>

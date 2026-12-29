@@ -129,8 +129,9 @@ export function buildTaskContextMenu(menu: Menu, task: Task, ctx: TaskMenuContex
       .setWarning(true)
       .onClick(
         safeAsync(async () => {
-          if (await confirmDeleteTasks(ctx.plugin, [findTaskById(ctx.project, task.id) ?? task])) {
-            await ctx.plugin.store.deleteTask(ctx.project, task.id)
+          const agreed = await confirmDeleteTasks(ctx.plugin, [{ project: ctx.project, taskIds: [task.id] }])
+          if (agreed) {
+            await ctx.plugin.store.deleteTask(ctx.project, task.id, agreed[0])
             await ctx.onRefresh()
           }
         })

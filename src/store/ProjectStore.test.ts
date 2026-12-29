@@ -974,7 +974,7 @@ describe('ProjectStore editor subtask save', () => {
     ).toEqual(['New sub', 'Parent'])
   })
 
-  it('renames one subtask and trashes another removed in the editor', async () => {
+  it('renames one subtask and keeps another the list left out, until it is deleted by itself', async () => {
     const { store, vault, app } = newStore()
     const project = await store.createProject('Editor', 'Projects')
     const parent = await addNamed(store, project, 'Parent')
@@ -988,13 +988,15 @@ describe('ProjectStore editor subtask save', () => {
     edited.subtasks[0].title = 'Alpha renamed'
     await store.updateTask(project, parent.id, edited)
 
-    expect(vault.getAbstractFileByPath(betaPath)).toBeNull()
-    const reloaded = await reload(app, vault, project.filePath)
-    expect(
-      flattenTasks(reloaded.tasks)
+    const titles = async (): Promise<string[]> =>
+      flattenTasks((await reload(app, vault, project.filePath)).tasks)
         .map((f) => f.task.title)
         .sort()
-    ).toEqual(['Alpha renamed', 'Parent'])
+    expect(vault.getAbstractFileByPath(betaPath)).toBeInstanceOf(TFile)
+    expect(await titles()).toEqual(['Alpha renamed', 'Beta', 'Parent'])
+    await store.deleteTask(project, beta.id)
+    expect(vault.getAbstractFileByPath(betaPath)).toBeNull()
+    expect(await titles()).toEqual(['Alpha renamed', 'Parent'])
   })
 })
 

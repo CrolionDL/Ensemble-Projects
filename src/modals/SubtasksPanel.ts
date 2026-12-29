@@ -35,6 +35,10 @@ export interface SubtasksPanelOpts {
   shown: Set<string>
   /** What a subtask without a due date of its own goes by, in words. */
   inheritedDue?: string
+  /** Written subtasks taken off and waiting for the save, in words, each with a way back. */
+  pending: () => { text: string; undo: () => void }[]
+  /** What taking off a subtask that has a note means is the reader's to say. `redraw` once it is settled. */
+  removeWritten: (sub: Task, anchor: HTMLElement, redraw: () => void) => void
   renderPeople: (container: HTMLElement, people: Pick<PersonPickerOpts, 'selected' | 'add' | 'remove'>) => void
 }
 
@@ -44,7 +48,7 @@ export interface SubtasksPanelOpts {
  */
 export function renderSubtasksPanel(
   container: HTMLElement,
-  { task, config, openSubtask, shown, inheritedDue, renderPeople }: SubtasksPanelOpts
+  { task, config, openSubtask, shown, inheritedDue, pending, removeWritten, renderPeople }: SubtasksPanelOpts
 ): () => void {
   const { statuses, priorities, priorityIcons } = config
   const subSection = container.createDiv('pm-modal-section pm-subtasks')
@@ -172,16 +176,31 @@ export function renderSubtasksPanel(
       }
       renderBasics(row, sub)
 
-      new IconButton(row)
-        .setIcon('x')
-        .setTooltip(t('subtasks.remove'))
-        .setRevealOnHover(true)
-        .onClick(() => {
-          task.subtasks = task.subtasks.filter((s) => s.id !== sub.id)
-          renderSubtasks()
-          renderCount()
-          renderWeights()
-        })
+      const redraw = (): void => {
+        renderSubtasks()
+        renderCount()
+        renderWeights()
+      }
+      const remove = new IconButton(row).setIcon('x').setTooltip(t('subtasks.remove')).setRevealOnHover(true)
+      remove.onClick(() => {
+        if (filePath) {
+          removeWritten(sub, remove.el, redraw)
+          return
+        }
+        task.subtasks = task.subtasks.filter((s) => s.id !== sub.id)
+        redraw()
+      })
+    }
+    for (const { text, undo } of pending()) {
+      const row = subList.createDiv('pm-modal-subtask-row pm-subtask-pending')
+      row.createSpan({ cls: 'pm-subtask-title pm-card-note', text })
+      const back = row.createEl('button', { cls: 'pm-update-link', text: t('subtasks.undoRemove') })
+      back.addEventListener('click', () => {
+        undo()
+        renderSubtasks()
+        renderCount()
+        renderWeights()
+      })
     }
   }
 

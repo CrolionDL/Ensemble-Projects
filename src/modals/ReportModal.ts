@@ -4,17 +4,22 @@ import { type WeekSnapshot, findTaskById, formatDateLong, t, today } from '@dotp
 import { dressSelect, renderDateControl, safeAsync } from '@dotpm/ui'
 import { type ProjectRef, type TaskRef, reportSnapshots, takeSnapshot } from '#store'
 import {
+  type PeriodProject,
   type Report,
   type ReportKind,
+  type ReportNames,
   type ReportPeriod,
   type ReportTexts,
   buildReport,
   defaultPeriod,
-  reportCandidates
+  projectName,
+  projectsIn,
+  reportCandidates,
+  tasksIn
 } from '../report/reportData'
 import { periodChanges } from '../report/changes'
 import { exportReport } from '../report/exportReport'
-import { openOnDisk } from '../report/openTasks'
+import { openOnDisk, projectNamesOnDisk } from '../report/openTasks'
 import { canPrintPdf } from '../report/pdf'
 import { renderReportHtml } from '../report/reportHtml'
 
@@ -42,7 +47,7 @@ export class ReportModal extends Modal {
   private marks = new Map<string, boolean>()
   /** Marks on their way to a note, by task, and those that didn't get there. Either one holds the export back. */
   private saving = new Map<string, Promise<void>>()
-  private unsaved = new Map<string, { task: TaskRef; project: ProjectRef }>()
+  private unsaved = new Map<string, TaskRef>()
   private working = false
   private listEl!: HTMLElement
   private statusEl!: HTMLElement
@@ -175,12 +180,16 @@ export class ReportModal extends Modal {
     const hint = (text: string): HTMLElement => this.contentEl.createDiv({ cls: 'pm-modal-hint', text })
     hint(t(note, { date: formatDateLong(previous?.date ?? '') }))
     if (!this.snapshot.tasks) hint(t('report.noFacts'))
+    const { index } = this.plugin
+    const projects = projectsIn(index, this.ref, this.snapshot).filter(({ ref }) => !ref).length
+    const tasks = tasksIn(index, this.ref, this.snapshot).filter(({ task }) => !task).length
+    if (projects || tasks) hint(t('report.unnamed', { projects, tasks }))
   }
 
-  private report(isOpen = (task: TaskRef): boolean => this.isExternal(task)): Report {
+  private report(isOpen = (task: TaskRef): boolean => this.isExternal(task), names?: ReportNames): Report {
     const { index } = this.plugin
     const texts = drafts.get(this.ref.id) ?? NO_TEXTS
-    const report = buildReport(index, this.ref, this.snapshot, this.period, texts, isOpen)
+    const report = buildReport(index, this.ref, this.snapshot, this.period, texts, isOpen, names)
     if (!report) throw new Error(t('plan.projectMissing', { path: this.ref.path }))
     return report
   }
@@ -206,9 +215,9 @@ export class ReportModal extends Modal {
     if (saving.size) statusEl.setText(t('report.markSaving'))
     else if (unsaved.size) {
       const waiting = [...unsaved.values()]
-      statusEl.createSpan({ text: t('report.markFailed', { names: namesOf(waiting.map(({ task }) => task)) }) })
+      statusEl.createSpan({ text: t('report.markFailed', { names: namesOf(waiting) }) })
       new ButtonComponent(statusEl).setButtonText(t('report.retry')).onClick(() => {
-        for (const { task, project } of waiting) this.saveMark(task, project)
+        for (const task of waiting) this.saveMark(task)
       })
     }
     statusEl.toggleClass('pm-report-status--failed', !saving.size && unsaved.size > 0)
@@ -230,7 +239,7 @@ export class ReportModal extends Modal {
     )
     const changedIds = new Set(changed.map(({ task }) => task.id))
     // Each task once, though the report may name it both as late and as work ahead.
-    const candidates: { kind: ReportKind | 'changed'; task: TaskRef; project: ProjectRef }[] = [
+    const candidates: { kind: ReportKind | 'changed'; task: TaskRef; project: PeriodProject }[] = [
       ...changed.map(({ task, project }) => ({ kind: 'changed' as const, task, project })),
       ...found.filter(({ task }) => !changedIds.has(task.id))
     ]
@@ -255,19 +264,19 @@ export class ReportModal extends Modal {
     }
   }
 
-  private renderCandidate(parent: HTMLElement, { task, project }: { task: TaskRef; project: ProjectRef }): void {
+  private renderCandidate(parent: HTMLElement, { task, project }: { task: TaskRef; project: PeriodProject }): void {
     const row = parent.createEl('label', { cls: 'pm-report-task' })
     const check = row.createEl('input', { type: 'checkbox' })
     check.checked = this.isExternal(task)
     row.createSpan({ cls: 'pm-report-task-title', text: task.title })
-    row.createSpan({ cls: 'pm-card-note', text: project.title })
+    row.createSpan({ cls: 'pm-card-note', text: projectName(project) })
     const was = this.snapshot.milestones.find(({ id }) => id === task.id)?.title
     if (was && was !== task.title) row.createSpan({ cls: 'pm-card-note', text: t('report.oldName', { title: was }) })
     check.addEventListener('change', () => {
       this.marks.set(task.id, check.checked)
       this.redrawTasks()
       this.renderPreview()
-      this.saveMark(task, project)
+      this.saveMark(task)
     })
   }
 
@@ -281,20 +290,20 @@ export class ReportModal extends Modal {
   }
 
   /** Writes the mark as it is ticked by then, one write at a time for a task. */
-  private saveMark(task: TaskRef, project: ProjectRef): void {
+  private saveMark(task: TaskRef): void {
     const write = async (): Promise<void> => {
       try {
         await this.saving.get(task.id)
         const external = this.isExternal(task)
-        const loaded = await this.plugin.store.loadProjectByPath(project.path)
-        if (!loaded || !findTaskById(loaded, task.id)) {
-          throw new Error(t('plan.projectMissing', { path: project.path }))
-        }
+        // Where the task is now, which since the snapshot may be another project.
+        const path = this.plugin.index.taskAt(task.path)?.projectPath ?? task.projectPath ?? ''
+        const loaded = await this.plugin.store.loadProjectByPath(path)
+        if (!loaded || !findTaskById(loaded, task.id)) throw new Error(t('plan.projectMissing', { path }))
         await this.plugin.store.updateTask(loaded, task.id, { external: external || undefined })
         this.unsaved.delete(task.id)
       } catch (e) {
         console.error('[PM]', e)
-        this.unsaved.set(task.id, { task, project })
+        this.unsaved.set(task.id, task)
       }
     }
     const saving = write()
@@ -323,7 +332,13 @@ export class ReportModal extends Modal {
       this.redrawTasks()
       new Notice(t('report.markChanged', { names: namesOf(closed) }), 10_000)
     }
-    return this.report((task) => open.has(task.id))
+    const projects = projectsIn(index, this.ref, this.snapshot).flatMap(({ ref }) => ref ?? [])
+    const called = await projectNamesOnDisk(this.app, projects)
+    if (!called.has(this.ref.id)) throw new Error(t('plan.projectMissing', { path: this.ref.path }))
+    return this.report((task) => open.has(task.id), {
+      task: (task) => open.get(task.id) ?? task.title,
+      project: ({ id }) => called.get(id) ?? t('report.unnamedProject')
+    })
   }
 
   private async export(format: 'html' | 'pdf'): Promise<void> {

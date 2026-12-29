@@ -1,3 +1,4 @@
+import { hydrateMilestones } from './Milestones'
 import { readTaskLayout } from './TaskLayout'
 import { parsePlainDate } from '../dates'
 import type {
@@ -223,6 +224,7 @@ export function hydrateSavedViews(raw: unknown[]): SavedView[] {
         ...(validViewMode ? { viewMode: validViewMode } : {}),
         ...(granularity ? { ganttGranularity: granularity } : {}),
         ...(v.nonWorkingDays ? { nonWorkingDays: hydrateNonWorkingDays(v.nonWorkingDays) } : {}),
+        ...(v.milestones ? { milestones: hydrateMilestones(v.milestones) } : {}),
         ...(v.isDefault === true ? { isDefault: true } : {})
       }
     })

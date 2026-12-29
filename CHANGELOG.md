@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tasks handed down to sub-projects follow their source. Changing its name, description, type, priority or dates changes them too, level by level, wherever the change is made in the plugin. What a sub-project changed itself is kept, and you are told; finished tasks only take the name. Status, progress and assignees stay with the sub-project. "Tasks handed down follow their source" in the settings turns it off.
+- Every view can leave milestones out, and remembers it. Their subtasks stay. Progress, the overview and reports are not affected.
+- The table can show milestones as dividers between the tasks due by them and those due later, while it is sorted by due date and grouped by project or not at all. Exported tables show them too. The settings have the default for each view.
+
+### Changed
+
+- Taking a subtask off in the task editor asks what is meant: move it to the top level and keep its note, or delete it. Either happens when you save, and can be undone until then. A subtask missing from the list alone never deletes a note.
+- In a narrow pane or with larger text, the weekly update moves "Review and save" to a line of its own, with its label and the number of unsaved changes always in full.
+
+### Fixed
+
+- Subtasks and attachments are no longer deleted over changes made after you agreed to it. The whole subtree is looked at again before anything is removed; where it changed or can't be read, you are asked, and the files stay.
+- A change made in another window a moment earlier is no longer overwritten. The note itself is read before writing, not what Obsidian last indexed.
+- A task moved below another one in another window stays there when it is edited in the first.
+- Confirming a baseline compares it with the notes as they are now, so dates changed moments before are listed first.
+- After duplicate task IDs are settled, an editor that was open before no longer brings the clash back or writes to the other note.
+- Renaming a task and adding a subtask in one go keeps every link, with "Automatically update internal links" on or off.
+- A report on an earlier week keeps its figures after a sub-project moved elsewhere, and names it as it is called today. Projects that were deleted, can't be read or share an ID are listed without a name, never by an old one.
+- The weekly deviation shows as many weeks as fit with dates and figures in full, down to one, whatever the text size.
+
 ## [0.13.2] - 2026-12-28
 
 ### Added

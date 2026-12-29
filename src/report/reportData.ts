@@ -6,7 +6,8 @@ import {
   type WeekSnapshot,
   STATE_THRESHOLDS,
   Temporal,
-  parsePlainDate
+  parsePlainDate,
+  t
 } from '@dotpm/core'
 import { type ProjectRef, type TaskRef, type VaultIndex, countedRefs, taskFacts } from '#store'
 import { type PeriodChange, periodChanges, pointsSince, writeConclusion } from './changes'
@@ -72,7 +73,7 @@ export type ReportKind = 'done' | 'ahead' | 'milestone'
 export interface ReportCandidate {
   kind: ReportKind
   task: TaskRef
-  project: ProjectRef
+  project: PeriodProject
   completed: string
   due: string
 }
@@ -105,30 +106,55 @@ function subtreeOf(snapshot: WeekSnapshot, projectId: string): { project: Snapsh
 const sameThresholds = (a: StateThresholds, b: StateThresholds): boolean =>
   STATE_THRESHOLDS.every((key) => a[key] === b[key])
 
-/** The projects of a snapshot that a report on `ref` takes in, as they are now. */
-export function projectsIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): ProjectRef[] {
-  const inReport = new Set(subtreeOf(snapshot, ref.id)?.map(({ project }) => project.id))
-  return [ref, ...index.descendantRefs(ref.path, true)].filter((project) => inReport.has(project.id))
+/** A project of a snapshot, with what it is now. */
+export interface PeriodProject {
+  id: string
+  /** Null where no project has its id any more, or several do: nothing then says what to call it. */
+  ref: ProjectRef | null
 }
+
+/** The projects of a snapshot that a report on `ref` takes in, wherever each of them is now. */
+export function projectsIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): PeriodProject[] {
+  const byId = new Map<string, ProjectRef | null>()
+  for (const project of index.projectRefs(true)) byId.set(project.id, byId.has(project.id) ? null : project)
+  return (subtreeOf(snapshot, ref.id) ?? []).map(({ project: { id } }) => ({
+    id,
+    ref: id === ref.id ? ref : (byId.get(id) ?? null)
+  }))
+}
+
+/** What a project goes by today. A name kept from earlier may have been changed for being too telling. */
+export const projectName = ({ ref }: PeriodProject): string => ref?.title ?? t('report.unnamedProject')
 
 /** A task as the snapshot has it, or as it is now where the snapshot is too old to say. */
 export interface PeriodTask extends SnapshotTask {
-  /** Null once it was deleted: with no note, nothing allows it to be named. */
+  /** Null once it was deleted, or shares its id: no one note then says whether it may be named. */
   task: TaskRef | null
-  project: ProjectRef
+  project: PeriodProject
+}
+
+function onlyTask(index: VaultIndex, id: string): TaskRef | null {
+  const refs = index.tasksWithId(id)
+  return refs.length === 1 ? refs[0] : null
 }
 
 export function tasksIn(index: VaultIndex, ref: ProjectRef, snapshot: WeekSnapshot): PeriodTask[] {
   const projects = projectsIn(index, ref, snapshot)
   if (!snapshot.tasks) {
     return projects.flatMap((project) =>
-      countedRefs(index, project).map(({ task, done }) => ({ ...taskFacts(project, task, done), task, project }))
+      project.ref
+        ? countedRefs(index, project.ref).map(({ task, done }) => ({
+            ...taskFacts(project.id, task, done),
+            task: onlyTask(index, task.id),
+            project
+          }))
+        : []
     )
   }
   const byId = new Map(projects.map((project) => [project.id, project]))
   return snapshot.tasks.flatMap((facts) => {
     const project = byId.get(facts.projectId)
-    return project ? [{ ...facts, task: index.task(facts.id) ?? null, project }] : []
+    return project ? [{ ...facts, task: onlyTask(index, facts.id), project }] : []
   })
 }
 
@@ -165,6 +191,14 @@ const lines = (text: string): string[] =>
     .map((line) => line.replace(/^\s*[-*•]\s+/, '').trim())
     .filter(Boolean)
 
+/** What tasks and projects are called in a report. */
+export interface ReportNames {
+  task: (task: TaskRef) => string
+  project: (project: PeriodProject) => string
+}
+
+const CURRENT_NAMES: ReportNames = { task: ({ title }) => title, project: projectName }
+
 /**
  * A report for people outside the team, from a snapshot: its figures and dates are the
  * snapshot's. A task or milestone comes in only when its note is marked as open to them.
@@ -175,17 +209,17 @@ export function buildReport(
   snapshot: WeekSnapshot,
   period: ReportPeriod,
   texts: ReportTexts,
-  isExternal: (task: TaskRef) => boolean = (task) => task.external === true
+  isExternal: (task: TaskRef) => boolean = (task) => task.external === true,
+  names: ReportNames = CURRENT_NAMES
 ): Report | null {
   const tree = subtreeOf(snapshot, ref.id)
   if (!tree) return null
   const [{ project: top }] = tree
   const changes = periodChanges(index, ref, snapshot, period)
-  const named = new Map([ref, ...index.descendantRefs(ref.path, true)].map(({ id, title }) => [id, title]))
+  const named = new Map(projectsIn(index, ref, snapshot).map((project) => [project.id, names.project(project)]))
   const projects = tree.map(({ project, depth }) => ({
     ...project,
-    // Names go by today: an earlier one may have been changed for being too telling.
-    title: named.get(project.id) ?? project.title,
+    title: named.get(project.id) ?? t('report.unnamedProject'),
     depth,
     points: pointsSince(project, changes.previous),
     ownThresholds: !sameThresholds(project, top)
@@ -194,7 +228,7 @@ export function buildReport(
   const listed = (kind: ReportKind, day: 'completed' | 'due'): ReportTask[] =>
     shown
       .filter((entry) => entry.kind === kind)
-      .map(({ task, project, [day]: date }) => ({ title: task.title, project: project.title, date }))
+      .map(({ task, project, [day]: date }) => ({ title: names.task(task), project: names.project(project), date }))
       .sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || a.title.localeCompare(b.title))
   const open = new Map(shown.filter((entry) => entry.kind === 'milestone').map((entry) => [entry.task.id, entry]))
   return {
@@ -210,8 +244,8 @@ export function buildReport(
         const { planned, forecast, done } = milestone
         return [
           {
-            title: entry.task.title,
-            project: entry.project.title,
+            title: names.task(entry.task),
+            project: names.project(entry.project),
             date: planned,
             forecast,
             done,
@@ -224,8 +258,8 @@ export function buildReport(
       .filter(({ task }) => isExternal(task))
       .map(({ kind, task, project, from, to }) => ({
         kind,
-        title: task.title,
-        project: project.title,
+        title: names.task(task),
+        project: names.project(project),
         from,
         date: to
       })),

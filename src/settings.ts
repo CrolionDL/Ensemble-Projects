@@ -15,6 +15,9 @@ import {
   DEFAULT_SETTINGS,
   PROJECT_PAGES,
   VIEW_MODES,
+  type ViewMode,
+  milestoneChoices,
+  milestoneMode,
   importantPriorities,
   locale,
   priorityIconSetLabels,
@@ -56,6 +59,9 @@ export { DEFAULT_SETTINGS }
 
 /** One choice for the reader, kept as the two settings that hold it. */
 const DEFAULT_PAGE = 'defaultPage'
+/** Stands before the view whose milestones a control is for. */
+const MILESTONES = 'milestones:'
+const milestonesView = (key: string): ViewMode | undefined => VIEW_MODES.find((view) => key === MILESTONES + view)
 
 const SETTING_TABS = ['general', 'defaults', 'fields', 'progress', 'style', 'data'] as const
 type SettingTab = (typeof SETTING_TABS)[number]
@@ -197,6 +203,7 @@ export class PMSettingTab extends PluginSettingTab {
           heading: t('views.gantt'),
           items: [
             this.viewFields('gantt'),
+            this.viewMilestones('gantt'),
             {
               name: t('settings.ganttGranularity.name'),
               desc: t('settings.ganttGranularity.desc'),
@@ -242,6 +249,7 @@ export class PMSettingTab extends PluginSettingTab {
           heading: t('views.calendar'),
           items: [
             this.viewFields('calendar'),
+            this.viewMilestones('calendar'),
             {
               name: t('settings.calendarScale.name'),
               desc: t('settings.calendarScale.desc'),
@@ -325,6 +333,12 @@ export class PMSettingTab extends PluginSettingTab {
                 key: 'pullForwardOnEarlyFinish',
                 disabled: () => !this.plugin.settings.autoSchedule
               }
+            },
+            {
+              name: t('settings.followSource.name'),
+              desc: t('settings.followSource.desc'),
+              aliases: ['sub-project', 'sync', 'hand down'],
+              control: { type: 'toggle', key: 'followSource' }
             },
             {
               name: t('settings.autoArchiveDays.name'),
@@ -502,7 +516,26 @@ export class PMSettingTab extends PluginSettingTab {
   /** What each view shows before anyone changes it there. */
   /** A view that has no settings but its fields. */
   private viewGroup(mode: FieldMode): SettingDefinitionItem {
-    return { type: 'group', cls: 'pm-settings-group', heading: t(`views.${mode}`), items: [this.viewFields(mode)] }
+    return {
+      type: 'group',
+      cls: 'pm-settings-group',
+      heading: t(`views.${mode}`),
+      items: [this.viewFields(mode), this.viewMilestones(mode)]
+    }
+  }
+
+  /** How a view shows milestones until something else is picked in it. */
+  private viewMilestones(view: ViewMode) {
+    return {
+      name: `${t(`views.${view}`)} · ${t('milestones.label')}`,
+      desc: t(view === 'table' ? 'settings.milestones.tableDesc' : 'settings.milestones.desc'),
+      aliases: ['milestone', 'hide', 'divider'],
+      control: {
+        type: 'dropdown' as const,
+        key: `${MILESTONES}${view}`,
+        options: Object.fromEntries(milestoneChoices(view).map((mode) => [mode, t(`milestones.${mode}`)]))
+      }
+    }
   }
 
   /** The fields a view starts out with, folded away under their names. */
@@ -590,16 +623,25 @@ export class PMSettingTab extends PluginSettingTab {
   }
 
   getControlValue(key: string): unknown {
+    const view = milestonesView(key)
+    if (view) return milestoneMode(view, this.plugin.settings.defaultMilestones)
     if (key !== DEFAULT_PAGE) return super.getControlValue(key)
     const { projectSurface, defaultView } = this.plugin.settings
     return projectSurface === 'overview' ? 'overview' : defaultView
   }
 
   async setControlValue(key: string, value: unknown): Promise<void> {
+    const milestones = milestonesView(key)
     if (key === DEFAULT_PAGE) {
       const mode = VIEW_MODES.find((entry) => entry === value)
       await super.setControlValue('projectSurface', mode ? 'tasks' : 'overview')
       if (mode) await super.setControlValue('defaultView', mode)
+    } else if (milestones) {
+      const defaults = { ...this.plugin.settings.defaultMilestones }
+      const mode = milestoneChoices(milestones).find((choice) => choice === value)
+      if (mode && mode !== 'rows') defaults[milestones] = mode
+      else Reflect.deleteProperty(defaults, milestones)
+      await super.setControlValue('defaultMilestones', defaults)
     } else {
       await super.setControlValue(key, value)
     }
@@ -903,6 +945,7 @@ export class PMSettingTab extends PluginSettingTab {
       heading: t('views.matrix'),
       items: [
         this.viewFields('matrix'),
+        this.viewMilestones('matrix'),
         {
           name: t('settings.importantRanks.name'),
           desc: t('settings.importantRanks.desc', { names: named() }),

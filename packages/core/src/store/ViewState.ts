@@ -2,6 +2,7 @@ import type {
   FilterState,
   GanttGranularity,
   GroupState,
+  MilestoneModes,
   NonWorkingDays,
   SavedView,
   SortRule,
@@ -19,9 +20,10 @@ export interface ViewState {
   mode: ViewMode
   granularity: GanttGranularity
   nonWorkingDays: NonWorkingDays
+  milestones?: MilestoneModes
 }
 
-export type ViewPart = 'filter' | 'sort' | 'group' | 'fields' | 'mode' | 'scale' | 'days'
+export type ViewPart = 'filter' | 'sort' | 'group' | 'fields' | 'mode' | 'scale' | 'days' | 'milestones'
 
 /** JSON with object keys in a fixed order, so two equal values always compare equal. */
 function stable(value: unknown): string {
@@ -38,7 +40,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * The parts of `state` that differ from `view`. A view that names no grouping, fields,
- * mode, scale or non-working days doesn't care which one is showing.
+ * mode, scale, non-working days or milestones doesn't care which one is showing.
  */
 export function viewDifferences(view: SavedView, state: ViewState): ViewPart[] {
   const parts: ViewPart[] = []
@@ -49,6 +51,7 @@ export function viewDifferences(view: SavedView, state: ViewState): ViewPart[] {
   if (view.viewMode && view.viewMode !== state.mode) parts.push('mode')
   if (view.ganttGranularity && view.ganttGranularity !== state.granularity) parts.push('scale')
   if (view.nonWorkingDays && !sameValue(view.nonWorkingDays, state.nonWorkingDays)) parts.push('days')
+  if (view.milestones && !sameValue(view.milestones, state.milestones ?? {})) parts.push('milestones')
   return parts
 }
 

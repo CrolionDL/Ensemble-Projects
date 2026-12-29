@@ -9,7 +9,13 @@ import {
   VIEW_MODES,
   type Task,
   type GanttGranularity,
+  type MilestoneMode,
+  type MilestoneModes,
   type NonWorkingDays,
+  MAX_SORT_RULES,
+  milestoneChoices,
+  milestoneLinesFit,
+  milestoneMode,
   type Project,
   type SavedView,
   type ResolvedProjectConfig,
@@ -55,6 +61,7 @@ import {
 } from '#store'
 import {
   boardCandidates,
+  splitMilestones,
   boardColumns,
   boardField,
   ChipButton,
@@ -177,6 +184,10 @@ export class ProjectView extends ItemView {
   /** The default fields as they were taken over, to tell what was changed here from what was set there. */
   private defaultFields: ViewFields = {}
   nonWorkingDays: NonWorkingDays = {}
+  /** What was picked here for each mode; the settings decide for the rest. */
+  milestones: MilestoneModes = {}
+  /** How the view now on the page shows them, to tell when the settings changed that. */
+  private drawnMilestones: MilestoneMode = 'rows'
   /** Percent of the scale's day width. Kept per device, not in the view. */
   zoom = 100
   granularity: GanttGranularity
@@ -203,6 +214,7 @@ export class ProjectView extends ItemView {
   private fieldsButton: ChipButton | null = null
   private zoomStepper: Stepper | null = null
   private daysButton: ChipButton | null = null
+  private milestonesButton: ChipButton | null = null
   private keyScope: Scope
   private pendingRefresh: Promise<void> | null = null
   /** Whether the fold button now offers to open everything. */
@@ -249,7 +261,8 @@ export class ProjectView extends ItemView {
       group: structuredClone(this.group),
       fields: structuredClone(this.fields),
       ganttGranularity: this.granularity,
-      nonWorkingDays: structuredClone(this.nonWorkingDays)
+      nonWorkingDays: structuredClone(this.nonWorkingDays),
+      milestones: { ...this.plugin.settings.defaultMilestones, ...this.milestones }
     }
   }
   exportsAsTable(): boolean {
@@ -398,7 +411,7 @@ export class ProjectView extends ItemView {
       this.renderTop()
       this.syncHeader()
     } else this.renderHeader()
-    if (fieldsMoved) this.renderCurrentView()
+    if (fieldsMoved || this.drawnMilestones !== this.milestoneMode()) this.renderCurrentView()
     void this.refreshProject()
   }
 
@@ -478,6 +491,7 @@ export class ProjectView extends ItemView {
         : { ...structuredClone(this.plugin.settings.defaultFields), ...saved.fields }
       this.granularity = saved.ganttGranularity
       this.nonWorkingDays = saved.nonWorkingDays
+      this.milestones = saved.milestones ?? {}
       return
     }
     this.query.filter = makeDefaultFilter()
@@ -488,6 +502,7 @@ export class ProjectView extends ItemView {
     this.defaultFields = structuredClone(this.plugin.settings.defaultFields)
     this.fields = structuredClone(this.defaultFields)
     this.nonWorkingDays = {}
+    this.milestones = {}
     this.granularity = this.plugin.settings.ganttGranularity
     // A scope seen for the first time opens with its starred view, and keeps it from then on.
     const starred = this.savedViews().find((view) => view.isDefault)
@@ -506,6 +521,7 @@ export class ProjectView extends ItemView {
     if (view.fields) this.fields = structuredClone(view.fields)
     if (view.ganttGranularity) this.granularity = view.ganttGranularity
     if (view.nonWorkingDays) this.nonWorkingDays = structuredClone(view.nonWorkingDays)
+    if (view.milestones) this.milestones = structuredClone(view.milestones)
     if (view.viewMode) this.currentView = view.viewMode
   }
 
@@ -524,7 +540,8 @@ export class ProjectView extends ItemView {
       fields: t('header.changedFields'),
       mode: t('header.mode'),
       scale: t('header.scale'),
-      days: t('header.changedDays')
+      days: t('header.changedDays'),
+      milestones: t('milestones.label')
     }
     const state = {
       filter: this.query.filter,
@@ -534,7 +551,8 @@ export class ProjectView extends ItemView {
       fields: this.fields,
       mode: this.currentView,
       granularity: this.granularity,
-      nonWorkingDays: this.nonWorkingDays
+      nonWorkingDays: this.nonWorkingDays,
+      milestones: this.milestones
     }
     return viewDifferences(active, state).map((part) => labels[part])
   }
@@ -549,7 +567,8 @@ export class ProjectView extends ItemView {
       group: this.group,
       fields: this.activeSavedViewId ? this.fields : ownFields(this.fields, this.plugin.settings.defaultFields),
       ganttGranularity: this.granularity,
-      nonWorkingDays: this.nonWorkingDays
+      nonWorkingDays: this.nonWorkingDays,
+      ...(Object.keys(this.milestones).length && { milestones: this.milestones })
     }
     await this.plugin.saveSettings()
   }
@@ -667,6 +686,7 @@ export class ProjectView extends ItemView {
 
   /** Brings the parts that follow the filter, sort and task counts up to date without rebuilding them. */
   private syncHeader(): void {
+    this.syncMilestones()
     const active = this.activeView()
     const counts = this.taskCounts()
     this.viewSlot?.sync({
@@ -700,6 +720,7 @@ export class ProjectView extends ItemView {
     }
     this.zoomStepper?.setValue(`${this.zoom}%`, this.zoom <= MIN_ZOOM, this.zoom >= MAX_ZOOM)
     this.daysButton?.setActive(!!this.nonWorkingDays.weekends || !!this.nonWorkingDays.holidays)
+    this.milestonesButton?.setTooltip(this.milestoneHint()).setActive(this.milestoneMode() !== 'rows')
     if (this.sortButton) syncSortButton(this.sortButton, this.sortSummary(), this.sortsByDefault())
     this.header?.fit()
   }
@@ -707,6 +728,16 @@ export class ProjectView extends ItemView {
   /** Replaces a body the filter has emptied with a way back: the one condition that frees the most tasks. */
   private syncFilterEmpty(counts: { shown: number; total: number }): void {
     const scope = this.projectScope
+    if (scope && !counts.total && this.query.hideMilestones && scope.tasks().some((task) => !task.archived)) {
+      this.emptyEl.empty()
+      this.emptyEl.removeClass('pm-hidden')
+      this.bodyEl.addClass('pm-hidden')
+      new EmptyState(this.emptyEl)
+        .setIcon(MILESTONE_ICON)
+        .setTitle(t('milestones.allHidden'))
+        .setAction(t('milestones.show'), () => this.setMilestones('rows'))
+      return
+    }
     const emptied = !!scope && isQueryActive(this.query) && counts.shown === 0 && counts.total > 0
     this.emptyEl.empty()
     this.emptyEl.toggleClass('pm-hidden', !emptied)
@@ -755,7 +786,10 @@ export class ProjectView extends ItemView {
     if (!scope) return { shown: 0, total: 0 }
     const ctx = scope.filterContext(personKeyer(this.plugin.app))
     const all = flattenTasks(scope.tasks())
-    const total = all.filter((flat) => this.query.filter.showArchived || !flat.task.archived).length
+    const { filter, hideMilestones } = this.query
+    const total = all.filter(({ task }) =>
+      matchesQuery(task, { filter: { ...filter, conditions: [] }, text: '', hideMilestones }, ctx)
+    ).length
     const shown = all.filter((flat) => matchesQuery(flat.task, this.query, ctx)).length
     return { shown, total }
   }
@@ -1163,7 +1197,11 @@ export class ProjectView extends ItemView {
     const setup = this.groupSetup()
     const scope = this.projectScope
     if (!setup || !scope) return []
-    const candidates = boardCandidates(scope.tasks(), shownFields(this.fields, 'kanban', scope.fieldCatalog()))
+    const candidates = boardCandidates(
+      scope.tasks(),
+      shownFields(this.fields, 'kanban', scope.fieldCatalog()),
+      this.query.hideMilestones
+    )
     const shown = candidates.filter((task) => matchesQuery(task, this.query, setup.ctx))
     return boardColumns(setup, this.group, shown)
   }
@@ -1347,6 +1385,7 @@ export class ProjectView extends ItemView {
   private renderOptionsSlot(parent: HTMLElement, scope: ProjectScope): void {
     this.zoomStepper = null
     this.daysButton = null
+    this.milestonesButton = null
     for (const option of this.viewOptions(scope)) {
       if (option === 'zoom') {
         this.zoomStepper = new Stepper(parent, this.zoomProps())
@@ -1362,6 +1401,7 @@ export class ProjectView extends ItemView {
       }
       if (option.badge) chip.setBadge(option.badge)
       if (option.id === 'days') this.daysButton = chip
+      if (option.id === 'milestones') this.milestonesButton = chip
     }
   }
 
@@ -1408,6 +1448,7 @@ export class ProjectView extends ItemView {
         }
       )
     }
+    options.push(this.milestoneOption())
     if (this.currentView === 'table' || this.currentView === 'gantt') {
       const folded = this.allFolded(scope)
       this.foldShown = folded
@@ -1420,6 +1461,66 @@ export class ProjectView extends ItemView {
       })
     }
     return options
+  }
+
+  private milestoneMode(): MilestoneMode {
+    return milestoneMode(this.currentView, this.milestones, this.plugin.settings.defaultMilestones)
+  }
+
+  private syncMilestones(): void {
+    this.query.hideMilestones = this.milestoneMode() === 'hidden'
+  }
+
+  private linesFit(): boolean {
+    return milestoneLinesFit(this.sort, this.tableGrouping().field, this.query.text)
+  }
+
+  /** What the button is for and how milestones show now, or what keeps the lines from showing. */
+  private milestoneHint(): string {
+    const mode = this.milestoneMode()
+    if (mode === 'lines' && !this.linesFit()) return t('milestones.linesPaused')
+    return `${t('milestones.label')} · ${t(`milestones.${mode}`)}`
+  }
+
+  private milestoneOption(): ViewOption {
+    const mode = this.milestoneMode()
+    return {
+      id: 'milestones',
+      icon: MILESTONE_ICON,
+      label: t('milestones.label'),
+      value: mode === 'rows' ? '' : t(`milestones.${mode}`),
+      chip: 'icon',
+      run: (anchor) => this.openMilestones(anchor)
+    }
+  }
+
+  private openMilestones(anchor: HTMLElement): void {
+    const menu = new PluginMenu()
+    for (const mode of milestoneChoices(this.currentView)) {
+      menu.addItem((item) =>
+        item
+          .setTitle(t(`milestones.${mode}`))
+          .setChecked(mode === this.milestoneMode())
+          .onClick(() => this.setMilestones(mode))
+      )
+    }
+    showMenuBelow(menu, anchor)
+  }
+
+  private setMilestones(mode: MilestoneMode): void {
+    const view = this.currentView
+    // What the settings say anyway isn't kept, so that the view goes on following them.
+    Reflect.deleteProperty(this.milestones, view)
+    if (this.milestoneMode() !== mode) this.milestones[view] = mode
+    // The lines are dates, so the tasks have to run by date for them to rule anything off.
+    if (mode === 'lines' && this.sort[0]?.key !== 'due') {
+      const rest = this.sort.filter((rule) => rule.key !== 'due')
+      this.sort.splice(0, this.sort.length, { key: 'due', dir: 'asc' }, ...rest.slice(0, MAX_SORT_RULES - 1))
+    }
+    void this.persistFilter()
+    this.syncMilestones()
+    this.renderHeader()
+    this.renderCurrentView()
   }
 
   private toggleGridLines(): void {
@@ -1484,9 +1585,15 @@ export class ProjectView extends ItemView {
     const setup = this.groupSetup()
     if (!setup) return []
     const { field } = this.tableGrouping()
+    const lines = this.milestoneMode() === 'lines' && this.linesFit()
+    const { showArchived } = this.query.filter
     const projects = projectGroups(this.plugin, scope).map(({ project, ...group }) => ({
       ...group,
-      tasks: applyTaskFilterPromote(project.tasks, this.query, setup.ctx)
+      tasks: applyTaskFilterPromote(
+        lines ? splitMilestones(project.tasks, showArchived).tasks : project.tasks,
+        this.query,
+        setup.ctx
+      )
     }))
     const collapsedIds = collapsedTaskIds(this.plugin.settings, scope.projects)
     const rows = layoutRows(headGanttGroups(projects, field, setup), collapsedIds, field !== NO_GROUPS)
@@ -1648,6 +1755,7 @@ export class ProjectView extends ItemView {
       viewMode: this.currentView,
       ganttGranularity: this.granularity,
       nonWorkingDays: structuredClone(this.nonWorkingDays),
+      milestones: structuredClone(this.milestones),
       ...(isDefault ? { isDefault: true } : {})
     }
     this.activeSavedViewId = sv.id
@@ -1670,6 +1778,7 @@ export class ProjectView extends ItemView {
     sv.fields = structuredClone(this.fields)
     sv.ganttGranularity = this.granularity
     sv.nonWorkingDays = structuredClone(this.nonWorkingDays)
+    sv.milestones = structuredClone(this.milestones)
     this.activeSavedViewId = sv.id
     await this.persistSavedViews(views)
     void this.persistFilter()
@@ -1726,6 +1835,8 @@ export class ProjectView extends ItemView {
   }
 
   private renderCurrentView(): void {
+    this.syncMilestones()
+    this.drawnMilestones = this.milestoneMode()
     const scope = this.projectScope
     if (!scope?.primary) return
     if (this.noneTicked) {
@@ -1769,7 +1880,8 @@ export class ProjectView extends ItemView {
           this.keyScope,
           fields,
           () => (phone ? this.handlePhoneTableFields(fields) : this.handleFieldsChange()),
-          this.group
+          this.group,
+          this.milestoneMode() === 'lines'
         )
         if (savedTableScrollTop !== null) table.setPendingScrollTop(savedTableScrollTop)
         this.subview = table

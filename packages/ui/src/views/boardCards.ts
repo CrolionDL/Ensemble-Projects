@@ -1,9 +1,19 @@
-import { type CustomFieldDef, type Task, flattenTasks, formatDateLong, stringifyCustomValue, t } from '@dotpm/core'
+import {
+  type CustomFieldDef,
+  type Task,
+  flattenTasks,
+  liftMilestones,
+  formatDateLong,
+  stringifyCustomValue,
+  t
+} from '@dotpm/core'
 import type { CardFieldValue } from '../composites/KanbanCard'
 
 /** The tasks a board deals cards for: the top-level ones, or every task once subtasks get cards of their own. */
-export function boardCandidates(tasks: Task[], fields: string[]): Task[] {
-  return fields.includes('subtasks') ? flattenTasks(tasks).map((flat) => flat.task) : tasks
+export function boardCandidates(tasks: Task[], fields: string[], hideMilestones = false): Task[] {
+  if (fields.includes('subtasks')) return flattenTasks(tasks).map((flat) => flat.task)
+  // What is under a milestone left out would be left out with it.
+  return hideMilestones ? liftMilestones(tasks, (task) => !task.archived) : tasks
 }
 
 /** A description as one line of plain text, cut to what a card has room for. */

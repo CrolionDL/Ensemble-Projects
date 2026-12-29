@@ -44,9 +44,9 @@ export function countedRefs(index: VaultIndex, ref: ProjectRef): CountedTask[] {
   })
 }
 
-export const taskFacts = (project: ProjectRef, task: TaskRef, done: boolean): SnapshotTask => ({
+export const taskFacts = (projectId: string, task: TaskRef, done: boolean): SnapshotTask => ({
   id: task.id,
-  projectId: project.id,
+  projectId,
   done,
   completed: task.completed,
   start: task.start,
@@ -97,7 +97,7 @@ export function takeSnapshot(index: VaultIndex, root: ProjectRef, asOf: string =
       done
     })),
     dues: refs.flatMap((ref) => index.openTasks(ref).flatMap(({ id, due }) => (due ? [{ id, due }] : []))),
-    tasks: refs.flatMap((ref) => countedRefs(index, ref).map(({ task, done }) => taskFacts(ref, task, done)))
+    tasks: refs.flatMap((ref) => countedRefs(index, ref).map(({ task, done }) => taskFacts(ref.id, task, done)))
   }
 }
 

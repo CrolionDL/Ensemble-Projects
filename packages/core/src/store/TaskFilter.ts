@@ -16,6 +16,7 @@ export function countActiveFilters(filter: FilterState): number {
 
 export function matchesQuery(task: Task, query: TaskQuery, ctx: FilterContext): boolean {
   if (task.archived && !query.filter.showArchived) return false
+  if (query.hideMilestones && task.type === 'milestone') return false
   if (!query.filter.conditions.every((condition) => matchesCondition(task, condition, ctx))) return false
   return matchesSearch(task, query.text, ctx)
 }
@@ -153,7 +154,7 @@ export function bestConditionToDrop(
   let best: { index: number; shown: number } | null = null
   query.filter.conditions.forEach((_, index) => {
     const without: TaskQuery = {
-      text: query.text,
+      ...query,
       filter: { ...query.filter, conditions: query.filter.conditions.filter((__, i) => i !== index) }
     }
     const shown = tasks.filter((task) => matchesQuery(task, without, ctx)).length

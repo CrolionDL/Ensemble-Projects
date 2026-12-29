@@ -255,6 +255,10 @@ describe('plan panels', () => {
     expect(weeksThatFit(832)).toBe(10)
     expect(weeksThatFit(2000)).toBe(12)
     expect(weeksThatFit(300)).toBe(3)
+    // Larger text takes wider columns, down to a single week, and never none.
+    expect(weeksThatFit(300, 85)).toBe(2)
+    expect(weeksThatFit(210, 85)).toBe(1)
+    expect(weeksThatFit(100, 85)).toBe(1)
   })
 
   it('says how far a milestone’s predecessors are, and leaves whether it is done to its status', async () => {

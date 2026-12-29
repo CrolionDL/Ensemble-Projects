@@ -14,6 +14,8 @@ import {
   VIEW_MODES,
   formatScale,
   hydrateFields,
+  hydrateMilestones,
+  type MilestoneModes,
   parsePlainDate,
   readCeiling,
   readCheckEvery,
@@ -156,6 +158,7 @@ const READERS: { [K in TransferKey]: (raw: unknown) => PMSettings[K] | undefined
   autoSchedule: flag,
   pullForwardOnEarlyFinish: flag,
   sameDayDependencies: flag,
+  followSource: flag,
   autoArchiveDays: within(0, 36500),
   uiScale: within(50, 300),
   showTagColors: flag,
@@ -174,6 +177,7 @@ const READERS: { [K in TransferKey]: (raw: unknown) => PMSettings[K] | undefined
   countFirstDay: flag,
   countLastDay: flag,
   defaultFields: (raw): ViewFields | undefined => (isRecord(raw) ? hydrateFields(raw) : undefined),
+  defaultMilestones: (raw): MilestoneModes | undefined => (isRecord(raw) ? hydrateMilestones(raw) : undefined),
   notificationsEnabled: flag,
   notificationLeadDays: within(0, 365)
 }
@@ -206,6 +210,7 @@ const LABELS: Record<TransferKey, MessageKey> = {
   autoSchedule: 'settings.autoSchedule.name',
   pullForwardOnEarlyFinish: 'settings.pullForward.name',
   sameDayDependencies: 'settings.sameDay.name',
+  followSource: 'settings.followSource.name',
   autoArchiveDays: 'settings.autoArchiveDays.name',
   uiScale: 'settings.uiScale.name',
   showTagColors: 'settings.showTagColors.name',
@@ -224,6 +229,7 @@ const LABELS: Record<TransferKey, MessageKey> = {
   countFirstDay: 'workdays.countFirst',
   countLastDay: 'workdays.countLast',
   defaultFields: 'transfer.defaultFields',
+  defaultMilestones: 'settings.milestones.name',
   notificationsEnabled: 'settings.notificationsEnabled.name',
   notificationLeadDays: 'settings.notificationLeadDays.name'
 }

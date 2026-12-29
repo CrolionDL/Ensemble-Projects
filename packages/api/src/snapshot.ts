@@ -5,6 +5,7 @@ import type {
   GanttGranularity,
   GanttWeekLabel,
   LineBorders,
+  MilestoneModes,
   NonWorkingDays,
   PriorityIconSet,
   ViewFields,
@@ -39,6 +40,8 @@ export interface SnapshotView {
   ganttGranularity: GanttGranularity
   /** Absent on a page exported before the timeline could leave days out. */
   nonWorkingDays?: NonWorkingDays
+  /** Absent on a page exported before views could leave milestones out. */
+  milestones?: MilestoneModes
 }
 
 export interface SnapshotSettings {

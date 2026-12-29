@@ -67,7 +67,8 @@ export class TableView implements SubView {
     private keyScope: Scope,
     private fields: ViewFields,
     private onFieldsChange: () => void,
-    private group: GroupState = makeDefaultGroup()
+    private group: GroupState = makeDefaultGroup(),
+    private milestoneLines = false
   ) {
     this.state = {
       sort,
@@ -151,18 +152,21 @@ export class TableView implements SubView {
     // A selection can span projects, and every mutator takes one. Each project's share
     // of the selection goes in its own call, so each still saves once.
     const groups = this.scope.groupByProject(ids)
+    let agreed: string[] | null = null
     try {
       if (action.type === 'delete') {
         const listed = new Set(getSelectableIds(this.state))
-        const tasks = ids.flatMap((id) => this.scope.taskById(id) ?? [])
         const hidden = ids.filter((id) => !listed.has(id)).length
-        if (!(await confirmDeleteTasks(this.plugin, tasks, hidden))) return
+        agreed = await confirmDeleteTasks(this.plugin, groups, hidden)
+        if (!agreed) return
       }
       const edit = bulkEditOf(action)
       if (edit) {
         if (!(await this.applyBulkEdit(groups, edit))) return
       } else {
-        for (const { project, taskIds } of groups) await this.applyBulkAction(action, project, taskIds)
+        for (const [i, { project, taskIds }] of groups.entries()) {
+          await this.applyBulkAction(action, project, taskIds, agreed?.[i])
+        }
       }
       switch (action.type) {
         case 'set-parent':
@@ -217,7 +221,7 @@ export class TableView implements SubView {
     return true
   }
 
-  private async applyBulkAction(action: BulkAction, project: Project, ids: string[]): Promise<void> {
+  private async applyBulkAction(action: BulkAction, project: Project, ids: string[], agreed?: string): Promise<void> {
     switch (action.type) {
       case 'set-assignee':
         if (action.assignee === '') {
@@ -250,7 +254,7 @@ export class TableView implements SubView {
         }
         break
       case 'delete':
-        await this.plugin.store.deleteTasks(project, ids)
+        await this.plugin.store.deleteTasks(project, ids, agreed)
         break
     }
   }
@@ -291,6 +295,7 @@ export class TableView implements SubView {
       columns,
       groupField,
       groupSetup,
+      milestoneLines: this.milestoneLines,
       fields: this.fields,
       state: this.state,
       onRefresh: this.onRefresh,

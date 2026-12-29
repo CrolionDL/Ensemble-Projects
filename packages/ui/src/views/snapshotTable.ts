@@ -7,6 +7,9 @@ import {
   formatDateLong,
   getStatusConfig,
   isQueryActive,
+  liftMilestones,
+  milestoneLinesFit,
+  milestoneMode,
   isTerminalStatus,
   columnWidth,
   shownFields,
@@ -37,8 +40,11 @@ import {
   personOf,
   projectOf,
   queryOf,
+  isMulti,
   type ViewModel
 } from './model'
+import { MilestoneLineRow } from '../composites/MilestoneLineRow'
+import { compareToLine, drawLines, linesAmong, splitMilestones } from './milestoneLines'
 import { compareTasks } from './tableSort'
 import { headTableRows, tableGroupField } from './tableGroups'
 
@@ -55,11 +61,20 @@ const noSave = async (): Promise<void> => {}
  * Filtered, sorted, tree-ordered rows. A filter can promote a task whose parent was
  * filtered out to the top level; it keeps its depth for indentation.
  */
-export function tableRows(model: ViewModel): TreeRow[] {
+function orderedRows(model: ViewModel, asLines: boolean): { rows: TreeRow[]; lineIds: Set<string> } {
   const config = mergedConfig(model)
-  const query = queryOf(model)
+  const query = queryOf(model, 'table')
+  const { showArchived } = query.filter
+  const all = allTasks(model)
+  const split = asLines ? splitMilestones(all, showArchived) : { tasks: all, lines: [] }
+  const tasks = query.hideMilestones
+    ? liftMilestones(split.tasks, (task) => showArchived || !task.archived)
+    : split.tasks
   const hasActiveFilter = isQueryActive(query)
-  const flat = applyTaskFilterFlat(flattenTasks(allTasks(model)), query, filterContextOf(model))
+  const matching = applyTaskFilterFlat(flattenTasks(tasks), query, filterContextOf(model))
+  const lines = linesAmong(split.lines, matching, hasActiveFilter, (id) => projectOf(model, id)?.id)
+  const lineIds = new Set(lines.map(({ task }) => task.id))
+  const flat = [...matching, ...lines]
   const filteredIds = new Set(flat.map((f) => f.task.id))
 
   const childrenByParent = new Map<string | null, FlatTask[]>()
@@ -70,7 +85,11 @@ export function tableRows(model: ViewModel): TreeRow[] {
     childrenByParent.set(bucket, list)
   }
   for (const list of childrenByParent.values()) {
-    list.sort((a, b) => compareTasks(a.task, b.task, model.sort, config.statuses, config.priorities))
+    list.sort(
+      (a, b) =>
+        compareToLine(a.task, b.task, (task) => lineIds.has(task.id), model.sort[0]?.dir ?? 'asc') ??
+        compareTasks(a.task, b.task, model.sort, config.statuses, config.priorities)
+    )
   }
 
   const rows: TreeRow[] = []
@@ -84,8 +103,11 @@ export function tableRows(model: ViewModel): TreeRow[] {
     })
   }
   add(null, [])
-  return rows
+  return { rows, lineIds }
 }
+
+/** The rows a page lists, with every milestone it shows as a row. */
+export const tableRows = (model: ViewModel): TreeRow[] => orderedRows(model, false).rows
 
 function padGuides(trail: boolean[], depth: number): boolean[] {
   if (trail.length >= depth) return trail.slice(0, depth)
@@ -139,7 +161,19 @@ export function renderSnapshotTable(container: HTMLElement, model: ViewModel): H
   const projectIdOf = (taskId: string): string | undefined => projectOf(model, taskId)?.id
   const setup = filterSetupOf(model)
   const by = tableGroupField(setup, model.group)
-  for (const flat of headTableRows(tableRows(model), by, setup, groups, projectIdOf, new Set())) {
+  const asLines = milestoneMode('table', model.milestones) === 'lines' && milestoneLinesFit(model.sort, by)
+  const { rows, lineIds } = orderedRows(model, asLines)
+  for (const flat of drawLines(headTableRows(rows, by, setup, groups, projectIdOf, new Set()), lineIds)) {
+    if ('line' in flat) {
+      const project = projectOf(model, flat.line.id)
+      new MilestoneLineRow(tbody, {
+        task: flat.line,
+        statuses: configOf(model, flat.line.id).statuses,
+        columnCount: columns.length,
+        project: isMulti(model) && by !== 'project' ? project?.title : undefined
+      })
+      continue
+    }
     if ('group' in flat) {
       new ProjectHeadingRow(tbody, { heading: flat, columns })
       continue

@@ -77,6 +77,30 @@ describe('weekly update', () => {
     draft = new UpdateDraft(null, (entries) => (kept = entries && structuredClone(entries)))
   })
 
+  it('lists the tasks handed down that will follow, and then moves just those', async () => {
+    await project('Top')
+    await project('Sub', 'parent: "[[Top/Top]]"\n')
+    await project('Own', 'parent: "[[Top/Top]]"\n')
+    await task('Top', 'src', 'due: 2026-03-15\n')
+    await task('Sub', 'follows', 'due: 2026-03-15\ndistributedFrom: src\n')
+    await task('Own', 'differs', 'due: 2026-03-12\ndistributedFrom: src\n')
+    const heard = vi.fn<() => void>()
+    host.store.onCopiesFollowed(heard)
+    await change('Top', 'src', 'due', '2026-03-20')
+    const planned = await plan()
+    expect(listed(planned.side)).toEqual([['follows', 'due', '2026-03-15', '2026-03-20']])
+    expect(note('follows').due).toBe('2026-03-15')
+    expect(heard).not.toHaveBeenCalled()
+    const result = await saveUpdate(host, draft, planned)
+    expect(result).toMatchObject({ failed: [], sideDiffers: false })
+    expect([note('src').due, note('follows').due, note('differs').due]).toEqual([
+      '2026-03-20',
+      '2026-03-20',
+      '2026-03-12'
+    ])
+    expect(heard).toHaveBeenCalledOnce()
+  })
+
   it('writes exactly what the list shows, across projects', async () => {
     await project('A')
     await task('A', 'a1', 'progress: 20\ndue: "2026-03-01"\n')

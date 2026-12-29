@@ -49,9 +49,12 @@ function mergeFields(
   return patch
 }
 
-/** Whether a task, or anything under it, is no longer what it was. Its text isn't always read, so it says nothing. */
+/**
+ * Whether a task, or anything under it, is no longer what it was. Text that wasn't read when
+ * the copy was taken is empty in it, and then says nothing.
+ */
 function changedSince(base: Task, live: Task): boolean {
-  if (editedFields(base, live).some((field) => field !== 'description')) return true
+  if (editedFields(base, live).some((field) => field !== 'description' || base.description)) return true
   const before = new Map(base.subtasks.map((sub) => [sub.id, sub]))
   return live.subtasks.some((sub) => {
     const known = before.get(sub.id)

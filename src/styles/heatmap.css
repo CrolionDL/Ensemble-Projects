@@ -16,6 +16,14 @@ button.pm-plan-link.pm-heat-save {
   font-size: var(--font-ui-smaller);
   font-variant-numeric: tabular-nums;
 }
+/* Never seen: how wide the longest figure or date is, at the weight a delay has. */
+.pm-heat-probe {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .pm-heat th,
 .pm-heat td {
   padding: 0;
@@ -44,7 +52,7 @@ button.pm-plan-link.pm-heat-save {
   font-weight: 400;
 }
 .pm-heat-scroll--narrow .pm-heat th:first-child {
-  width: 120px;
+  width: var(--pm-heat-names, 120px);
 }
 .pm-heat-scroll--narrow .pm-heat-row--child .pm-heat-name {
   padding-left: 8px;

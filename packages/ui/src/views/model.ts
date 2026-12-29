@@ -1,13 +1,16 @@
 import {
   type CustomFieldDef,
   type FilterContext,
+  type ExportMode,
   type FilterState,
   type GroupState,
   type TaskQuery,
   type GanttGranularity,
   type GanttWeekLabel,
   type LineBorders,
+  type MilestoneModes,
   type NonWorkingDays,
+  milestoneMode,
   type PriorityConfig,
   type PriorityIconSet,
   type ResolvedProjectConfig,
@@ -56,6 +59,7 @@ export interface ViewModel {
   group: GroupState
   fields: ViewFields
   nonWorkingDays: NonWorkingDays
+  milestones?: MilestoneModes
   projects: ViewProject[]
   settings: ViewSettings
   filter: FilterState
@@ -107,8 +111,8 @@ export function fieldCatalogOf(model: ViewModel): FieldCatalog {
 }
 
 /** A page has no search box, so its query is the filter the export started from. */
-export function queryOf(model: ViewModel): TaskQuery {
-  return { filter: model.filter, text: '' }
+export function queryOf(model: ViewModel, view: ExportMode): TaskQuery {
+  return { filter: model.filter, text: '', hideMilestones: milestoneMode(view, model.milestones) === 'hidden' }
 }
 
 export function filterContextOf(model: ViewModel): FilterContext {

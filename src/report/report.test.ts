@@ -1,10 +1,18 @@
 import type { App, Plugin } from 'obsidian'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFakeApp, type FakeAppLike, type FakeVault } from '#test/fakeVault'
-import { DEFAULT_SETTINGS, type PMSettings, type Project, type Task, makeTask, setLocale } from '@dotpm/core'
+import {
+  DEFAULT_SETTINGS,
+  type PMSettings,
+  type Project,
+  type Task,
+  findTaskById,
+  makeTask,
+  setLocale
+} from '@dotpm/core'
 import { saveSnapshots, setBaseline, takeSnapshot, type ProjectRef, ProjectStore, VaultIndex } from '#store'
 import { exportReport } from './exportReport'
-import { openOnDisk } from './openTasks'
+import { openOnDisk, projectNamesOnDisk } from './openTasks'
 import { htmlToPdf } from './pdf'
 import { periodChanges } from './changes'
 import { type Report, buildReport, defaultPeriod, reportCandidates } from './reportData'
@@ -213,6 +221,66 @@ describe('reports', () => {
       expect(tasks).toHaveLength(8)
       await store.updateTask(child, '公开计划', { status: 'done', completed: JAN(9) })
       expect(build(old).done.map(({ title }) => title)).toEqual(['公开完成', '公开计划'])
+    })
+
+    describe('of a project that is elsewhere by now', () => {
+      const exported = async (made: Report): Promise<string> =>
+        expectDefined(vault.contentAt(await exportReport({ app: app() }, ref(root), made, 'html')))
+
+      it('keeps what it said, under the name the project has today', async () => {
+        const snapshot = await from()
+        const before = build(snapshot)
+        await store.updateProject(child, { parentPath: undefined })
+        expect(build(snapshot)).toEqual(before)
+        await store.updateProject(child, { title: '公开代号' })
+        const after = build(snapshot)
+        expect(after.done).toMatchObject([{ title: '公开完成', project: '公开代号' }])
+        expect(after.ahead).toMatchObject([{ title: '公开计划', project: '公开代号' }])
+        const html = await exported(after)
+        expect(html).not.toContain('订单')
+        expect(html).toBe(renderReportHtml(after))
+      })
+
+      it('leaves its name out once it is deleted, still counting it', async () => {
+        const snapshot = await from()
+        const before = build(snapshot)
+        await store.deleteProject(child)
+        const after = build(snapshot)
+        const html = await exported(after)
+        for (const hidden of ['订单', '公开完成', '公开计划', '公开评审']) expect(html).not.toContain(hidden)
+        expect(after.overall).toEqual(before.overall)
+        expect(after.projects.map(({ title }) => title)).toEqual(['总项目', '未具名项目'])
+        const counted = (made: Report): string | undefined => made.conclusion.at(-1)
+        expect(counted(after)).toBe(counted(before))
+      })
+
+      it('names neither of two projects, nor of two tasks, that share an id', async () => {
+        const snapshot = await from()
+        const at = expectDefined(findTaskById(child, '公开完成')?.filePath)
+        await vault.create(
+          at.replace('.md', ' 副本.md'),
+          expectDefined(vault.contentAt(at)).replace(/^title: .*$/m, 'title: 冒名')
+        )
+        const note = expectDefined(vault.contentAt(child.filePath)).replace(/^title: .*$/m, 'title: 另一个')
+        await vault.create('Projects/另一个/另一个.md', note)
+        const html = await exported(build(snapshot))
+        for (const hidden of ['订单', '另一个', '公开完成', '冒名']) expect(html).not.toContain(hidden)
+        expect(html).toContain('公开计划')
+        expect(html).toContain('未具名项目')
+      })
+
+      it('reads its name from disk, and has none for a note that cannot be read', async () => {
+        const refs = [ref(root), ref(child)]
+        expect([...(await projectNamesOnDisk(app(), refs)).values()]).toEqual(['总项目', '订单'])
+        const live = app().vault
+        const read = live.read.bind(live)
+        const spy = vi
+          .spyOn(live, 'read')
+          .mockImplementation((file) => (file.path === child.filePath ? Promise.reject(new Error('EIO')) : read(file)))
+        expect([...(await projectNamesOnDisk(app(), refs)).values()]).toEqual(['总项目'])
+        spy.mockImplementation(async (file) => (await read(file)).replace(/^title: .*订单.*$/m, 'title: 新名'))
+        expect((await projectNamesOnDisk(app(), refs)).get(child.id)).toBe('新名')
+      })
     })
 
     it('trusts the note on disk over the index for what is open to others', async () => {

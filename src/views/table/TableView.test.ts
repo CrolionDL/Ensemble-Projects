@@ -11,6 +11,7 @@ import {
   type Project,
   type SortRule,
   type Task,
+  type TaskQuery,
   makeDefaultFilter,
   makeTask,
   setLocale
@@ -18,7 +19,7 @@ import {
 import { type TableContext, type TableState, getVisibleTaskIds, handleTableKeyDown, offsetsOf } from './TableRenderer'
 import { TableView } from './TableView'
 
-const confirmed = vi.hoisted(() => vi.fn(() => Promise.resolve(false)))
+const confirmed = vi.hoisted(() => vi.fn((): Promise<string[] | null> => Promise.resolve(null)))
 vi.mock('#ui/ModalFactory', () => ({}))
 vi.mock('#ui/confirmDelete', () => ({ confirmDeleteTasks: confirmed }))
 vi.mock('./BulkActionBar', () => ({ renderBulkActionBar: () => {} }))
@@ -48,7 +49,9 @@ describe('TableView', () => {
     projects: Project[],
     text = '',
     sort: SortRule[] = [{ key: 'title', dir: 'asc' }],
-    table?: string
+    table?: string,
+    query: Partial<TaskQuery> = {},
+    lines = false
   ): void => {
     view = new TableView(
       host,
@@ -58,13 +61,14 @@ describe('TableView', () => {
         view.refresh()
         return Promise.resolve()
       },
-      { filter: makeDefaultFilter(), text },
+      { filter: makeDefaultFilter(), text, ...query },
       sort,
       () => {},
       { register: () => ({}), unregister: () => {} } as unknown as Scope,
       {},
       () => {},
-      { field: 'status', table }
+      { field: 'status', table },
+      lines
     )
     view.render()
   }
@@ -117,6 +121,96 @@ describe('TableView', () => {
     await vi.waitFor(() => expect(rows()).toEqual(['Root']))
     heading(0).click()
     await vi.waitFor(() => expect(rows()).toEqual(['Root', 'r', 'A', 'B', 'b']))
+  })
+
+  describe('milestones as lines', () => {
+    const DUE: SortRule[] = [{ key: 'due', dir: 'asc' }]
+    const stone = (id: string, due: string, over: Partial<Task> = {}): Task =>
+      task(id, { type: 'milestone', due, ...over })
+    const listed = (): string[] =>
+      [...host.querySelectorAll('tbody tr.pm-table-row')].map((el) => {
+        const line = el.querySelector('.pm-milestone-line-title')
+        if (line) return `-- ${line.textContent}`
+        return el.querySelector('.pm-project-heading-title, .pm-task-title-text')?.textContent ?? ''
+      })
+    const plan = (): Task[] => [
+      task('late', { due: '2026-03-20' }),
+      stone('gate', '2026-03-15'),
+      task('undated'),
+      task('same day', { due: '2026-03-15' }),
+      task('early', {
+        due: '2026-03-05',
+        subtasks: [task('part', { due: '2026-03-30' }), stone('inner', '2026-03-10')]
+      }),
+      stone('someday', '')
+    ]
+
+    it('come after what is due by them, out of the tasks they were under', async () => {
+      show([await project('A', plan())], '', DUE, undefined, {}, true)
+      expect(listed()).toEqual(['early', 'part', '-- inner', 'same day', '-- gate', 'late', 'undated', 'someday'])
+    })
+
+    it('stand above their own day with the latest first', async () => {
+      show([await project('A', plan())], '', [{ key: 'due', dir: 'desc' }], undefined, {}, true)
+      expect(listed().slice(2)).toEqual(['late', '-- gate', 'same day', '-- inner', 'early', 'part'])
+    })
+
+    it('are no rows to select, reach by key or have counted out of their project', async () => {
+      const a = await project('A', [task('a', { due: '2026-03-01' }), stone('gate', '2026-03-15')])
+      const b = await project('B', [stone('only', '2026-04-01')])
+      show([a, b], '', DUE, undefined, {}, true)
+      expect(listed()).toEqual(['A', 'a', '-- gate', 'B', '-- only'])
+      expect(host.querySelector('.pm-project-heading-count')?.textContent).toBe('2 个任务')
+      const state = (view as unknown as { state: TableState }).state
+      expect(getVisibleTaskIds(state)).toEqual(['a'])
+      host.querySelector<HTMLInputElement>('.pm-select-all-checkbox')?.click()
+      expect([...state.selectedTaskIds]).toEqual(['a'])
+      expect(host.querySelectorAll('.pm-milestone-line input')).toHaveLength(0)
+    })
+
+    it('name their project where no heading does', async () => {
+      const a = await project('A', [task('a', { due: '2026-03-01' }), stone('gate', '2026-03-15')])
+      const b = await project('B', [task('b', { due: '2026-03-20' })])
+      show([a, b], '', DUE, 'none', {}, true)
+      expect(listed()).toEqual(['a', '-- gate', 'b'])
+      const notes = [...host.querySelectorAll('.pm-milestone-line-note')].map((el) => el.textContent)
+      expect(notes.at(-1)).toBe('A')
+    })
+
+    it('stay while a filter picks tasks, but not in a project it empties', async () => {
+      const a = await project('A', [
+        task('mine', { due: '2026-03-01', assignees: ['Ann'] }),
+        task('other', { due: '2026-03-02' }),
+        stone('gate', '2026-03-15')
+      ])
+      const b = await project('B', [task('b'), stone('elsewhere', '2026-03-20')])
+      const filter = { ...makeDefaultFilter(), conditions: [{ field: 'assignee', op: 'any' as const, value: ['Ann'] }] }
+      show([a, b], '', DUE, undefined, { filter }, true)
+      expect(listed()).toEqual(['A', 'mine', '-- gate'])
+    })
+
+    it('are rows under another sort or group, and while searching', async () => {
+      const a = await project('A', plan())
+      show([a], '', [{ key: 'title', dir: 'asc' }], undefined, {}, true)
+      expect(listed()).toContain('gate')
+      view.destroy()
+      host.empty()
+      show([a], '', DUE, 'status', {}, true)
+      expect(listed()).toContain('gate')
+      view.destroy()
+      host.empty()
+      show([a], 'gate', DUE, undefined, {}, true)
+      expect(listed()).toEqual(['gate'])
+    })
+  })
+
+  it('leaves out hidden milestones and moves what was under them up', async () => {
+    const under = task('gate', { type: 'milestone', subtasks: [task('child')] })
+    const a = await project('A', [task('top', { subtasks: [under] }), task('m', { type: 'milestone' })])
+    settings.collapsedTasks[a.filePath] = ['gate']
+    show([a], '', undefined, undefined, { hideMilestones: true })
+    expect(rows()).toEqual(['top', 'child'])
+    expect(host.querySelector<HTMLElement>('[data-task-id="child"]')?.style.getPropertyValue('--depth')).toBe('1')
   })
 
   it('opens the project from its name without folding it', async () => {
@@ -233,7 +327,7 @@ describe('TableView', () => {
     let made: Project
 
     beforeEach(async () => {
-      confirmed.mockReset().mockResolvedValue(false)
+      confirmed.mockReset().mockResolvedValue(null)
       made = await project('P', [task('一'), task('二'), task('三')])
       show([made])
     })
@@ -243,7 +337,7 @@ describe('TableView', () => {
       await press('Delete')
       expect(confirmed).toHaveBeenCalledTimes(1)
       expect(made.tasks).toHaveLength(3)
-      confirmed.mockResolvedValue(true)
+      confirmed.mockResolvedValue([])
       await press('Delete')
       expect(made.tasks.map(({ id }) => id)).toEqual(['一', '三'])
       expect(state().selectedTaskId).not.toBeNull()

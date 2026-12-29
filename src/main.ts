@@ -1,3 +1,4 @@
+import { followText } from '#modals/DistributionModal'
 import { openReport } from '#modals/ReportModal'
 import { openSnapshot } from '#modals/SnapshotModal'
 import { ItemView, MarkdownView, Notice, Platform, Plugin, WorkspaceLeaf, type ViewState } from 'obsidian'
@@ -136,6 +137,7 @@ export default class PMPlugin extends Plugin {
     })
     this.store = new ProjectStore(this.app, () => this.settings, this.index)
     this.store.registerVaultSync(this)
+    this.register(this.store.onCopiesFollowed((report) => new Notice(followText(report))))
     this.updateDraft = new UpdateDraft(this.app.loadLocalStorage(DRAFT_KEY), (entries) =>
       this.app.saveLocalStorage(DRAFT_KEY, entries)
     )

@@ -55,23 +55,29 @@ import {
   t
 } from '@dotpm/core'
 import { archiveTask as doArchiveTask, unarchiveTask as doUnarchiveTask } from './ArchiveOps'
-import type { VaultIndex } from './VaultIndex'
+import type { TaskRef, VaultIndex } from './VaultIndex'
+import { SHARED_FIELDS, type FollowReport, type SharedValues, followSource } from './Distribution'
 import {
   type NoteValues,
+  NotesChangedError,
+  PARENT,
   TASK_VALUES,
   mergeProject,
   mergeTask,
+  placed,
   projectFromNote,
   projectValues,
   sameValue,
   saysTheSame,
   taskFromNote,
   taskValues,
+  valueKey,
   withLinks
 } from './noteValues'
-import { isRefLink, refLink, refListToIds, refToId } from './refs'
+import { isRefLink, refLink, refListToIds, refToId, refToPath } from './refs'
 import {
   ensureFolder,
+  filesUnder,
   findIgnoringCase,
   folderOf,
   keepProjectStorageWithNote,
@@ -85,7 +91,14 @@ import {
   recordFolder,
   projectFilePath
 } from './vaultFs'
-import type { ImportNoteOptions, TaskSource } from './TaskSource'
+import type { DeletionScope, ImportNoteOptions, TaskSource } from './TaskSource'
+
+/** A task about to be edited, with what it says now and the tasks handed down from it. */
+interface Followed {
+  id: string
+  before: SharedValues
+  copies: TaskRef[]
+}
 
 /** 'fm' writes via processFrontMatter; 'full' rewrites the body too, via vault.process. */
 type DirtyKind = 'fm' | 'full'
@@ -142,7 +155,7 @@ export class ProjectNameConflictError extends Error {
   }
 }
 
-export class UnreadableNoteError extends Error {
+export class UnreadableNoteError extends ReadableError {
   constructor(public readonly path: string) {
     super(t('store.unreadableNote', { file: fileNameFromPath(path) }))
     this.name = 'UnreadableNoteError'
@@ -157,6 +170,19 @@ function pathsToIds(project: Project): Map<string, string> {
 
 const sameList = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every((entry) => b.has(entry))
+
+/** Reads at once when a whole project is gone through. */
+const PARALLEL_READS = 32
+
+async function inBatches<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+  for (let i = 0; i < items.length; i += PARALLEL_READS) await Promise.all(items.slice(i, i + PARALLEL_READS).map(work))
+}
+
+async function digest(data: ArrayBuffer | string): Promise<string> {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return [...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
 
 function fileNameFromPath(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '')
@@ -203,6 +229,16 @@ export class ProjectStore implements TaskSource {
   /** Saves asked for and not finished, by project, which a reload must not get ahead of. */
   private pendingSaves = new Map<string, number>()
 
+  /** Waiting for a project to have no change on its way to the notes. */
+  private idleWaiters = new Map<string, (() => void)[]>()
+
+  /**
+   * Notes that changed lately, by when. Obsidian's cache can still say what they used to, so
+   * these are read from disk.
+   */
+  private unparsed = new Map<string, number>()
+  private static readonly PARSE_LAG_MS = 10_000
+
   /** Notes that changed soon after a write of ours, to be looked at before calling it an echo. */
   private suspects = new Map<string, Set<string>>()
 
@@ -218,6 +254,11 @@ export class ProjectStore implements TaskSource {
 
   /** Tasks on their way to another project, while they are in neither. */
   private movedTasks = new Map<string, Task>()
+
+  private followHandlers = new Set<(report: FollowReport) => void>()
+
+  /** Tasks whose dates followed their source, by its id, until the scheduling after that edit gets to them. */
+  private followedDates = new Map<string, { id: string; projectPath: string }[]>()
 
   private static readonly MAX_SCHEDULE_ROUNDS = 10
 
@@ -252,8 +293,11 @@ export class ProjectStore implements TaskSource {
     sourcePath: string,
     planned?: Map<string, string>,
     /** Tasks just moved or renamed, which the index hears of later. */
-    moved?: Map<string, { path: string; title: string }>
+    moved?: Map<string, { path: string; title: string }>,
+    /** The properties the note has, to keep it on the note it names where two share an id. */
+    current?: Record<string, unknown> | null
   ): RefWriter {
+    const held = current ? this.linkedNotes(current, sourcePath) : null
     const indexed = (taskId: string) => moved?.get(taskId) ?? this.index?.task(taskId)
     const link = (targetPath: string, title: string): string => refLink(this.app, targetPath, title, sourcePath)
     const pathOf = (task: Task): string | undefined => planned?.get(task.id) ?? task.filePath
@@ -266,7 +310,7 @@ export class ProjectStore implements TaskSource {
       dependency: (taskId) => {
         const local = findTaskById(project, taskId)
         const localPath = local ? pathOf(local) : undefined
-        if (local && localPath) return link(localPath, local.title)
+        if (local && localPath) return link(held?.get(taskId) ?? localPath, local.title)
         const ref = indexed(taskId)
         return ref ? link(ref.path, ref.title) : null
       },
@@ -275,6 +319,19 @@ export class ProjectStore implements TaskSource {
         return ref ? `[[${ref.path.replace(/\.md$/, '')}|${ref.title}]]` : null
       }
     }
+  }
+
+  /** The note each task link of these properties leads to, by the id that note has. */
+  private linkedNotes(frontmatter: Record<string, unknown>, sourcePath: string): Map<string, string> {
+    const notes = new Map<string, string>()
+    for (const raw of Array.isArray(frontmatter.dependencies) ? (frontmatter.dependencies as unknown[]) : []) {
+      if (!isRefLink(raw)) continue
+      const path = refToPath(this.app, raw, sourcePath)
+      if (path && (this.index?.tasksWithId(refToId(this.app, raw, sourcePath)) ?? []).length > 1) {
+        notes.set(refToId(this.app, raw, sourcePath), path)
+      }
+    }
+    return notes
   }
 
   private markDirty(project: Project, taskIds: Iterable<string>, kind: DirtyKind): void {
@@ -327,6 +384,15 @@ export class ProjectStore implements TaskSource {
   onProjectChanged(handler: (path: string) => void): () => void {
     this.changeHandlers.add(handler)
     return () => this.changeHandlers.delete(handler)
+  }
+
+  onCopiesFollowed(handler: (report: FollowReport) => void): () => void {
+    this.followHandlers.add(handler)
+    return () => this.followHandlers.delete(handler)
+  }
+
+  private emitFollowed(report: FollowReport): void {
+    for (const handler of this.followHandlers) handler(report)
   }
 
   private emitChange(path: string): void {
@@ -424,9 +490,134 @@ export class ProjectStore implements TaskSource {
     if (ours && !path.endsWith('.md')) return
     for (const key of this.projectCache.keys()) {
       if (path !== key && !path.startsWith(projectTaskFolder(this.app, key) + '/')) continue
+      if (path.endsWith('.md')) this.noteUnparsed(path)
       if (ours) this.suspects.set(key, (this.suspects.get(key) ?? new Set<string>()).add(path))
       else this.outdated.add(key)
       this.scheduleReload(key)
+    }
+  }
+
+  private noteUnparsed(path: string): void {
+    if (this.unparsed.size > 512) {
+      const cutoff = Date.now() - ProjectStore.PARSE_LAG_MS
+      for (const [known, since] of this.unparsed) if (since < cutoff) this.unparsed.delete(known)
+    }
+    this.unparsed.set(path, Date.now())
+  }
+
+  private isUnparsed(path: string): boolean {
+    const since = this.unparsed.get(path)
+    if (since === undefined) return false
+    if (Date.now() - since < ProjectStore.PARSE_LAG_MS) return true
+    this.unparsed.delete(path)
+    return false
+  }
+
+  /**
+   * Counts a change to a project as on its way until what is returned is called. Nothing may
+   * wait for a project to be idle, as `catchUp` does, while holding one: two could wait for each other.
+   */
+  private hold(path: string): () => void {
+    this.pendingSaves.set(path, (this.pendingSaves.get(path) ?? 0) + 1)
+    return () => {
+      const left = (this.pendingSaves.get(path) ?? 1) - 1
+      if (left > 0) {
+        this.pendingSaves.set(path, left)
+        return
+      }
+      this.pendingSaves.delete(path)
+      const waiting = this.idleWaiters.get(path) ?? []
+      this.idleWaiters.delete(path)
+      for (const go of waiting) go()
+    }
+  }
+
+  private async whenIdle(path: string): Promise<void> {
+    while (this.pendingSaves.has(path)) {
+      await new Promise<void>((resolve) => {
+        this.idleWaiters.set(path, [...(this.idleWaiters.get(path) ?? []), resolve])
+      })
+    }
+  }
+
+  async catchUp(project: Project, taskIds: Iterable<string> = []): Promise<void> {
+    const ids = [...taskIds]
+    for (;;) {
+      const path = project.filePath
+      // A copy, such as one a save is tried out on, follows nothing.
+      if ((await this.projectCache.get(path)) !== project) return
+      await this.whenIdle(path)
+      const done = await this.queue(path, async () => {
+        const file = this.app.vault.getAbstractFileByPath(path)
+        // Gone or renamed: the listener deals with that.
+        if (!(file instanceof TFile)) return true
+        const asked = ids.flatMap((id) => findTaskById(project, id)?.filePath ?? [])
+        const there = asked.filter((note) => this.app.vault.getAbstractFileByPath(note) instanceof TFile)
+        const changed = new Set([...(this.suspects.get(path) ?? []), ...there])
+        if (!this.outdated.has(path) && !(await this.saysOtherwise(project, changed))) {
+          this.suspects.delete(path)
+          return true
+        }
+        const fresh = await this.readProject(file, changed)
+        if (this.pendingSaves.has(path)) return false
+        if (!fresh) return true
+        this.suspects.delete(path)
+        this.outdated.delete(path)
+        this.clearDirty(project)
+        this.adopt(project, fresh)
+        this.emitChange(path)
+        return true
+      })
+      if (done) return
+    }
+  }
+
+  /**
+   * Catches up with the notes of these tasks and answers what refuses a patch made for what
+   * they said before: a task that is another note's by now, or a value changed in between.
+   */
+  private async level(
+    project: Project,
+    taskIds: string[],
+    whole = false
+  ): Promise<(id: string, patch?: Partial<Task>) => void> {
+    const under = (task: Task): Task[] => (whole ? flattenTasks(task.subtasks).map((flat) => flat.task) : [])
+    const seen = new Map<string, { task: Task; read: boolean; under: Map<string, NoteValues | undefined> }>()
+    const read = new Set(taskIds)
+    for (const id of taskIds) {
+      const task = findTaskById(project, id)
+      if (!task) continue
+      const below = under(task)
+      for (const sub of below) read.add(sub.id)
+      seen.set(id, {
+        task: { ...task },
+        read: this.hydratedBodies.has(task),
+        under: new Map(below.map((sub) => [sub.id, this.noteBase.get(sub)]))
+      })
+    }
+    await this.catchUp(project, read)
+    return (id, patch = {}) => {
+      const was = seen.get(id)
+      if (!was) return
+      const now = findTaskById(project, id)
+      const stale = (): never => {
+        throw new NotesChangedError(was.task.title)
+      }
+      if (!now) return stale()
+      const from = was.task.filePath
+      if (from && from !== now.filePath && this.app.vault.getAbstractFileByPath(from) instanceof TFile) stale()
+      for (const field of Object.keys(patch) as (keyof Task)[]) {
+        if (field === 'subtasks' || field === 'updatedAt' || (field === 'description' && !was.read)) continue
+        const [before, there, mine] = [was.task[field], now[field], patch[field]]
+        if (!sameValue(field, before, there) && !sameValue(field, mine, there)) stale()
+      }
+      if (!whole) return
+      const below = under(now)
+      if (below.length !== was.under.size) stale()
+      for (const sub of below) {
+        const [before, there] = [was.under.get(sub.id), this.noteBase.get(sub)]
+        if (!was.under.has(sub.id) || (before && there && !saysTheSame(there, before))) stale()
+      }
     }
   }
 
@@ -469,8 +660,7 @@ export class ProjectStore implements TaskSource {
       const base = entry && this.noteBase.get(entry.task)
       if (!entry || !base) return true
       const now = taskFromNote(this.app, frontmatter, body, path, idByPath)
-      if (!saysTheSame(taskValues(now.task, true, frontmatter), base) || now.parentId !== entry.parentId) return true
-      if (!sameList(new Set(now.subtaskIds), new Set(entry.task.subtasks.map((sub) => sub.id)))) return true
+      if (!saysTheSame(placed(taskValues(now.task, true, frontmatter), now.parentId, now.subtaskIds), base)) return true
     }
     return false
   }
@@ -507,13 +697,28 @@ export class ProjectStore implements TaskSource {
 
   /** Copy a freshly read project onto the live instance every holder already has. */
   private adopt(live: Project, fresh: Project): void {
-    const { taskIndex, ...fields } = fresh
-    Object.assign(live, fields)
+    const { taskIndex, tasks, ...fields } = fresh
+    const known = new Map([...live.taskIndex].map(([id, { task }]) => [id, task]))
+    Object.assign(live, fields, { tasks: tasks.map((task) => this.keepObject(task, known)) })
     rebuildTaskIndex(live)
     if (this.hydratedBodies.has(fresh)) this.hydratedBodies.add(live)
     else this.hydratedBodies.delete(live)
     const base = this.noteBase.get(fresh)
     if (base) this.noteBase.set(live, base)
+  }
+
+  /** What was just read, in the object the task of that note already had. */
+  private keepObject(read: Task, known: Map<string, Task>): Task {
+    const subtasks = read.subtasks.map((sub) => this.keepObject(sub, known))
+    const old = known.get(read.id)
+    if (!old || old.filePath !== read.filePath) return Object.assign(read, { subtasks })
+    for (const key of Object.keys(old)) if (!(key in read)) Reflect.deleteProperty(old, key)
+    Object.assign(old, read, { subtasks })
+    if (this.hydratedBodies.has(read)) this.hydratedBodies.add(old)
+    else this.hydratedBodies.delete(old)
+    const base = this.noteBase.get(read)
+    if (base) this.noteBase.set(old, base)
+    return old
   }
 
   /** Serialize work on one project: saves and reloads never interleave. */
@@ -562,13 +767,19 @@ export class ProjectStore implements TaskSource {
     return project
   }
 
-  private async readProject(file: TFile): Promise<Project | null> {
+  /** Notes in `changed`, and those Obsidian may not have parsed again yet, are read from disk. */
+  private async readProject(file: TFile, changed: ReadonlySet<string> = new Set()): Promise<Project | null> {
+    const fromDisk = (path: string): boolean => changed.has(path) || this.isUnparsed(path)
     try {
       // metadataCache lets us skip the disk read, but only for new-format projects;
       // old-format ones need the body to migrate.
       const cached = this.app.metadataCache.getFileCache(file)?.frontmatter
       const cacheUsable =
-        cached && cached[FRONTMATTER_KEY] === true && !Array.isArray(cached.tasks) && Array.isArray(cached.taskIds)
+        cached &&
+        !fromDisk(file.path) &&
+        cached[FRONTMATTER_KEY] === true &&
+        !Array.isArray(cached.tasks) &&
+        Array.isArray(cached.taskIds)
 
       let frontmatter: Record<string, unknown> | null = null
       let body = ''
@@ -576,7 +787,7 @@ export class ProjectStore implements TaskSource {
       if (cacheUsable) {
         frontmatter = cached
       } else {
-        const content = await this.app.vault.cachedRead(file)
+        const content = await (fromDisk(file.path) ? this.app.vault.read(file) : this.app.vault.cachedRead(file))
         const parsed = parseFrontmatter(content)
         if (parsed.kind !== 'frontmatter') return null
         frontmatter = parsed.frontmatter
@@ -600,7 +811,7 @@ export class ProjectStore implements TaskSource {
       } else {
         const taskFolder = projectTaskFolder(this.app, project.filePath)
         const taskIds = Array.isArray(frontmatter.taskIds) ? (frontmatter.taskIds as string[]) : []
-        project.tasks = await this.loadTasksFromFolder(taskFolder, taskIds, project.filePath)
+        project.tasks = await this.loadTasksFromFolder(taskFolder, taskIds, project.filePath, fromDisk)
         rebuildTaskIndex(project)
       }
 
@@ -612,7 +823,12 @@ export class ProjectStore implements TaskSource {
     }
   }
 
-  private async loadTasksFromFolder(folderPath: string, topLevelRefs: string[], projectPath: string): Promise<Task[]> {
+  private async loadTasksFromFolder(
+    folderPath: string,
+    topLevelRefs: string[],
+    projectPath: string,
+    fromDisk: (path: string) => boolean
+  ): Promise<Task[]> {
     const folder = this.app.vault.getAbstractFileByPath(folderPath)
     if (!(folder instanceof TFolder)) return []
 
@@ -628,7 +844,7 @@ export class ProjectStore implements TaskSource {
     }
     collect(folder)
 
-    const results = await Promise.all(files.map((file) => this.loadTaskFile(file)))
+    const results = await Promise.all(files.map((file) => this.loadTaskFile(file, fromDisk(file.path))))
 
     // References are wikilinks, so the notes have to be read before any of them can be
     // followed. Anything that is not a link is an id from a vault written before that.
@@ -648,26 +864,31 @@ export class ProjectStore implements TaskSource {
         const links = { dependencies: task.dependencies, distributedFrom: task.distributedFrom }
         task.dependencies = refListToIds(this.app, task.dependencies, source, idByPath)
         if (task.distributedFrom) task.distributedFrom = refToId(this.app, task.distributedFrom, source, idByPath)
-        this.noteBase.set(task, taskValues(task, this.hydratedBodies.has(task), links))
         const subIds = refListToIds(this.app, subtaskIds, source, idByPath)
         const pid = parentId ? refToId(this.app, parentId, source, idByPath) : null
+        const base = taskValues(task, this.hydratedBodies.has(task), links)
+        this.noteBase.set(task, placed(base, pid, subIds))
         nodes.push({ task, subtaskIds: subIds, parentId: pid })
       }
     }
     return buildTaskTree(nodes, refListToIds(this.app, topLevelRefs, projectPath, idByPath))
   }
 
-  async loadTaskFile(file: TFile): Promise<{ task: Task | null; subtaskIds: string[]; parentId: string | null }> {
+  async loadTaskFile(
+    file: TFile,
+    fromDisk = false
+  ): Promise<{ task: Task | null; subtaskIds: string[]; parentId: string | null }> {
     try {
       // metadataCache lets us skip the body read; description stays empty until
       // loadTaskBody fills it.
       const cached = this.app.metadataCache.getFileCache(file)?.frontmatter
-      if (cached && cached[TASK_FRONTMATTER_KEY] === true) {
-        return hydrateTaskFromFile(cached, '', file.path)
-      }
+      const usable = cached?.[TASK_FRONTMATTER_KEY] === true
+      if (usable && !fromDisk) return hydrateTaskFromFile(cached, '', file.path)
 
-      const content = await this.app.vault.cachedRead(file)
+      const content = await (fromDisk ? this.app.vault.read(file) : this.app.vault.cachedRead(file))
       const parsed = parseFrontmatter(content)
+      // Caught half written, it goes by what it last said rather than leaving the project.
+      if (parsed.kind === 'malformed' && usable) return hydrateTaskFromFile(cached, '', file.path)
       if (parsed.kind !== 'frontmatter' || parsed.frontmatter[TASK_FRONTMATTER_KEY] !== true) {
         return { task: null, subtaskIds: [], parentId: null }
       }
@@ -686,8 +907,9 @@ export class ProjectStore implements TaskSource {
     }
   }
 
-  /** Fill in the description from the file body. No-op once it matches disk. */
+  /** Fill in the description from the file body. No-op once it matches disk, but for a change just heard of. */
   async loadTaskBody(task: Task): Promise<void> {
+    await this.followChange(task)
     if (this.hydratedBodies.has(task)) return
     if (!task.filePath) {
       this.hydratedBodies.add(task)
@@ -704,6 +926,16 @@ export class ProjectStore implements TaskSource {
     task.description = stripAutoGeneratedContent(note.body)
     this.hydratedBodies.add(task)
     this.noteBase.get(task)?.set('description', task.description)
+  }
+
+  /** Takes over a change to the task's note that the reload is still waiting to read. */
+  private async followChange(task: Task): Promise<void> {
+    if (!task.filePath || !this.isUnparsed(task.filePath)) return
+    for (const [path, loading] of this.projectCache) {
+      if (!this.outdated.has(path) && !this.suspects.has(path)) continue
+      const project = await loading
+      if (project?.taskIndex.get(task.id)?.task === task) await this.catchUp(project)
+    }
   }
 
   async loadProjectBody(project: Project): Promise<void> {
@@ -742,18 +974,17 @@ export class ProjectStore implements TaskSource {
 
   async saveProject(project: Project): Promise<void> {
     const path = project.filePath
-    this.pendingSaves.set(path, (this.pendingSaves.get(path) ?? 0) + 1)
+    const release = this.hold(path)
     try {
       await this.queue(path, () => this.doSaveProject(project))
     } finally {
-      const left = (this.pendingSaves.get(path) ?? 1) - 1
-      if (left > 0) this.pendingSaves.set(path, left)
-      else this.pendingSaves.delete(path)
+      release()
     }
   }
 
   /** Patch-only, so the editor's stale draft can't overwrite fields it didn't change. */
   async updateProject(project: Project, patch: ProjectPatch): Promise<void> {
+    await this.catchUp(project)
     const previousPath = project.filePath
     const renameTo = patch.title === undefined ? null : this.renameTarget(previousPath, patch.title)
     Object.assign(project, patch)
@@ -868,7 +1099,7 @@ export class ProjectStore implements TaskSource {
     } catch (e) {
       // Merge the snapshot back so the next save retries.
       for (const [id, kind] of dirty) this.markDirty(project, [id], kind)
-      if (e instanceof TaskFileNameConflictError) throw e
+      if (e instanceof TaskFileNameConflictError || e instanceof NotesChangedError) throw e
       if (e instanceof UnreadableNoteError) {
         console.error(`[PM] Refused to rewrite an unreadable note while saving "${project.title}":`, e)
         new Notice(t('store.notSavedUnreadable', { title: project.title }))
@@ -878,6 +1109,14 @@ export class ProjectStore implements TaskSource {
       new Notice(t('store.saveFailed', { title: project.title }))
       throw e
     }
+  }
+
+  /** A note copied by hand can have a name its title doesn't give, which it keeps where that one is taken. */
+  private pathToKeep(task: Task, path: string): string {
+    const now = task.filePath
+    if (!now || now === path || now.replace(/[^/]*$/, '') !== path.replace(/[^/]*$/, '')) return path
+    const retitled = this.noteBase.get(task)?.get('title') !== valueKey('title', task.title)
+    return !retitled && this.app.vault.getAbstractFileByPath(path) instanceof TFile ? now : path
   }
 
   private async saveDirtyTasks(project: Project, folder: string, dirty: Map<string, DirtyKind>): Promise<void> {
@@ -905,7 +1144,7 @@ export class ProjectStore implements TaskSource {
       // A task with no file yet is named after its title, numbered when another note
       // holds that name; a task that has one keeps it until its title says otherwise.
       const path = task.filePath
-        ? normalizePath(resolveTaskPath(task, targetFolder, task.filePath))
+        ? this.pathToKeep(task, normalizePath(resolveTaskPath(task, targetFolder, task.filePath)))
         : this.uniqueChildPath(targetFolder, taskFileName(task.title), targetPaths)
       // Two files resolving to one name would race below into a generic create error;
       // catching it here keeps the typed one.
@@ -930,7 +1169,10 @@ export class ProjectStore implements TaskSource {
       }
     }
     if (errors.length) {
-      const typed = errors.find((e) => e instanceof TaskFileNameConflictError || e instanceof UnreadableNoteError)
+      const typed = errors.find(
+        (e) =>
+          e instanceof TaskFileNameConflictError || e instanceof UnreadableNoteError || e instanceof NotesChangedError
+      )
       if (errors.length === 1 && typed) throw typed
       throw new Error(`Failed to save ${errors.length} task(s): ${errors.map((e) => e.message).join('; ')}`)
     }
@@ -955,16 +1197,19 @@ export class ProjectStore implements TaskSource {
           this.markSelfWrite(filePath)
           const described = this.noteBase.get(task)?.get('description')
           let written: NoteValues = new Map()
+          let children: string[] = []
           await this.app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
-            this.mergeNote(task, fm, filePath, ids)
-            const next = buildTaskFrontmatter(task, project, parentTask, this.refsFor(project, filePath, planned))
+            this.mergeNote(task, parentTask, fm, filePath, ids)
+            const refs = this.refsFor(project, filePath, planned, undefined, fm)
+            const next = buildTaskFrontmatter(task, project, parentTask, refs)
             written = taskValues(task, false, next)
+            children = task.subtasks.map(({ id }) => id)
             const foreign = foreignFrontmatter(fm, TASK_FRONTMATTER_KEYS)
             for (const k of Object.keys(fm)) Reflect.deleteProperty(fm, k)
             Object.assign(fm, next, foreign)
           })
           if (described !== undefined) written.set('description', described)
-          this.noteBase.set(task, written)
+          this.noteBase.set(task, placed(written, parentTask?.id, children))
           return
         }
         // File is missing; fall through and recreate it.
@@ -984,6 +1229,7 @@ export class ProjectStore implements TaskSource {
           buildTaskFrontmatter(task, project, parentTask, this.refsFor(project, filePath, planned))
         )
       let written = values()
+      let children = task.subtasks.map(({ id }) => id)
       if (existing instanceof TFile) {
         this.markSelfWrite(filePath)
         await this.app.vault.process(existing, (content) => {
@@ -993,14 +1239,15 @@ export class ProjectStore implements TaskSource {
           if (!this.hydratedBodies.has(task)) {
             task.description = stripAutoGeneratedContent(parsed.body)
           }
-          if (frontmatter) this.mergeNote(task, frontmatter, filePath, ids, parsed.body)
+          if (frontmatter) this.mergeNote(task, parentTask, frontmatter, filePath, ids, parsed.body)
           written = values()
+          children = task.subtasks.map(({ id }) => id)
           return serializeTask(
             task,
             project,
             parentTask,
             this.statusesFor(project),
-            this.refsFor(project, filePath, planned),
+            this.refsFor(project, filePath, planned, undefined, frontmatter),
             foreignFrontmatter(frontmatter, TASK_FRONTMATTER_KEYS)
           )
         })
@@ -1017,9 +1264,11 @@ export class ProjectStore implements TaskSource {
       }
       task.filePath = filePath
       this.hydratedBodies.add(task)
-      this.noteBase.set(task, written)
+      this.noteBase.set(task, placed(written, parentTask?.id, children))
     } catch (e) {
-      if (!(e instanceof TaskFileNameConflictError) && !(e instanceof UnreadableNoteError)) {
+      const refused =
+        e instanceof TaskFileNameConflictError || e instanceof UnreadableNoteError || e instanceof NotesChangedError
+      if (!refused) {
         console.error(`[PM] Failed to save task "${task.title}" (${task.id}):`, e)
       }
       throw e
@@ -1100,13 +1349,21 @@ export class ProjectStore implements TaskSource {
   /** Takes over what the note says in fields that weren't changed here. Give `body` when that is written too. */
   private mergeNote(
     task: Task,
+    parentTask: Task | null,
     frontmatter: Record<string, unknown>,
     path: string,
     ids: Map<string, string>,
     body?: string
   ): void {
     const base = this.noteBase.get(task)
-    if (base) mergeTask(task, taskFromNote(this.app, frontmatter, '', path, ids).task, frontmatter, base, body)
+    if (!base) return
+    const note = taskFromNote(this.app, frontmatter, '', path, ids)
+    const [before, there] = [base.get(PARENT), note.parentId ?? '']
+    // Put elsewhere since: the tree this save goes by isn't the one in the notes.
+    if (before !== undefined && there !== before && there !== (parentTask?.id ?? '') && !isRefLink(there)) {
+      throw new NotesChangedError(task.title)
+    }
+    mergeTask(task, note.task, frontmatter, base, body)
   }
 
   /** Pre-flight check so callers can surface the conflict inline instead of on save. */
@@ -1204,7 +1461,16 @@ export class ProjectStore implements TaskSource {
       }
       await this.writeRefFields(file, next)
       const base = this.noteBase.get(entry.task)
-      if (base) this.noteBase.set(entry.task, withLinks(base, entry.task, next))
+      if (base) {
+        this.noteBase.set(
+          entry.task,
+          placed(
+            withLinks(base, entry.task, next),
+            parent?.id,
+            entry.task.subtasks.map((sub) => sub.id)
+          )
+        )
+      }
     }
 
     if (!includeProjectNote) return
@@ -1227,6 +1493,8 @@ export class ProjectStore implements TaskSource {
   }
 
   async insertTask(project: Project, task: Task, parentId: string | null = null): Promise<void> {
+    const check = await this.level(project, parentId ? [parentId] : [])
+    if (parentId) check(parentId)
     if (!task.completed && isTerminalStatus(task.status, this.statusesFor(project))) {
       task.completed = today().toString()
     }
@@ -1347,6 +1615,7 @@ export class ProjectStore implements TaskSource {
   }
 
   async duplicateTask(project: Project, sourceId: string, includeSubtasks: boolean): Promise<Task | null> {
+    await this.catchUp(project, [sourceId])
     const source = findTaskById(project, sourceId)
     if (!source) return null
     const copy = cloneTaskSubtree(source, includeSubtasks)
@@ -1466,6 +1735,9 @@ export class ProjectStore implements TaskSource {
   ): Promise<void> {
     if (from.filePath === to.filePath) return
     this.assertSettled(from, [taskId])
+    const check = await this.level(from, [taskId])
+    check(taskId)
+    await this.catchUp(to, newParentId ? [newParentId] : [])
     const task = findTaskById(from, taskId)
     if (!task) return
     const all = flattenTasks([task]).map((flat) => flat.task)
@@ -1520,8 +1792,19 @@ export class ProjectStore implements TaskSource {
     await this.saveProject(to)
   }
 
+  private async levelForMove(project: Project, taskIds: string[], newParentId: string | null): Promise<void> {
+    const ids = newParentId ? [...taskIds, newParentId] : taskIds
+    const check = await this.level(project, ids)
+    for (const id of ids) check(id)
+    // Moved by someone else meanwhile, the new parent can sit under what is to go under it.
+    for (let at = newParentId; at; at = findParentId(project, at)) {
+      if (taskIds.includes(at)) throw new NotesChangedError(findTaskById(project, at)?.title ?? '')
+    }
+  }
+
   async moveTask(project: Project, taskId: string, newParentId: string | null): Promise<void> {
     this.assertSettled(project, [taskId])
+    await this.levelForMove(project, [taskId], newParentId)
     const task = findTaskById(project, taskId)
     if (!task) return
     const oldParentId = findParentId(project, taskId)
@@ -1537,6 +1820,7 @@ export class ProjectStore implements TaskSource {
 
   async moveTasks(project: Project, taskIds: string[], newParentId: string | null): Promise<void> {
     this.assertSettled(project, taskIds)
+    await this.levelForMove(project, taskIds, newParentId)
     for (const id of taskIds) {
       const task = findTaskById(project, id)
       if (!task) continue
@@ -1623,6 +1907,18 @@ export class ProjectStore implements TaskSource {
 
   /** Gives each of these task notes an id of its own, for those that carry another's. */
   async renewTaskIds(paths: string[]): Promise<void> {
+    const { index } = this
+    const renewed = new Set(paths)
+    const holders = new Map<string, string>()
+    const dependents = index?.dependentsMap()
+    for (const path of paths) {
+      const id = index?.taskAt(path)?.id
+      const keeper = id ? index?.tasksWithId(id).find((other) => !renewed.has(other.path))?.path : undefined
+      if (!id || !keeper) continue
+      for (const other of dependents?.get(id) ?? []) {
+        for (const at of index?.tasksWithId(other) ?? []) holders.set(at.path, keeper)
+      }
+    }
     for (const path of paths) {
       const file = this.app.vault.getAbstractFileByPath(path)
       if (!(file instanceof TFile)) continue
@@ -1630,10 +1926,113 @@ export class ProjectStore implements TaskSource {
         fm.id = makeId()
       })
     }
+    // What waited for the task by its id goes on waiting for the note that keeps it.
+    for (const [path, keeper] of holders) {
+      const file = this.app.vault.getAbstractFileByPath(path)
+      if (!(file instanceof TFile)) continue
+      await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+        if (!Array.isArray(fm.dependencies)) return
+        fm.dependencies = (fm.dependencies as unknown[]).map((raw) => {
+          const to = isRefLink(raw) ? refToPath(this.app, raw, path) : null
+          return to && renewed.has(to) ? refLink(this.app, keeper, index?.taskAt(keeper)?.title ?? '', path) : raw
+        })
+      })
+    }
   }
 
-  async updateTask(project: Project, taskId: string, patch: Partial<Task>): Promise<void> {
+  async updateTask(
+    project: Project,
+    taskId: string,
+    patch: Partial<Task>,
+    unlinked?: ReadonlySet<string>
+  ): Promise<void> {
     this.assertSettled(project, [taskId])
+    if (patch.description !== undefined) await this.readForCopies(project, [taskId])
+    const check = await this.level(project, [taskId], patch.subtasks !== undefined)
+    check(taskId, patch)
+    const edited = findTaskById(project, taskId)
+    const followed = this.beforeFollowing(
+      edited && patch.subtasks ? flattenTasks([edited]) : [{ task: edited }],
+      unlinked
+    )
+    let completionMoved: boolean
+    const release = this.hold(project.filePath)
+    try {
+      completionMoved = await this.applyPatch(project, taskId, { ...patch })
+    } finally {
+      release()
+    }
+    await this.followSources(project, followed)
+    if (completionMoved) await this.scheduleAfterEarlyFinish(project, [taskId])
+  }
+
+  /** Reads the descriptions of tasks that were handed down, which what follows is compared with. */
+  private async readForCopies(project: Project, taskIds: string[]): Promise<void> {
+    if (!this.getSettings().followSource) return
+    for (const id of taskIds) {
+      const task = this.index?.copiesOf(id).length ? findTaskById(project, id) : null
+      if (task) await this.loadTaskBody(task)
+    }
+  }
+
+  /**
+   * What the tasks say ahead of an edit, for those that were handed down. Asked beforehand,
+   * since a rename leaves the links back to them leading nowhere for a moment.
+   */
+  private beforeFollowing(tasks: { task: Task | null }[], unlinked?: ReadonlySet<string>): Followed[] {
+    const { index } = this
+    if (!index || !this.getSettings().followSource) return []
+    return tasks.flatMap(({ task }) => {
+      const copies = task ? index.copiesOf(task.id).filter(({ projectPath }) => !unlinked?.has(projectPath ?? '')) : []
+      if (!task || !copies.length) return []
+      const { id, title, type, priority, start, due } = task
+      const description = this.hydratedBodies.has(task) ? task.description : undefined
+      return [{ id, copies, before: { title, type, priority, start, due, description } }]
+    })
+  }
+
+  /**
+   * Has the tasks handed down follow an edit of the ones they came from. The edit itself is
+   * written by now, so one that can't follow is reported and never undoes it. Not to be
+   * called while holding a project.
+   */
+  private async followSources(project: Project, followed: Followed[]): Promise<void> {
+    const report: FollowReport = { updated: 0, kept: 0, refused: [], failed: [] }
+    for (const { id, before, copies } of followed) {
+      const source = findTaskById(project, id)
+      if (!source) continue
+      if (SHARED_FIELDS.every((field) => before[field] === undefined || before[field] === source[field])) continue
+      for (const { id: copyId, projectPath } of copies) {
+        const target = projectPath ? await this.loadProjectByPath(projectPath) : null
+        const copy = target && findTaskById(target, copyId)
+        if (!target || !copy) continue
+        try {
+          if (before.description !== undefined && before.description !== source.description) {
+            await this.loadTaskBody(copy)
+          }
+          const { changes, kept } = followSource(this, before, source, copy, target)
+          if (kept) report.kept++
+          if (changes.title !== undefined && this.findTaskFileConflict(target, { ...copy, title: changes.title })) {
+            delete changes.title
+            report.refused.push(target.title)
+          }
+          if (!Object.keys(changes).length) continue
+          await this.updateTask(target, copyId, changes)
+          report.updated++
+          if (changes.start === undefined && changes.due === undefined) continue
+          const waiting = this.followedDates.get(id) ?? []
+          this.followedDates.set(id, [...waiting, { id: copyId, projectPath: target.filePath }])
+        } catch (e) {
+          console.error(`[PM] Failed to have "${copy.title}" in "${target.title}" follow its source:`, e)
+          report.failed.push(target.title)
+        }
+      }
+    }
+    if (report.updated || report.kept || report.refused.length || report.failed.length) this.emitFollowed(report)
+  }
+
+  /** Answers whether the task is finished, or not any more. */
+  private async applyPatch(project: Project, taskId: string, patch: Partial<Task>): Promise<boolean> {
     const task = findTaskById(project, taskId)
     if (task) this.assertStatus(project, task, patch)
     const oldTitle = task?.title
@@ -1650,19 +2049,30 @@ export class ProjectStore implements TaskSource {
     const completionMoved = task !== null && this.completionMoved(task, patch)
     // The editor saves the whole task, so snapshot the subtree to diff against.
     const oldSubtree = task && patch.subtasks !== undefined ? flattenTasks(task.subtasks).map((f) => f.task) : []
+    if (task && patch.subtasks) patch.subtasks = this.withUnnamed(task.subtasks, patch.subtasks)
     updateTaskInTree(project.tasks, taskId, patch)
     const titleChanged = task && patch.title !== undefined && patch.title !== oldTitle
     // A title change renames the file, forcing saveTaskFile's rename branch.
     const kind: DirtyKind = patchNeedsBodyRewrite(patch) || titleChanged ? 'full' : 'fm'
     this.markDirty(project, [taskId], kind)
     if (task && patch.description !== undefined) this.hydratedBodies.add(task)
-    if (task && patch.subtasks !== undefined) {
-      await this.reconcileSubtasks(project, task, oldSubtree)
-    } else if (task && titleChanged) this.markAroundRenamed(project, task)
+    if (task && patch.subtasks !== undefined) this.reconcileSubtasks(project, task, oldSubtree)
+    if (task && titleChanged) this.markAroundRenamed(project, task)
     const renamed = task ? this.renamedIn(project, task) : []
     if (renamed.length) await this.keepingLinks(project, renamed, () => this.saveProject(project))
     else await this.saveProject(project)
-    if (completionMoved) await this.scheduleAfterEarlyFinish(project, [taskId])
+    return completionMoved
+  }
+
+  /** A list that leaves a written subtask out says nothing about it, so it keeps its place under its parent. */
+  private withUnnamed(there: Task[], given: Task[]): Task[] {
+    const named = new Set(flattenTasks(given).map(({ task }) => task.id))
+    const known = new Map(there.map((task) => [task.id, task]))
+    const kept = given.map((task) => {
+      const old = known.get(task.id)
+      return old ? { ...task, subtasks: this.withUnnamed(old.subtasks, task.subtasks) } : task
+    })
+    return [...kept, ...there.filter((task) => task.filePath && !named.has(task.id))]
   }
 
   /** The notes naming a task in their text: those of its subtasks, and the one it is listed in. */
@@ -1684,16 +2094,14 @@ export class ProjectStore implements TaskSource {
 
   /**
    * Make the index and the on-disk files match a subtree the editor saved wholesale:
-   * re-point the index, mark new/renamed/restatused subtasks for a write, and trash
-   * files for the ones removed. Unchanged subtasks aren't rewritten.
+   * re-point the index and mark new/renamed/restatused subtasks for a write. Unchanged
+   * subtasks aren't rewritten, and none is ever deleted from here.
    */
-  private async reconcileSubtasks(project: Project, parent: Task, oldSubtree: Task[]): Promise<void> {
+  private reconcileSubtasks(project: Project, parent: Task, oldSubtree: Task[]): void {
     indexAddSubtree(project, parent, findParentId(project, parent.id))
 
     const old = new Map(oldSubtree.map((t) => [t.id, t]))
-    const liveIds = new Set<string>()
     for (const { task } of flattenTasks(parent.subtasks)) {
-      liveIds.add(task.id)
       const prev = old.get(task.id)
       if (!prev) {
         this.hydratedBodies.add(task)
@@ -1705,20 +2113,12 @@ export class ProjectStore implements TaskSource {
         if (this.hydratedBodies.has(prev)) this.hydratedBodies.add(task)
         if (prev.title !== task.title || prev.description !== task.description) {
           this.markDirty(project, [task.id], 'full')
+          if (prev.title !== task.title) this.markAroundRenamed(project, task)
         } else if (TASK_VALUES.some((field) => !sameValue(field, prev[field], task[field]))) {
           this.markDirty(project, [task.id], 'fm')
         }
       }
     }
-
-    const folder = projectTaskFolder(this.app, project.filePath)
-    const gone = oldSubtree.filter((task) => !liveIds.has(task.id))
-    for (const removed of gone) {
-      project.taskIndex.delete(removed.id)
-      // The snapshot is flat and already lists every descendant.
-      if (removed.filePath) await this.deleteTaskFiles({ ...removed, subtasks: [] }, folder)
-    }
-    await this.releaseCopies(gone.map((task) => task.id))
   }
 
   /** Patch several tasks in one save. A `patch` function returning null skips its task. */
@@ -1728,65 +2128,120 @@ export class ProjectStore implements TaskSource {
     patch: Partial<Task> | ((task: Task) => Partial<Task> | null)
   ): Promise<void> {
     this.assertSettled(project, taskIds)
+    // A function may change the description too; it can't be asked before the notes are read.
+    if (typeof patch === 'function' || patch.description !== undefined) await this.readForCopies(project, taskIds)
+    const check = await this.level(project, taskIds)
     const completionMovedIds: string[] = []
     const renamed: string[] = []
     const edits = taskIds.flatMap((id) => {
       const task = findTaskById(project, id)
       const raw = task && (typeof patch === 'function' ? patch(task) : patch)
       if (!task || !raw) return []
-      // All of them are looked at before the first is changed.
+      // All of them are looked at before the first is changed. A list worked out from the task as it is now is fine.
+      const values =
+        typeof patch === 'function' ? Object.entries(raw).filter(([, value]) => !Array.isArray(value)) : null
+      check(id, values ? Object.fromEntries(values) : raw)
       this.assertStatus(project, task, raw)
       return [{ id, task, raw }]
     })
-    for (const { id, task, raw } of edits) {
-      // Copy before stamping so one task's completion date doesn't bleed onto the next.
-      const p = { ...raw }
-      this.stampCompletion(project, task, p)
-      this.stampCheck(project, task, p)
-      if (this.completionMoved(task, p)) completionMovedIds.push(id)
-      const oldTitle = task.title
-      updateTaskInTree(project.tasks, id, p)
-      const titleChanged = p.title !== undefined && p.title !== oldTitle
-      const kind: DirtyKind = patchNeedsBodyRewrite(p) || titleChanged ? 'full' : 'fm'
-      this.markDirty(project, [id], kind)
-      if (p.description !== undefined) this.hydratedBodies.add(task)
-      if (titleChanged) {
-        this.markAroundRenamed(project, task)
-        renamed.push(id)
+    const followed = this.beforeFollowing(edits)
+    const release = this.hold(project.filePath)
+    try {
+      for (const { id, task, raw } of edits) {
+        // Copy before stamping so one task's completion date doesn't bleed onto the next.
+        const p = { ...raw }
+        this.stampCompletion(project, task, p)
+        this.stampCheck(project, task, p)
+        if (this.completionMoved(task, p)) completionMovedIds.push(id)
+        const oldTitle = task.title
+        updateTaskInTree(project.tasks, id, p)
+        const titleChanged = p.title !== undefined && p.title !== oldTitle
+        const kind: DirtyKind = patchNeedsBodyRewrite(p) || titleChanged ? 'full' : 'fm'
+        this.markDirty(project, [id], kind)
+        if (p.description !== undefined) this.hydratedBodies.add(task)
+        if (titleChanged) {
+          this.markAroundRenamed(project, task)
+          renamed.push(id)
+        }
       }
+      if (renamed.length) await this.keepingLinks(project, renamed, () => this.saveProject(project))
+      else await this.saveProject(project)
+    } finally {
+      release()
     }
-    if (renamed.length) await this.keepingLinks(project, renamed, () => this.saveProject(project))
-    else await this.saveProject(project)
+    await this.followSources(project, followed)
     await this.scheduleAfterEarlyFinish(project, completionMovedIds)
   }
 
   /** Sibling order lives in the parent's subtaskIds, so only the parent is rewritten. */
   async reorderTask(project: Project, taskId: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+    await this.levelForMove(project, [taskId, targetId], null)
     if (!moveTaskInTree(project.tasks, taskId, targetId, position)) return
     const parentId = findParentId(project, targetId)
     if (parentId) this.markDirty(project, [parentId], 'full')
     await this.saveProject(project)
   }
 
-  async deleteTasks(project: Project, taskIds: string[]): Promise<void> {
+  async deletionScope(project: Project, taskIds: string[]): Promise<DeletionScope> {
+    const under = (): string[] => this.withSubtasks(project, taskIds)
+    await this.catchUp(project, under())
+    const ids = under()
+    const facts: string[] = []
+    let attachments = 0
+    await inBatches(ids, async (id) => {
+      const path = findTaskById(project, id)?.filePath
+      if (!path) return
+      const file = this.app.vault.getAbstractFileByPath(path)
+      if (file instanceof TFile) facts.push(`${id} ${path} ${await digest(await this.contentOf(path))}`)
+      for (const kept of await filesUnder(this.app, this.taskFolder(path))) {
+        attachments++
+        facts.push(`${kept} ${await digest(await this.contentOf(kept))}`)
+      }
+    })
+    const asked = new Set(taskIds)
+    return { subtasks: ids.filter((id) => !asked.has(id)).length, attachments, signature: facts.sort().join('\n') }
+  }
+
+  private async contentOf(path: string): Promise<ArrayBuffer | string> {
+    const { vault } = this.app
+    const file = vault.getAbstractFileByPath(path)
+    try {
+      if (!(file instanceof TFile)) return await vault.adapter.readBinary(path)
+      return await (path.endsWith('.md') ? vault.read(file) : vault.readBinary(file))
+    } catch {
+      throw new UnreadableNoteError(path)
+    }
+  }
+
+  async deleteTasks(project: Project, taskIds: string[], confirmed?: string): Promise<void> {
     this.assertSettled(project, taskIds)
+    const check = await this.level(project, taskIds)
+    for (const id of taskIds) check(id)
+    if (confirmed !== undefined && (await this.deletionScope(project, taskIds)).signature !== confirmed) {
+      throw new NotesChangedError(findTaskById(project, taskIds[0])?.title ?? '')
+    }
     const folder = projectTaskFolder(this.app, project.filePath)
     const dirtyParents = new Set<string>()
     const gone: string[] = []
-    for (const id of taskIds) {
-      const parentId = findParentId(project, id)
-      if (parentId) dirtyParents.add(parentId)
-      const task = findTaskById(project, id)
-      if (task) {
-        gone.push(...flattenTasks([task]).map((flat) => flat.task.id))
-        await this.deleteTaskFiles(task, folder)
-        indexRemoveSubtree(project, task)
+    const release = this.hold(project.filePath)
+    try {
+      for (const id of taskIds) {
+        const parentId = findParentId(project, id)
+        if (parentId) dirtyParents.add(parentId)
+        const task = findTaskById(project, id)
+        if (task) {
+          gone.push(...flattenTasks([task]).map((flat) => flat.task.id))
+          await this.deleteTaskFiles(task, folder)
+          indexRemoveSubtree(project, task)
+        }
+        deleteTaskFromTree(project.tasks, id)
       }
-      deleteTaskFromTree(project.tasks, id)
+      // The parents' Subtasks lists shrink.
+      if (dirtyParents.size) this.markDirty(project, dirtyParents, 'full')
+      await this.saveProject(project)
+    } finally {
+      release()
     }
-    // The parents' Subtasks lists shrink.
-    if (dirtyParents.size) this.markDirty(project, dirtyParents, 'full')
-    await this.saveProject(project)
     await this.releaseCopies(gone)
   }
 
@@ -1814,6 +2269,8 @@ export class ProjectStore implements TaskSource {
   /** Archives several tasks, and their subtrees, in one save. */
   async archiveTasks(project: Project, taskIds: string[]): Promise<void> {
     this.assertSettled(project, taskIds)
+    const check = await this.level(project, taskIds)
+    for (const id of taskIds) check(id)
     await this.keepingLinks(project, this.withSubtasks(project, taskIds), async () => {
       for (const taskId of taskIds) {
         await doArchiveTask(this.app, project, taskId, this.archiveHooks)
@@ -1832,25 +2289,16 @@ export class ProjectStore implements TaskSource {
 
   async unarchiveTask(project: Project, taskId: string): Promise<void> {
     this.assertSettled(project, [taskId])
+    const check = await this.level(project, [taskId])
+    check(taskId)
     await this.keepingLinks(project, this.withSubtasks(project, [taskId]), async () => {
       await doUnarchiveTask(this.app, project, taskId, this.archiveHooks)
       await this.saveProject(project)
     })
   }
 
-  async deleteTask(project: Project, taskId: string): Promise<void> {
-    this.assertSettled(project, [taskId])
-    const parentId = findParentId(project, taskId)
-    const task = findTaskById(project, taskId)
-    if (task) {
-      await this.deleteTaskFiles(task, projectTaskFolder(this.app, project.filePath))
-      indexRemoveSubtree(project, task)
-    }
-    deleteTaskFromTree(project.tasks, taskId)
-    // The parent's Subtasks list shrinks.
-    if (parentId) this.markDirty(project, [parentId], 'full')
-    await this.saveProject(project)
-    if (task) await this.releaseCopies(flattenTasks([task]).map((flat) => flat.task.id))
+  async deleteTask(project: Project, taskId: string, confirmed?: string): Promise<void> {
+    await this.deleteTasks(project, [taskId], confirmed)
   }
 
   private async deleteTaskFiles(task: Task, folder: string): Promise<void> {
@@ -2006,12 +2454,20 @@ export class ProjectStore implements TaskSource {
           for (const id of ids) bucket.add(id)
           nextSeeds.set(path, bucket)
         }
+        // Tasks handed down that followed go through the schedule of their own project.
+        for (const id of [...(job.seeds ?? []), ...moved]) {
+          for (const copy of this.followedDates.get(id) ?? []) {
+            nextSeeds.set(copy.projectPath, (nextSeeds.get(copy.projectPath) ?? new Set<string>()).add(copy.id))
+          }
+          this.followedDates.delete(id)
+        }
       }
 
       frontier = []
       for (const [path, ids] of nextSeeds) {
         const target = loaded.get(path) ?? (await this.loadProjectByPath(path))
         if (!target) continue
+        if (!loaded.has(path)) await this.catchUp(target)
         loaded.set(path, target)
         frontier.push({ project: target, seeds: [...ids] })
       }
@@ -2036,11 +2492,13 @@ export class ProjectStore implements TaskSource {
     )
     if (patches.length === 0) return []
 
+    const followed = this.beforeFollowing(patches.map((p) => ({ task: findTaskById(project, p.taskId) })))
     for (const p of patches) {
       updateTaskInTree(project.tasks, p.taskId, { start: p.start, due: p.due })
       this.markDirty(project, [p.taskId], 'fm')
     }
     await this.saveProject(project)
+    await this.followSources(project, followed)
     return patches.map((p) => p.taskId)
   }
 

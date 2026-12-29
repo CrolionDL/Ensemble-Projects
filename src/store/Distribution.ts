@@ -1,4 +1,12 @@
-import { type Project, type Task, findTaskById, getDefaultPriorityId, getDefaultStatusId, makeTask } from '@dotpm/core'
+import {
+  type Project,
+  type Task,
+  findTaskById,
+  getDefaultPriorityId,
+  getDefaultStatusId,
+  isTerminalStatus,
+  makeTask
+} from '@dotpm/core'
 import type { TaskSource } from './TaskSource'
 import type { VaultIndex } from './VaultIndex'
 
@@ -18,7 +26,7 @@ interface Deps {
 }
 
 /** The shared fields as `target` can hold them: a subtask stands on its own there, and priorities may differ. */
-function sharedValues(store: TaskSource, source: Task, target: Project): SharedChanges {
+function sharedValues(store: Pick<TaskSource, 'configFor'>, source: Task, target: Project): SharedChanges {
   const { title, description, type, priority, start, due } = source
   const known = store.configFor(target).priorities.some(({ id }) => id === priority)
   return {
@@ -81,6 +89,63 @@ export async function distributeTask(
     }
   }
   return refused
+}
+
+/** A task's shared fields at one moment. The description is left out while it hasn't been read. */
+export type SharedValues = Pick<Task, 'title' | 'type' | 'priority' | 'start' | 'due'> & { description?: string }
+
+/** What following its source changes in one task handed down, and whether it has values of its own that stay. */
+export interface Following {
+  changes: SharedChanges
+  kept: boolean
+}
+
+/**
+ * What `copy` takes over of an edit that turned `before` into `source`. A field follows only
+ * while it still says what the source said; one the sub-project changed is its own. One that
+ * is finished or put away only takes the new name.
+ */
+export function followSource(
+  store: Pick<TaskSource, 'configFor'>,
+  before: SharedValues,
+  source: Task,
+  copy: Task,
+  target: Project
+): Following {
+  const values = sharedValues(store, source, target)
+  const settled = copy.archived === true || isTerminalStatus(copy.status, store.configFor(target).statuses)
+  const changes: SharedChanges = {}
+  let kept = false
+  for (const field of SHARED_FIELDS) {
+    const [was, now] = [before[field], values[field]]
+    if (was === undefined || now === undefined || was === source[field]) continue
+    if (settled && field !== 'title') continue
+    const mine = copy[field].trim()
+    if (mine === now.trim()) continue
+    const old = field === 'type' && was === 'subtask' ? 'task' : was
+    if (mine === old.trim()) Object.assign(changes, { [field]: now })
+    else kept = true
+  }
+  const start = changes.start ?? copy.start
+  const due = changes.due ?? copy.due
+  if ((changes.start !== undefined || changes.due !== undefined) && start && due && start > due) {
+    // One date moved past the other, which the sub-project set itself.
+    delete changes.start
+    delete changes.due
+    kept = true
+  }
+  return { changes, kept }
+}
+
+/** What came of the tasks handed down after their sources were edited. */
+export interface FollowReport {
+  updated: number
+  /** Tasks with values of their own that were left as they are. */
+  kept: number
+  /** Projects where another task has the new name. */
+  refused: string[]
+  /** Projects whose task couldn't be written. */
+  failed: string[]
 }
 
 export interface CopyUpdate {

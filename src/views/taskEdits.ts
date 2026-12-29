@@ -15,11 +15,14 @@ export interface MovedDates extends Dated {
   newDue: string
 }
 
-/** The dates of a task and of everything waiting on it, in any project: all that scheduling may move. */
+/** The dates of a task, of everything waiting on it and of what was handed down, in any project: all that may move along. */
 async function datesFrom(plugin: PMPlugin, project: Project, taskId: string): Promise<Dated[]> {
   const waiting = plugin.index.dependentsMap()
   const ids = new Set([taskId])
-  for (const id of ids) for (const next of waiting.get(id) ?? []) ids.add(next)
+  for (const id of ids) {
+    for (const next of waiting.get(id) ?? []) ids.add(next)
+    for (const copy of plugin.index.copiesOf(id)) ids.add(copy.id)
+  }
   const dated: Dated[] = []
   for (const id of ids) {
     const path = plugin.index.task(id)?.projectPath

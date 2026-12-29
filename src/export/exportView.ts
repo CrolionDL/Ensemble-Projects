@@ -1,5 +1,5 @@
 import { Notice, Platform, normalizePath } from 'obsidian'
-import { applyTaskFilterFlat, flattenTasks, sanitizeFileName, t } from '@dotpm/core'
+import { applyTaskFilterFlat, flattenTasks, milestoneMode, sanitizeFileName, t } from '@dotpm/core'
 import type PMPlugin from '#main'
 import { type ProjectScope, findIgnoringCase, folderOf, personKeyer } from '#store'
 import { confirmDialog } from '#ui/ModalFactory'
@@ -15,10 +15,19 @@ export interface ExportCounts {
   hidden: number
 }
 
-export function exportCounts(plugin: PMPlugin, scope: ProjectScope, { filter }: ExportViewState): ExportCounts {
+export function exportCounts(
+  plugin: PMPlugin,
+  scope: ProjectScope,
+  { mode, filter, milestones }: ExportViewState
+): ExportCounts {
   const all = scope.projects.flatMap((project) => flattenTasks(project.tasks))
   const open = all.filter(({ task }) => !task.archived)
-  const shown = applyTaskFilterFlat(open, { filter, text: '' }, scope.filterContext(personKeyer(plugin.app)))
+  const hideMilestones = milestoneMode(mode, milestones) === 'hidden'
+  const shown = applyTaskFilterFlat(
+    open,
+    { filter, text: '', hideMilestones },
+    scope.filterContext(personKeyer(plugin.app))
+  )
   return {
     projects: scope.projects.length,
     tasks: all.length,

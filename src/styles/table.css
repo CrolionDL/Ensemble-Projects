@@ -310,6 +310,68 @@ button.pm-chip-btn--active:hover {
   outline: 1px solid var(--color-purple);
   outline-offset: 1.5px;
 }
+/* A milestone as a line between the tasks due by it and those due later. */
+.pm-milestone-line td {
+  /* A long name is cut short rather than widening the columns under it. */
+  max-width: 0;
+  padding: 6px 10px;
+}
+.pm-milestone-line-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* The line starts at the edge, runs into the diamond and goes on behind the name. */
+.pm-milestone-line-inner::before {
+  content: '';
+  flex: 0 0 16px;
+  height: 1px;
+  background: var(--color-purple);
+}
+.pm-milestone-line-rule {
+  flex: 1 1 24px;
+  min-width: 24px;
+  height: 1px;
+  background: var(--color-purple);
+}
+button.pm-milestone-line-title,
+.pm-milestone-line-title {
+  min-width: 0;
+  max-width: 420px;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: 13px;
+  font-weight: 600;
+}
+button.pm-milestone-line-title {
+  cursor: pointer;
+}
+button.pm-milestone-line-title:hover {
+  background: none;
+  box-shadow: none;
+  color: var(--interactive-accent);
+}
+.pm-milestone-line-note {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.pm-milestone-line--done .pm-milestone-line-inner {
+  opacity: 0.6;
+}
+.pm-milestone-line--overdue .pm-milestone-line-inner::before,
+.pm-milestone-line--overdue .pm-milestone-line-rule {
+  background: var(--color-red);
+}
 /* The cell stays a real table cell, so a row made taller by another column still centers
    the title. The title and its badges are this flex row inside it. */
 .pm-table-title-inner {

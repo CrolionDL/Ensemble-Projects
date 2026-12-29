@@ -25,6 +25,7 @@ import {
   collectAllAssignees,
   formatDateShort,
   makeTask,
+  findParentId,
   findTaskById,
   mergeEdits,
   ReadableError,
@@ -35,8 +36,8 @@ import {
   t,
   today
 } from '@dotpm/core'
-import { distributeTask, TaskFileNameConflictError } from '#store'
-import { type CrumbAncestor, renderBreadcrumb, safeAsync } from '@dotpm/ui'
+import { distributeTask, NotesChangedError, TaskFileNameConflictError } from '#store'
+import { type CrumbAncestor, renderBreadcrumb, safeAsync, showMenuBelow } from '@dotpm/ui'
 import { saveShortcutLabel } from '../utils'
 import { confirmDeleteTasks } from '#ui/confirmDelete'
 import { openTaskByPath } from '#ui/ModalFactory'
@@ -64,6 +65,8 @@ export interface TaskEditorHost {
   onHeader?: (start: HTMLElement, end: HTMLElement) => void
 }
 
+const MAX_RETRIES = 2
+
 const differ = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size !== b.size || [...a].some((entry) => !b.has(entry))
 
@@ -87,6 +90,11 @@ export class TaskEditor implements HoverParent {
   /** Set once the editor is on its way out and can't be returned to. */
   private closing = false
   private persistPromise: Promise<void> | null = null
+  /**
+   * Subtasks taken off that have a note, with what is to become of it when the editor saves.
+   * A subtask merely missing from the draft is never taken for one to delete.
+   */
+  private removed = new Map<string, { task: Task; signature: string | null }>()
   private noteSuggest: NoteLinkSuggest | null = null
   private descResizeObserver: ResizeObserver | null = null
   private shownExtras = new Set<string>()
@@ -257,10 +265,19 @@ export class TaskEditor implements HoverParent {
     let choice: ConflictChoice | null = null
     let shown = ''
     for (;;) {
+      const { store } = this.plugin
+      await store.catchUp(this.project, [this.task.id])
       const live = findTaskById(this.project, this.task.id)
       if (!live) throw new TaskGoneError()
-      await this.plugin.store.loadTaskBody(live)
-      const { patch, conflicts } = mergeEdits(this.original, this.task, live, choice ?? 'mine')
+      await store.loadTaskBody(live)
+      const deleting = [...this.removed].filter(([, { signature }]) => signature !== null).map(([id]) => id)
+      for (const { task } of flattenTasks(live.subtasks.filter(({ id }) => deleting.includes(id)))) {
+        await store.loadTaskBody(task)
+      }
+      // One that only leaves its parent is moved afterwards, with what was typed into it here.
+      const leaving = [...this.removed.values()].filter(({ signature }) => signature === null).map(({ task }) => task)
+      const draft = leaving.length ? { ...this.task, subtasks: [...this.task.subtasks, ...leaving] } : this.task
+      const { patch, conflicts } = mergeEdits(this.original, draft, live, choice ?? 'mine')
       const listed = JSON.stringify(conflicts)
       if (!conflicts.length || (choice && listed === shown)) return patch
       const config = this.plugin.store.configFor(this.project)
@@ -271,23 +288,122 @@ export class TaskEditor implements HoverParent {
     }
   }
 
+  /** Asks how a subtask that has a note is to leave this task. Nothing is written until the save. */
+  private removeSubtask(sub: Task, anchor: HTMLElement, redraw: () => void): void {
+    const take = (signature: string | null): void => {
+      this.removed.set(sub.id, { task: sub, signature })
+      this.task.subtasks = this.task.subtasks.filter(({ id }) => id !== sub.id)
+      redraw()
+    }
+    const menu = new PluginMenu()
+    menu.addItem((item) =>
+      item
+        .setTitle(t('subtasks.detach'))
+        .setIcon('corner-left-up')
+        .onClick(() => take(null))
+    )
+    menu.addItem((item) =>
+      item
+        .setTitle(t('subtasks.delete'))
+        .setIcon('trash-2')
+        .setWarning(true)
+        .onClick(
+          safeAsync(async () => {
+            const agreed = await confirmDeleteTasks(this.plugin, [{ project: this.project, taskIds: [sub.id] }])
+            if (agreed) take(agreed[0])
+          })
+        )
+    )
+    showMenuBelow(menu, anchor, 'right')
+  }
+
+  private pendingRemovals(): { text: string; undo: () => void }[] {
+    return [...this.removed].map(([id, { task, signature }]) => ({
+      text: t(signature === null ? 'subtasks.willDetach' : 'subtasks.willDelete', { title: task.title }),
+      undo: () => {
+        this.removed.delete(id)
+        this.task.subtasks = [...this.task.subtasks, task]
+      }
+    }))
+  }
+
+  /**
+   * Deletes the subtasks taken off for that, where they still are what was agreed to; one that
+   * isn't is asked about again. `kept` are those the reader left standing over a later change.
+   */
+  private async deleteRemoved(kept: ReadonlySet<string>): Promise<void> {
+    const { store } = this.plugin
+    const going = [...this.removed].filter(
+      ([id, { signature }]) => signature !== null && !kept.has(id) && findParentId(this.project, id) === this.task.id
+    )
+    // All of them are looked at before the first is deleted.
+    for (const [id, entry] of going) {
+      if ((await store.deletionScope(this.project, [id])).signature === entry.signature) continue
+      new Notice(t('subtasks.changedSince', { title: entry.task.title }), 10_000)
+      const agreed = await confirmDeleteTasks(this.plugin, [{ project: this.project, taskIds: [id] }])
+      if (agreed) entry.signature = agreed[0]
+      else if (this.closing) this.removed.delete(id)
+      else throw new SaveStoppedError()
+    }
+    for (const [id, entry] of going) {
+      if (this.removed.has(id)) await store.deleteTask(this.project, id, entry.signature ?? undefined)
+    }
+  }
+
+  /** Writes what was edited, on top of whatever the notes say by the time each is written. */
+  private async writeEdits(): Promise<void> {
+    const { store } = this.plugin
+    const patch = await this.changedFields()
+    const kept = new Set(patch.subtasks?.map(({ id }) => id))
+    await this.deleteRemoved(kept)
+    if (Object.keys(patch).length > 0) {
+      const unlinked = new Set([...this.originalTargets].filter((path) => !this.targets.has(path)))
+      await store.updateTask(this.project, this.task.id, patch, unlinked)
+    }
+    for (const [id, { signature }] of this.removed) {
+      if (signature === null && findParentId(this.project, id) === this.task.id) {
+        await store.moveTask(this.project, id, null)
+      }
+    }
+  }
+
   private async runPersist(): Promise<void> {
     this.addTypedSubtask?.()
     if (this.isNew) {
       await this.plugin.store.insertTask(this.project, this.task, this.parentId)
       this.plugin.lastTaskProject = this.project.filePath
     } else {
-      const patch = await this.changedFields()
       const moved = this.parentId !== this.originalParentId
+      if (moved) await this.checkParent()
       const relinked = differ(this.blocks, this.originalBlocks) || differ(this.targets, this.originalTargets)
-      if (Object.keys(patch).length === 0 && !moved && !relinked) return
-      if (Object.keys(patch).length > 0) await this.plugin.store.updateTask(this.project, this.task.id, patch)
+      const edited = JSON.stringify(this.task) !== JSON.stringify(this.original)
+      if (!edited && !moved && !relinked) return
+      for (let again = 0; ; again++) {
+        try {
+          await this.writeEdits()
+          break
+        } catch (err) {
+          // Changed again between the look and the write: looked at anew, so the reader decides there too.
+          if (!(err instanceof NotesChangedError) || again === MAX_RETRIES) throw err
+        }
+      }
       if (moved) await this.plugin.store.moveTask(this.project, this.task.id, this.parentId)
     }
     await this.plugin.store.scheduleAfterChange(this.project, this.task.id)
     await this.saveBlocks()
     await this.saveTargets()
     await this.onSave(this.task, this.project)
+  }
+
+  /** Put under another task elsewhere and here as well: said once, and saving again goes by what is picked here. */
+  private async checkParent(): Promise<void> {
+    await this.plugin.store.catchUp(this.project, [this.task.id])
+    if (!findTaskById(this.project, this.task.id)) throw new TaskGoneError()
+    const now = findParentId(this.project, this.task.id)
+    if (now === this.originalParentId || now === this.parentId) return
+    this.originalParentId = now
+    const title = now ? (findTaskById(this.project, now)?.title ?? '') : t('taskView.topLevel')
+    throw new ReadableError(t('taskEditor.movedElsewhere', { title }))
   }
 
   /** Writes the other side of the dependencies, into the notes of the tasks that wait, in whichever project. */
@@ -448,9 +564,9 @@ export class TaskEditor implements HoverParent {
         .setWarning(true)
         .onClick(
           safeAsync(async () => {
-            const live = findTaskById(this.project, this.task.id) ?? this.task
-            if (await confirmDeleteTasks(this.plugin, [live])) {
-              await this.plugin.store.deleteTask(this.project, this.task.id)
+            const agreed = await confirmDeleteTasks(this.plugin, [{ project: this.project, taskIds: [this.task.id] }])
+            if (agreed) {
+              await this.plugin.store.deleteTask(this.project, this.task.id, agreed[0])
               await this.onSave(this.task, this.project)
               this.cancelled = true
               this.host.close()
@@ -781,6 +897,8 @@ export class TaskEditor implements HoverParent {
           config,
           openSubtask: (path) => this.openLinkedTask(path),
           shown: this.shownExtras,
+          pending: () => this.pendingRemovals(),
+          removeWritten: (sub, anchor, redraw) => this.removeSubtask(sub, anchor, redraw),
           inheritedDue: this.task.due
             ? t('taskForm.inheritedDue', { date: formatDateShort(this.task.due) })
             : inheritedDue(this.project, this.parentId),

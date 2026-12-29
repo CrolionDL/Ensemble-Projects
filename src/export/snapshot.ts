@@ -6,6 +6,7 @@ import {
   type SortRule,
   type GroupState,
   type ViewFields,
+  type MilestoneModes,
   type NonWorkingDays,
   type ExportMode,
   flattenTasks,
@@ -33,6 +34,7 @@ export interface ExportViewState {
   group: GroupState
   fields: ViewFields
   nonWorkingDays: NonWorkingDays
+  milestones?: MilestoneModes
   filter: FilterState
   ganttGranularity: GanttGranularity
 }
@@ -156,6 +158,7 @@ export async function buildSnapshot(plugin: PMPlugin, scope: ProjectScope, view:
       group: view.group,
       fields: withoutCountdown(view.fields),
       nonWorkingDays: view.nonWorkingDays,
+      ...(view.milestones && { milestones: view.milestones }),
       ganttGranularity: view.ganttGranularity
     },
     settings: {

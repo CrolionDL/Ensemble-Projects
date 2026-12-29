@@ -2,7 +2,7 @@ import { ButtonComponent, Modal, Notice } from 'obsidian'
 import type PMPlugin from '#main'
 import { type Project, type Task, formatDateLong, getPriorityConfig, t, tn } from '@dotpm/core'
 import { Checkbox, safeAsync } from '@dotpm/ui'
-import { type CopyUpdate, SHARED_FIELDS, applyCopyUpdate, copyUpdates } from '#store'
+import { type CopyUpdate, type FollowReport, SHARED_FIELDS, applyCopyUpdate, copyUpdates } from '#store'
 
 const LABELS = {
   title: 'projectEdit.name',
@@ -12,6 +12,19 @@ const LABELS = {
   start: 'taskForm.start',
   due: 'taskForm.due'
 } as const
+
+/** What became of the tasks handed down after an edit, one line for each thing worth knowing. */
+export function followText({ updated, kept, refused, failed }: FollowReport): string {
+  const names = (titles: string[]): string => [...new Set(titles)].join(t('milestone.separator'))
+  return [
+    updated ? tn('distribution.followed', updated) : '',
+    kept ? tn('distribution.kept', kept) : '',
+    refused.length ? t('distribution.nameTaken', { names: names(refused) }) : '',
+    failed.length ? t('distribution.followFailed', { names: names(failed) }) : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
 
 /** Shows what each task handed down from `source` would change to, and changes the ones picked. */
 export async function openDistributionSync(plugin: PMPlugin, source: Task): Promise<void> {
