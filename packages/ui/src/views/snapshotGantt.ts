@@ -1,4 +1,13 @@
-import { type GanttGranularity, type Task, applyTaskFilterPromote, shownFields, today, t } from '@dotpm/core'
+import {
+  type GanttGranularity,
+  type Task,
+  applyTaskFilterPromote,
+  isQueryActive,
+  milestoneMode,
+  shownFields,
+  today,
+  t
+} from '@dotpm/core'
 import { svgEl } from '#dom'
 import { SegmentedControl } from '#primitives/SegmentedControl'
 import { renderStatusDot } from '../StatusBadge'
@@ -35,6 +44,7 @@ import {
   dayOff
 } from '../gantt/TimelineConfig'
 import { headGanttGroups, NO_GROUPS, tableGroupField } from './tableGroups'
+import { splitMilestones } from './milestoneLines'
 import { compareTasks, sortTaskTree } from './tableSort'
 import {
   customFieldColumns,
@@ -54,26 +64,36 @@ const granularities = (): { id: GanttGranularity; label: string }[] => [
   { id: 'year', label: t('granularity.year') }
 ]
 
-function visibleGroups(model: ViewModel, field: string): GanttGroup[] {
+/** The groups, and the milestones that divide the timeline instead of having a row. */
+function visibleGroups(model: ViewModel, field: string): { groups: GanttGroup[]; dividers: Task[] } {
   const query = queryOf(model, 'gantt')
   const context = filterContextOf(model)
   const sort = model.ganttSort ?? []
   const { statuses, priorities } = mergedConfig(model)
   const sorted = (tasks: Task[]): Task[] =>
     sort.length ? sortTaskTree(tasks, (a, b) => compareTasks(a, b, sort, statuses, priorities)) : tasks
+  const asLines = milestoneMode('gantt', model.milestones) === 'lines'
+  const dividers: Task[] = []
+  const shownOf = (tasks: Task[]): Task[] => {
+    const split = splitMilestones(tasks, query.filter.showArchived, () => asLines)
+    const shown = applyTaskFilterPromote(split.tasks, query, context)
+    if (shown.length || !isQueryActive(query)) dividers.push(...split.lines.map(({ task }) => task))
+    return sorted(shown)
+  }
   const projects = model.projects.map((project) => ({
     id: project.id,
     title: project.title,
     color: project.color,
     parentId: project.parentId ?? null,
     progress: project.progress ?? null,
-    tasks: sorted(applyTaskFilterPromote(project.tasks, query, context))
+    tasks: shownOf(project.tasks)
   }))
-  if (field === 'project') return projects
-  return headGanttGroups(projects, field, filterSetupOf(model)).map((group) => ({
+  if (field === 'project') return { groups: projects, dividers }
+  const groups = headGanttGroups(projects, field, filterSetupOf(model)).map((group) => ({
     ...group,
     tasks: sorted(group.tasks)
   }))
+  return { groups, dividers }
 }
 
 function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth: number): void {
@@ -88,8 +108,8 @@ function renderLabel(container: HTMLElement, model: ViewModel, task: Task, depth
 
 function renderBody(container: HTMLElement, model: ViewModel, granularity: GanttGranularity): void {
   const field = tableGroupField(filterSetupOf(model), model.group)
-  const groups = visibleGroups(model, field)
-  const tasks = groups.flatMap((group) => group.tasks)
+  const { groups, dividers } = visibleGroups(model, field)
+  const tasks = [...groups.flatMap((group) => group.tasks), ...dividers]
   const rows = layoutRows(groups, new Set(), field !== NO_GROUPS)
   const cfg = buildTimelineConfig(tasks, granularity, {
     isHidden: nonWorkingDay(model.nonWorkingDays, model.settings)
@@ -157,7 +177,7 @@ function renderBody(container: HTMLElement, model: ViewModel, granularity: Gantt
   }
   inOrder(rows, drawGroup, drawTask)
   drawDependencyArrows(canvas, rows.tasks)
-  drawMilestoneLabels(canvas, statuses, rows.tasks, rows.count)
+  drawMilestoneLabels(canvas, rows.tasks, rows.count, { dividers })
 
   leftPanel.addEventListener(
     'wheel',

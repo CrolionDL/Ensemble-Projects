@@ -1,7 +1,8 @@
 import { openPredecessorsText, predecessorText } from '#ui/predecessors'
 import { Notice } from 'obsidian'
-import { type Task, t } from '@dotpm/core'
+import { type Task, findTaskById, t } from '@dotpm/core'
 import {
+  PARENT_MILESTONE,
   svgEl,
   safeAsync,
   barAsideText,
@@ -23,6 +24,7 @@ import {
 } from '@dotpm/ui'
 import { openTaskModal } from '#ui/ModalFactory'
 import { attachTaskMenu } from '#ui/TaskContextMenu'
+import { describeMilestone } from '../milestones'
 import { attachBarDrag } from './GanttDragHandler'
 import { attachLinkDot } from './GanttLinkHandler'
 import { setLink } from './dependencyEdits'
@@ -226,19 +228,35 @@ function renderMilestoneDiamond(g: SVGGElement, task: Task, row: number, color: 
   if (!project) return
   const before = ctx.plugin.index.predecessorSummary(task.dependencies)
   const notes = before ? [predecessorText(before), openPredecessorsText(before)].filter(Boolean) : []
-  const group = svgEl('g', { class: 'pm-gantt-bar-group' })
+  const ofParent = ctx.scope.isParents(task.id)
+  if (ofParent) notes.unshift(t('milestones.ofParent', { title: project.title }))
+  const group = svgEl('g', { class: ofParent ? `pm-gantt-bar-group ${PARENT_MILESTONE}` : 'pm-gantt-bar-group' })
   g.appendChild(group)
-  attachTaskMenu(group, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
+  const whole = ctx.scope.whole(task)
+  attachTaskMenu(group, whole, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
   const diamond = drawMilestoneDiamond(group, ctx, task, row, color, notes)
   const span = barSpan(ctx, task)
-  if (span) addLinkDots(group, task, { ...span, middle: HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2 }, ctx)
+  // One that is only a guest here takes no links: they are drawn between the tasks in view.
+  if (span && ctx.scope.taskById(task.id)) {
+    addLinkDots(group, task, { ...span, middle: HEADER_HEIGHT + row * ROW_HEIGHT + ROW_HEIGHT / 2 }, ctx)
+  }
   diamond?.addEventListener('click', () => {
-    openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
+    openTaskModal(ctx.plugin, project, { task: whole, onSave: () => ctx.onRefresh() })
   })
 }
 
 export function renderMilestoneLabels(ctx: RendererContext): void {
-  drawMilestoneLabels(ctx, ctx.statuses, ctx.rows.tasks, ctx.rows.count)
+  const { scope } = ctx
+  drawMilestoneLabels(ctx, ctx.rows.tasks, ctx.rows.count, {
+    dividers: ctx.dividers,
+    isParents: (task) => scope.isParents(task.id),
+    describe: (task) => describeMilestone(task, scope),
+    onOpen: (task) => {
+      const project = scope.projectOf(task.id)
+      const whole = project && findTaskById(project, task.id)
+      if (whole) openTaskModal(ctx.plugin, project, { task: whole, onSave: () => ctx.onRefresh() })
+    }
+  })
 }
 
 /** The arrows, each with a wider unseen line behind the bars that opens a menu to remove it. */

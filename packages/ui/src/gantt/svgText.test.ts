@@ -52,7 +52,7 @@ describe('text in the timeline', () => {
     ])
     expect(middles(texts)).toEqual([bar && bar.y + bar.height / 2])
 
-    drawMilestoneLabels(canvas, DEFAULT_STATUSES, [{ task: milestone, depth: 0, row: 0 }])
+    drawMilestoneLabels(canvas, [{ task: milestone, depth: 0, row: 0 }])
     expect(middles(canvas.headerSvgEl.querySelectorAll('text'))).toEqual([headerBands().top.midY])
 
     for (const granularity of ['day', 'week', 'month', 'quarter', 'year'] as const) {
@@ -113,7 +113,6 @@ describe('text in the timeline', () => {
     renderTimelineHeader(canvas)
     drawMilestoneLabels(
       canvas,
-      DEFAULT_STATUSES,
       milestones.map((entry) => ({ task: entry, depth: 0, row: 0 }))
     )
     const extents = Array.from(
@@ -160,7 +159,7 @@ describe("today's mark", () => {
     const due = makeTask({ id: 'n', title: '支付方案评审', type: 'milestone', due: now.toString() })
     const canvas = { ...canvasFor('week'), cfg: buildTimelineConfig([due], 'week') }
     renderTimelineHeader(canvas)
-    drawMilestoneLabels(canvas, DEFAULT_STATUSES, [{ task: due, depth: 0, row: 0 }])
+    drawMilestoneLabels(canvas, [{ task: due, depth: 0, row: 0 }])
     const label = canvas.headerSvgEl.querySelector('.pm-gantt-milestone-label')
     const middle = (dateToX(canvas.cfg, now) + dateToX(canvas.cfg, now.add({ days: 1 }))) / 2
     if (label) expect(Math.abs(Number(label.getAttribute('x')) - middle)).toBeGreaterThan(30)

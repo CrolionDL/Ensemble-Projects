@@ -101,6 +101,10 @@
   border-radius: 1px;
   transform: rotate(45deg);
 }
+.pm-gantt-label-dot--by-project {
+  --pm-dot-color: var(--pm-milestone-color);
+  background: var(--pm-milestone-color);
+}
 /* The groove the key ones have among the bars. */
 .pm-gantt-label-dot--key {
   width: 12px;

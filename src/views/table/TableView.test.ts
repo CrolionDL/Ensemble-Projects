@@ -17,6 +17,7 @@ import {
   setLocale
 } from '@dotpm/core'
 import { type TableContext, type TableState, getVisibleTaskIds, handleTableKeyDown, offsetsOf } from './TableRenderer'
+import type { MilestoneShow } from '../milestones'
 import { TableView } from './TableView'
 
 const confirmed = vi.hoisted(() => vi.fn((): Promise<string[] | null> => Promise.resolve(null)))
@@ -51,11 +52,12 @@ describe('TableView', () => {
     sort: SortRule[] = [{ key: 'title', dir: 'asc' }],
     table?: string,
     query: Partial<TaskQuery> = {},
-    lines = false
+    lines: boolean | MilestoneShow = false,
+    parent: Project | null = null
   ): void => {
     view = new TableView(
       host,
-      new ProjectScope({ kind: 'vault' }, projects, store),
+      new ProjectScope({ kind: 'vault' }, projects, store, parent),
       plugin,
       () => {
         view.refresh()
@@ -68,7 +70,7 @@ describe('TableView', () => {
       {},
       () => {},
       { field: 'status', table },
-      lines
+      typeof lines === 'object' ? lines : { own: lines ? 'lines' : 'rows', parents: 'hidden' }
     )
     view.render()
   }
@@ -201,6 +203,58 @@ describe('TableView', () => {
       host.empty()
       show([a], 'gate', DUE, undefined, {}, true)
       expect(listed()).toEqual(['gate'])
+    })
+  })
+
+  describe('milestones of the project above', () => {
+    const DUE: SortRule[] = [{ key: 'due', dir: 'asc' }]
+    const parentAndChild = async (): Promise<[Project, Project]> => {
+      const above = await project('Above', [
+        task('top', { due: '2026-03-01', subtasks: [task('gate', { type: 'milestone', due: '2026-03-15' })] })
+      ])
+      const child = await project(
+        'Child',
+        [
+          task('early', { due: '2026-03-10' }),
+          task('late', { due: '2026-03-20' }),
+          task('mine', { type: 'milestone', due: '2026-03-12' })
+        ],
+        above
+      )
+      return [above, child]
+    }
+    const parentRows = (): string[] =>
+      [...host.querySelectorAll('tbody .pm-milestone--parent')].map(
+        (el) => el.querySelector('.pm-milestone-line-title, .pm-task-title-text')?.textContent ?? ''
+      )
+
+    it('are lines of their own color with the name of their project, whatever its own do', async () => {
+      const [above, child] = await parentAndChild()
+      show([child], '', DUE, undefined, {}, { own: 'rows', parents: 'lines' }, above)
+      const lines = [...host.querySelectorAll('.pm-milestone-line')]
+      expect(lines).toHaveLength(1)
+      expect(parentRows()).toEqual(['gate'])
+      expect([...lines[0].querySelectorAll('.pm-milestone-line-note')].at(-1)?.textContent).toBe('Above')
+      expect(rows().filter(Boolean)).toEqual(['early', 'mine', 'late'])
+    })
+
+    it('show while its own are hidden, but are neither counted nor picked with the rest', async () => {
+      const [above, child] = await parentAndChild()
+      const other = await project('Other', [task('b')])
+      show([child, other], '', DUE, 'project', { hideMilestones: true }, { own: 'hidden', parents: 'rows' }, above)
+      expect(rows()).toEqual(['Child', 'early', 'gate', 'late', 'Other', 'b'])
+      expect(host.querySelector('.pm-project-heading-count')?.textContent).toBe('2 个任务')
+      expect(host.querySelectorAll('.pm-milestone--parent input[type="checkbox"]')).toHaveLength(0)
+      host.querySelector<HTMLInputElement>('.pm-select-all-checkbox')?.click()
+      const { state } = view as unknown as { state: TableState }
+      expect([...state.selectedTaskIds]).toEqual(['early', 'late', 'b'])
+    })
+
+    it('are not listed twice with that project in view, and still go by themselves', async () => {
+      const [above, child] = await parentAndChild()
+      show([above, child], '', DUE, 'none', {}, { own: 'rows', parents: 'lines' }, above)
+      expect(parentRows().filter((title) => title === 'gate')).toHaveLength(1)
+      expect(host.querySelectorAll('.pm-milestone-line')).toHaveLength(1)
     })
   })
 

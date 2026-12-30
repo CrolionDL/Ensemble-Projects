@@ -13,8 +13,13 @@ export interface SplitTasks {
   lines: FlatTask[]
 }
 
-export function splitMilestones(tasks: Task[], showArchived: boolean): SplitTasks {
-  const isLine = (task: Task): boolean => isMilestoneLine(task, showArchived)
+export function splitMilestones(
+  tasks: Task[],
+  showArchived: boolean,
+  /** Which of the milestones that could be lines are to be. */
+  picks: (milestone: Task) => boolean = () => true
+): SplitTasks {
+  const isLine = (task: Task): boolean => isMilestoneLine(task, showArchived) && picks(task)
   const lines = flattenTasks(tasks)
     .filter(({ task }) => isLine(task))
     .map(({ task }) => ({ task: { ...task, subtasks: [] }, depth: 0, parentId: null, visible: true }))

@@ -1000,3 +1000,29 @@ button.pm-tab:focus-visible {
 .pm-added-chip .pm-icon-btn {
   padding: 3px;
 }
+
+/* What a view does with the milestones of its project and of the one above */
+.pm-milestones-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.pm-milestones-set {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pm-milestones-name {
+  flex: 1;
+  min-width: 96px;
+  font-size: var(--font-ui-small);
+}
+.pm-milestones-project {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

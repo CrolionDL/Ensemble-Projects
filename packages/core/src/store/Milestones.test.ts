@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Task, makeDefaultFilter, makeTask } from '../types'
-import { hydrateMilestones, liftMilestones, milestoneLinesFit, milestoneMode } from './Milestones'
+import { hydrateMilestones, liftMilestones, milestoneLinesFit, milestoneMode, parentMilestoneMode } from './Milestones'
 import { applyTaskFilterPromote, isQueryActive } from './TaskFilter'
 import { hydrateSavedViews } from './YamlHydrator'
 
@@ -12,18 +12,33 @@ describe('milestones in views', () => {
     expect(milestoneMode('table')).toBe('rows')
     expect(milestoneMode('table', {}, { table: 'lines' })).toBe('lines')
     expect(milestoneMode('table', { table: 'rows' }, { table: 'lines' })).toBe('rows')
-    expect(milestoneMode('gantt', { gantt: 'lines' })).toBe('rows')
+    expect(milestoneMode('gantt', { gantt: 'lines' })).toBe('lines')
+    expect(milestoneMode('kanban', { kanban: 'lines' })).toBe('rows')
     expect(DEFAULT_SETTINGS.defaultMilestones).toEqual({})
   })
 
   it('read back only what a view can do, saved views included', () => {
-    const raw = { table: 'lines', gantt: 'lines', kanban: 'hidden', matrix: 3, other: 'hidden' }
+    const raw = { table: 'lines', gantt: 'no', kanban: 'hidden', matrix: 'lines', other: 'hidden' }
     expect(hydrateMilestones(raw)).toEqual({ table: 'lines', kanban: 'hidden' })
     expect(hydrateSavedViews([{ id: 'v', name: 'V', milestones: raw }])[0].milestones).toEqual({
       table: 'lines',
       kanban: 'hidden'
     })
     expect(hydrateSavedViews([{ id: 'v', name: 'V' }])[0]).not.toHaveProperty('milestones')
+  })
+
+  it('of the project above stay out until picked, or go with the view when that project is in it', () => {
+    expect(parentMilestoneMode('table')).toBe('hidden')
+    expect(parentMilestoneMode('table', { table: 'lines' })).toBe('hidden')
+    expect(parentMilestoneMode('table', { table: 'lines' }, {}, true)).toBe('lines')
+    expect(parentMilestoneMode('gantt', {}, { parents: { gantt: 'lines' } })).toBe('lines')
+    expect(parentMilestoneMode('gantt', { parents: { gantt: 'hidden' } }, { parents: { gantt: 'lines' } })).toBe(
+      'hidden'
+    )
+    expect(parentMilestoneMode('kanban', { kanban: 'hidden', parents: { kanban: 'rows' } })).toBe('hidden')
+    const raw = { gantt: 'hidden', parents: { gantt: 'lines', kanban: 'rows', calendar: 'x' } }
+    expect(hydrateMilestones(raw)).toEqual({ gantt: 'hidden', parents: { gantt: 'lines' } })
+    expect(hydrateMilestones({ parents: 'x' })).toEqual({})
   })
 
   it('leave their subtasks in their place, and untouched tasks as they are', () => {

@@ -13,6 +13,7 @@ import {
   t
 } from '@dotpm/core'
 import { cardCustomValues } from '../views/boardCards'
+import { PARENT_MILESTONE } from '../composites/milestoneMark'
 import { svgEl, svgText } from '#dom'
 import { type GanttCanvas, ruleAt, todayX } from './canvas'
 import {
@@ -303,44 +304,71 @@ export function placeLabel(x: number, width: number, taken: readonly Extent[]): 
   return nearest !== undefined && Math.abs(nearest - x) <= half + scaled(64) ? nearest : null
 }
 
+export interface MilestoneLabelOptions {
+  /** Milestones without a row, drawn as full lines at the end of their day. */
+  dividers?: Task[]
+  /** Those of the project above have a color of their own. */
+  isParents?: (task: Task) => boolean
+  /** What a divider says when pointed at. Its label may have no room, so this always names it. */
+  describe?: (task: Task) => string
+  onOpen?: (task: Task) => void
+}
+
 /**
- * A dashed line down the body and a label in the sticky header for every dated milestone.
- * A label with no room is left out: the milestone's row and tooltip still name it.
+ * A line down the body and a label in the sticky header for every dated milestone: dashed through
+ * the diamond of one with a row, full for a divider. A label with no room is left out: the
+ * milestone's row or the line's tooltip still names it.
  */
 export function drawMilestoneLabels(
   canvas: GanttCanvas,
-  statuses: StatusConfig[],
   rows: GanttRow[],
-  rowCount = rows.length
+  rowCount = rows.length,
+  { dividers = [], isParents = () => false, describe = (task) => task.title, onOpen }: MilestoneLabelOptions = {}
 ): void {
   const day = (task: Task): string => task.due || task.start
-  const milestones = rows
-    .filter(({ task }) => task.type === 'milestone' && day(task))
-    .sort((a, b) => day(a.task).localeCompare(day(b.task)))
-  if (!milestones.length) return
+  const byDay = (tasks: Task[]): Task[] =>
+    tasks.filter((task) => day(task)).sort((a, b) => day(a).localeCompare(day(b)))
+  const inRows = byDay(rows.flatMap(({ task }) => (task.type === 'milestone' ? [task] : [])))
+  // The dividers have no row to name them, so they get their labels first.
+  const all = [
+    ...byDay(dividers).map((task) => ({ task, divider: true })),
+    ...inRows.map((task) => ({ task, divider: false }))
+  ]
+  if (!all.length) return
 
   const linesG = svgEl('g', { class: 'pm-gantt-milestone-labels' })
+  const dividersG = svgEl('g', { class: 'pm-gantt-milestone-dividers' })
   const totalH = HEADER_HEIGHT + rowCount * ROW_HEIGHT
   const taken = headerExtents(canvas)
+  const onDay = new Map<string, number>()
 
-  for (const { task } of milestones) {
+  for (const { task, divider } of all) {
     const date = parsePlainDate(task.due) ?? parsePlainDate(task.start)
     if (!date) continue
-    const x = dateToX(canvas.cfg, date) + canvas.cfg.dayWidth / 2
-    const color = barColor(canvas, statuses, task)
-
-    linesG.appendChild(
-      svgEl('line', {
-        x1: x,
-        y1: HEADER_HEIGHT,
-        x2: x,
-        y2: totalH,
-        stroke: color,
-        'stroke-width': 1,
-        'stroke-dasharray': '4 4',
-        opacity: 0.4
-      })
-    )
+    const parent = isParents(task) ? ` ${PARENT_MILESTONE}` : ''
+    let x = dateToX(canvas.cfg, date) + canvas.cfg.dayWidth / (divider ? 1 : 2)
+    if (divider) {
+      // Several of one day stand side by side, so that each color shows.
+      const before = onDay.get(day(task)) ?? 0
+      onDay.set(day(task), before + 1)
+      x += before * scaled(4)
+    }
+    const rule = (cls: string): SVGLineElement =>
+      svgEl('line', { x1: x, y1: HEADER_HEIGHT, x2: x, y2: totalH, class: `${cls}${parent}` })
+    const named = <E extends SVGElement>(el: E): E => {
+      if (!divider) return el
+      const tooltip = svgEl('title', {})
+      tooltip.textContent = describe(task)
+      el.appendChild(tooltip)
+      if (onOpen) {
+        el.classList.add('pm-gantt-milestone-open')
+        el.addEventListener('click', () => onOpen(task))
+      }
+      return el
+    }
+    if (divider) {
+      dividersG.append(rule('pm-gantt-milestone-divider'), named(rule('pm-gantt-milestone-divider-hit')))
+    } else linesG.appendChild(rule('pm-gantt-milestone-line'))
 
     // Label rides the sticky header so it stays visible while rows scroll.
     const title = task.title.length > 16 ? task.title.slice(0, 14) + '…' : task.title
@@ -349,17 +377,22 @@ export function drawMilestoneLabels(
     if (middle === null) continue
     taken.push([middle - width / 2, middle + width / 2])
     canvas.headerSvgEl.appendChild(
-      svgText(title, {
-        x: middle,
-        midY: headerBands().top.midY,
-        'text-anchor': 'middle',
-        class: 'pm-gantt-milestone-label',
-        fill: color
-      })
+      named(
+        svgText(title, {
+          x: middle,
+          midY: headerBands().top.midY,
+          'text-anchor': 'middle',
+          class: `pm-gantt-milestone-label${parent}`
+        })
+      )
     )
   }
 
   canvas.svgEl.appendChild(linesG)
+  // Behind the bars, whose ends can be dragged where a divider runs.
+  const bars = canvas.svgEl.querySelector('.pm-gantt-bars')
+  if (bars) bars.before(dividersG)
+  else canvas.svgEl.appendChild(dividersG)
 }
 
 /**

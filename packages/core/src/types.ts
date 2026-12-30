@@ -12,11 +12,14 @@ export type GanttGranularity = 'day' | 'week' | 'month' | 'quarter' | 'year'
 export type GanttWeekLabel = 'weekNumber' | 'dateRange' | 'both'
 export const VIEW_MODES = ['table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
 export type ViewMode = (typeof VIEW_MODES)[number]
-/** A milestone in a view: a row or card like any task's, a line across the table at its date, or left out. */
+/** A milestone in a view: a row, bar or card like any task's, a line that divides the view at its date, or left out. */
 export const MILESTONE_MODES = ['rows', 'lines', 'hidden'] as const
 export type MilestoneMode = (typeof MILESTONE_MODES)[number]
 /** Per view. One left out goes by the settings, and there by `rows`. */
-export type MilestoneModes = Partial<Record<ViewMode, MilestoneMode>>
+export interface MilestoneModes extends Partial<Record<ViewMode, MilestoneMode>> {
+  /** The same for the milestones of the project above the one the page is about. */
+  parents?: Partial<Record<ViewMode, MilestoneMode>>
+}
 /** The pages of a project, in the order their tabs stand. */
 export const PROJECT_PAGES = ['overview', 'table', 'gantt', 'kanban', 'calendar', 'matrix'] as const
 export type ProjectPage = (typeof PROJECT_PAGES)[number]
@@ -212,7 +215,7 @@ export interface TaskQuery {
   filter: FilterState
   text: string
   /** Set by a view that leaves milestones out. Not a filter: it isn't counted or cleared as one. */
-  hideMilestones?: boolean
+  hideMilestones?: boolean | ((milestone: Task) => boolean)
 }
 
 /** How one board column choice is arranged: the column ids in their order, and the ones hidden. */

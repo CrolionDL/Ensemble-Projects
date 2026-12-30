@@ -1,5 +1,5 @@
 import type PMPlugin from '#main'
-import type { StatusConfig } from '@dotpm/core'
+import type { StatusConfig, Task } from '@dotpm/core'
 import type { ProjectScope } from '#store'
 import type { GanttCanvas, GanttRows, LabelSource } from '@dotpm/ui'
 import type { DragState } from './GanttDragHandler'
@@ -18,6 +18,8 @@ export interface RendererContext extends GanttCanvas {
   labelFields: string[]
   labelSource: LabelSource
   rows: GanttRows
+  /** Milestones that divide the timeline instead of having a row. */
+  dividers: Task[]
   drag: DragState
   link: LinkState
   onRefresh: () => Promise<void>

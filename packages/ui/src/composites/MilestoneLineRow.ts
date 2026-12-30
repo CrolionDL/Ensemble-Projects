@@ -7,7 +7,7 @@ import {
   isTerminalStatus
 } from '@dotpm/core'
 import { renderDueChip } from './dueChip'
-import { renderMilestoneMark } from './milestoneMark'
+import { PARENT_MILESTONE, renderMilestoneMark } from './milestoneMark'
 
 export interface MilestoneLineRowProps {
   task: Task
@@ -15,6 +15,8 @@ export interface MilestoneLineRowProps {
   columnCount: number
   /** Its project, where no heading says so. */
   project?: string
+  /** It is a milestone of the project above, which has a color of its own. */
+  ofParent?: boolean
   /** Without it the line can't be opened. */
   onOpen?: () => void
 }
@@ -23,12 +25,11 @@ export interface MilestoneLineRowProps {
 export class MilestoneLineRow {
   el: HTMLTableRowElement
 
-  constructor(tbody: HTMLElement, { task, statuses, columnCount, project, onOpen }: MilestoneLineRowProps) {
+  constructor(tbody: HTMLElement, { task, statuses, columnCount, project, ofParent, onOpen }: MilestoneLineRowProps) {
     this.el = tbody.createEl('tr', { cls: 'pm-table-row pm-milestone-line' })
     this.el.dataset.milestoneId = task.id
     this.el.toggleClass('pm-milestone-line--done', isTerminalStatus(task.status, statuses))
-    const urgency = dueUrgency(task, statuses)
-    this.el.toggleClass('pm-milestone-line--overdue', urgency === 'overdue')
+    this.el.toggleClass(PARENT_MILESTONE, !!ofParent)
     const inner = this.el
       .createEl('td', { attr: { colspan: String(columnCount) } })
       .createDiv('pm-milestone-line-inner')
@@ -40,7 +41,7 @@ export class MilestoneLineRow {
       inner.createSpan({ cls: 'pm-milestone-line-title', text: task.title })
     }
     // Beside the name rather than at the far end, which a wide table has out of sight.
-    renderDueChip(inner, formatDateLong(task.due), urgency)
+    renderDueChip(inner, formatDateLong(task.due), dueUrgency(task, statuses))
     const status = getStatusConfig(statuses, task.status)
     if (status) inner.createSpan({ cls: 'pm-milestone-line-note', text: status.label })
     if (project) inner.createSpan({ cls: 'pm-milestone-line-note', text: project })

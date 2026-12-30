@@ -1,4 +1,5 @@
 import { Notice, type KeymapEventHandler, type Scope } from 'obsidian'
+import { MILESTONE_ROWS, type MilestoneShow } from '../milestones'
 import { confirmDeleteTasks } from '#ui/confirmDelete'
 import { confirmDialog } from '#ui/ModalFactory'
 import type PMPlugin from '#main'
@@ -68,7 +69,7 @@ export class TableView implements SubView {
     private fields: ViewFields,
     private onFieldsChange: () => void,
     private group: GroupState = makeDefaultGroup(),
-    private milestoneLines = false
+    private milestones: MilestoneShow = MILESTONE_ROWS
   ) {
     this.state = {
       sort,
@@ -79,6 +80,7 @@ export class TableView implements SubView {
       tableBody: null,
       wrapper: null,
       visibleRows: [],
+      parentIds: new Set(),
       rowHeight: ROW_HEIGHT_ESTIMATE,
       heights: new Map(),
       offsets: null,
@@ -295,7 +297,7 @@ export class TableView implements SubView {
       columns,
       groupField,
       groupSetup,
-      milestoneLines: this.milestoneLines,
+      milestones: this.milestones,
       fields: this.fields,
       state: this.state,
       onRefresh: this.onRefresh,

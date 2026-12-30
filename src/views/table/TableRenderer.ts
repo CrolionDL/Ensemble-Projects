@@ -10,6 +10,7 @@ import {
   type PriorityIconSet,
   type StatusConfig,
   type FlatTask,
+  type Task,
   type ViewFields,
   SORT_KEYS,
   columnWidth,
@@ -21,6 +22,7 @@ import {
   findTaskById,
   applyTaskFilterFlat,
   isQueryActive,
+  leavesOut,
   liftMilestones,
   milestoneLinesFit,
   t
@@ -42,6 +44,7 @@ import {
 import { confirmDeleteTasks } from '#ui/confirmDelete'
 import { openTaskModal } from '#ui/ModalFactory'
 import { openAddTask } from '../addTask'
+import { type MilestoneShow, isDivider, parentMilestones } from '../milestones'
 import { projectGroups } from '../projectGroups'
 import {
   renderHeadingRow,
@@ -75,6 +78,8 @@ export interface TableState {
   wrapper: HTMLElement | null
   /** Display list after filter/sort/collapse, project headings included. Drives the virtual window and selection. */
   visibleRows: TableEntry[]
+  /** The rows of the project above. They can be opened and edited, but not picked along with the rest. */
+  parentIds: ReadonlySet<string>
   /** What a row not painted yet is taken for: a guess, then the mean of the first ones painted. */
   rowHeight: number
   /** Each row as tall as it was painted, by task or group. Titles and tags wrap, so no two need be alike. */
@@ -108,8 +113,8 @@ export interface TableContext {
   /** What the headings stand for: a field, or `none`. */
   groupField: string
   groupSetup: FilterSetup
-  /** Milestones are to be lines, wherever the sort and the groups allow it. */
-  milestoneLines: boolean
+  /** How milestones show. Lines are drawn wherever the sort and the groups allow it. */
+  milestones: MilestoneShow
   state: TableState
   onRefresh: () => Promise<void>
   onSelectionChange: () => void
@@ -264,20 +269,26 @@ function fillTableBody(ctx: TableContext): void {
   const { query, sort } = ctx.state
   const { showArchived } = query.filter
   const all = ctx.scope.tasks()
-  const asLines = ctx.milestoneLines && milestoneLinesFit(sort, ctx.groupField, query.text)
-  const split = asLines ? splitMilestones(all, showArchived) : { tasks: all, lines: [] }
+  const linesFit = milestoneLinesFit(sort, ctx.groupField, query.text)
+  const divides = isDivider(ctx.scope, ctx.milestones)
+  const isLine = (task: Task): boolean => linesFit && divides(task)
+  const split = splitMilestones(all, showArchived, isLine)
   const tree = query.hideMilestones
-    ? liftMilestones(split.tasks, (task) => showArchived || !task.archived)
+    ? liftMilestones(split.tasks, (task) => (showArchived || !task.archived) && leavesOut(query.hideMilestones, task))
     : split.tasks
   const hasActiveFilter = isQueryActive(query)
-  const matching = applyTaskFilterFlat(
-    flattenTasks(tree, ctx.collapsedIds),
-    query,
-    ctx.scope.filterContext(personKeyer(ctx.plugin.app))
-  )
-  const lines = linesAmong(split.lines, matching, hasActiveFilter, (id) => ctx.scope.projectOf(id)?.id)
+  const filterContext = ctx.scope.filterContext(personKeyer(ctx.plugin.app))
+  const matching = applyTaskFilterFlat(flattenTasks(tree, ctx.collapsedIds), query, filterContext)
+  const above = parentMilestones(ctx.scope, ctx.milestones, query, filterContext, isLine)
+  const linesAbove = hasActiveFilter && !matching.length ? [] : above.lines
+  const lines = [
+    ...linesAmong(split.lines, matching, hasActiveFilter, (id) => ctx.scope.projectOf(id)?.id),
+    ...linesAbove
+  ]
   const lineIds = new Set(lines.map(({ task }) => task.id))
-  const flat = [...matching, ...lines]
+  ctx.state.parentIds = new Set(above.listed.map(({ task }) => task.id))
+  const guests = new Set([...above.listed, ...linesAbove].map(({ task }) => task.id))
+  const flat = [...matching, ...above.listed, ...lines]
 
   const filteredIds = new Set(flat.map((f) => f.task.id))
 
@@ -321,14 +332,16 @@ function fillTableBody(ctx: TableContext): void {
   }
   addWithChildren(null, [])
 
-  const rows = headTableRows(
+  // The project above has no heading of its own here: its milestones stand with the page's tasks, uncounted.
+  const headed = headTableRows(
     sorted,
     ctx.groupField,
     ctx.groupSetup,
     projectGroups(ctx.plugin, ctx.scope),
-    (id) => ctx.scope.projectOf(id)?.id,
+    (id) => (guests.has(id) ? ctx.scope.primary?.id : ctx.scope.projectOf(id)?.id),
     ctx.collapsedIds
   )
+  const rows = guests.size ? headed.map((row) => ('group' in row ? withoutGuests(row, guests) : row)) : headed
   // When filtering, show all matches regardless of collapsed parent. A folded project
   // stays folded: its heading still counts them.
   const open = hasActiveFilter ? rows : rows.filter((row) => 'group' in row || row.visible)
@@ -343,6 +356,11 @@ function fillTableBody(ctx: TableContext): void {
   ctx.state.windowStart = -1
   ctx.state.windowEnd = -1
   renderWindowRows(ctx)
+}
+
+function withoutGuests(heading: TableHeading, guests: ReadonlySet<string>): TableHeading {
+  const taskIds = heading.taskIds.filter((id) => !guests.has(id))
+  return { ...heading, taskIds, count: heading.count - (heading.taskIds.length - taskIds.length) }
 }
 
 /**
@@ -620,7 +638,8 @@ export function getVisibleTaskIds(state: TableState): string[] {
 export function getSelectableIds(state: TableState): string[] {
   const idsOf = (row: TableEntry): string[] => {
     if ('line' in row) return []
-    return 'task' in row ? [row.task.id] : row.taskIds
+    if ('task' in row) return state.parentIds.has(row.task.id) ? [] : [row.task.id]
+    return row.taskIds
   }
   return [...new Set(state.visibleRows.flatMap(idsOf))]
 }

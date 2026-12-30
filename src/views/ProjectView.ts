@@ -1,6 +1,8 @@
 import type { ViewStateResult } from 'obsidian'
 import { ItemView, Menu, Platform, Scope, WorkspaceLeaf } from 'obsidian'
 import { MILESTONE_ICON } from '#ui/icons'
+import { openMilestonesPopover } from '#ui/milestonesPopover'
+import { MILESTONE_ROWS, type MilestoneShow, isDivider } from './milestones'
 import type PMPlugin from '#main'
 import { openWorkCalendar } from '#modals/WorkCalendarModal'
 import { addTabPageItems, refreshTabTitle } from '#ui/tab'
@@ -15,7 +17,9 @@ import {
   MAX_SORT_RULES,
   milestoneChoices,
   milestoneLinesFit,
+  isDatedView,
   milestoneMode,
+  parentMilestoneMode,
   type Project,
   type SavedView,
   type ResolvedProjectConfig,
@@ -187,7 +191,7 @@ export class ProjectView extends ItemView {
   /** What was picked here for each mode; the settings decide for the rest. */
   milestones: MilestoneModes = {}
   /** How the view now on the page shows them, to tell when the settings changed that. */
-  private drawnMilestones: MilestoneMode = 'rows'
+  private drawnMilestones: MilestoneShow = MILESTONE_ROWS
   /** Percent of the scale's day width. Kept per device, not in the view. */
   zoom = 100
   granularity: GanttGranularity
@@ -228,6 +232,8 @@ export class ProjectView extends ItemView {
    * projects already in hand would reload on top of a load that has not finished.
    */
   private loadedPaths: string[] = []
+  /** The project above when the current load began, whose milestones can be shown too. */
+  private loadedParent: string | null = null
 
   constructor(leaf: WorkspaceLeaf, plugin: PMPlugin) {
     super(leaf)
@@ -307,7 +313,7 @@ export class ProjectView extends ItemView {
       this.query.text = ''
       await this.loadScope()
     } else {
-      if (this.spec && !sameValue(this.paths(this.spec), this.loadedPaths)) await this.loadScope()
+      if (this.spec && !this.isLoaded(this.spec)) await this.loadScope()
       if (mode && this.projectScope?.primary) this.switchMode(mode)
     }
     await super.setState(state, result)
@@ -365,7 +371,7 @@ export class ProjectView extends ItemView {
     this.register(
       this.plugin.index.onChange(() => {
         if (!this.spec) return
-        if (sameValue(this.paths(this.spec), this.loadedPaths)) this.renderTop()
+        if (this.isLoaded(this.spec)) this.renderTop()
         else void this.loadScope()
       })
     )
@@ -380,6 +386,27 @@ export class ProjectView extends ItemView {
 
   private paths(spec: ScopeSpec): string[] {
     return shownPaths(spec, this.plugin.settings, this.plugin.index)
+  }
+
+  private parentPath(): string | null {
+    const about = this.about()
+    return (about && this.plugin.index.parentOf(about.path)?.path) ?? null
+  }
+
+  private isLoaded(spec: ScopeSpec): boolean {
+    return sameValue(this.paths(spec), this.loadedPaths) && this.parentPath() === this.loadedParent
+  }
+
+  /** Reads the projects of a scope and, for its milestones, the one above. */
+  private async readScope(spec: ScopeSpec, paths: string[]): Promise<ProjectScope> {
+    const { store } = this.plugin
+    this.loadedPaths = paths
+    this.loadedParent = this.parentPath()
+    const [projects, parent] = await Promise.all([
+      store.loadProjects(paths),
+      this.loadedParent ? store.loadProjectByPath(this.loadedParent) : null
+    ])
+    return new ProjectScope(spec, projects, store, parent)
   }
 
   private scopeDependsOn(path: string): boolean {
@@ -411,7 +438,7 @@ export class ProjectView extends ItemView {
       this.renderTop()
       this.syncHeader()
     } else this.renderHeader()
-    if (fieldsMoved || this.drawnMilestones !== this.milestoneMode()) this.renderCurrentView()
+    if (fieldsMoved || !sameValue(this.drawnMilestones, this.milestoneShow())) this.renderCurrentView()
     void this.refreshProject()
   }
 
@@ -419,10 +446,7 @@ export class ProjectView extends ItemView {
     this.ensureInitialized()
     if (!this.spec) return
     this.noneTicked = false
-    const paths = this.paths(this.spec)
-    this.loadedPaths = paths
-    const projects = await this.plugin.store.loadProjects(paths)
-    this.projectScope = new ProjectScope(this.spec, projects, this.plugin.store)
+    this.projectScope = await this.readScope(this.spec, this.paths(this.spec))
     if (!this.projectScope.primary) {
       this.renderEmptyScope()
       return
@@ -446,11 +470,10 @@ export class ProjectView extends ItemView {
     rememberProjectSet(this.plugin.settings, key, { added })
     void this.plugin.saveSettings()
     const paths = this.paths(this.spec)
-    this.loadedPaths = paths
-    const projects = await this.plugin.store.loadProjects(paths)
+    const scope = await this.readScope(this.spec, paths)
     // A tick made meanwhile loads its own.
     if (this.loadedPaths !== paths) return
-    this.projectScope = new ProjectScope(this.spec, projects, this.plugin.store)
+    this.projectScope = scope
     this.syncSets()
     this.syncHeader()
     this.renderCurrentView()
@@ -720,7 +743,7 @@ export class ProjectView extends ItemView {
     }
     this.zoomStepper?.setValue(`${this.zoom}%`, this.zoom <= MIN_ZOOM, this.zoom >= MAX_ZOOM)
     this.daysButton?.setActive(!!this.nonWorkingDays.weekends || !!this.nonWorkingDays.holidays)
-    this.milestonesButton?.setTooltip(this.milestoneHint()).setActive(this.milestoneMode() !== 'rows')
+    this.milestonesButton?.setTooltip(this.milestoneHint()).setActive(this.milestonesPicked())
     if (this.sortButton) syncSortButton(this.sortButton, this.sortSummary(), this.sortsByDefault())
     this.header?.fit()
   }
@@ -1467,8 +1490,36 @@ export class ProjectView extends ItemView {
     return milestoneMode(this.currentView, this.milestones, this.plugin.settings.defaultMilestones)
   }
 
+  /** How this view shows the milestones of its projects, and those of the project above. */
+  private milestoneShow(): MilestoneShow {
+    const { defaultMilestones } = this.plugin.settings
+    const inView = !!this.projectScope?.parentInView
+    return {
+      own: this.milestoneMode(),
+      parents: parentMilestoneMode(this.currentView, this.milestones, defaultMilestones, inView)
+    }
+  }
+
+  /** Whether there is a project above, and this view can show its milestones. */
+  private offersParents(): boolean {
+    return !!this.projectScope?.parent && isDatedView(this.currentView)
+  }
+
+  /** Whether the view does anything but list its own milestones, for the button to say so. */
+  private milestonesPicked(): boolean {
+    const { own, parents } = this.milestoneShow()
+    if (own !== 'rows') return true
+    return this.offersParents() && parents !== (this.projectScope?.parentInView ? 'rows' : 'hidden')
+  }
+
   private syncMilestones(): void {
-    this.query.hideMilestones = this.milestoneMode() === 'hidden'
+    const { projectScope: scope } = this
+    const { own, parents } = this.milestoneShow()
+    // With the project above in view, its milestones are among the tasks and hidden or not by themselves.
+    this.query.hideMilestones =
+      scope?.parentInView && own !== parents
+        ? (task) => (scope.isParents(task.id) ? parents : own) === 'hidden'
+        : own === 'hidden'
   }
 
   private linesFit(): boolean {
@@ -1477,9 +1528,15 @@ export class ProjectView extends ItemView {
 
   /** What the button is for and how milestones show now, or what keeps the lines from showing. */
   private milestoneHint(): string {
-    const mode = this.milestoneMode()
-    if (mode === 'lines' && !this.linesFit()) return t('milestones.linesPaused')
-    return `${t('milestones.label')} · ${t(`milestones.${mode}`)}`
+    const { own, parents } = this.milestoneShow()
+    const withParents = this.offersParents()
+    const lines = own === 'lines' || (withParents && parents === 'lines')
+    if (lines && this.currentView === 'table' && !this.linesFit()) return t('milestones.linesPaused')
+    if (!withParents) return `${t('milestones.label')} · ${t(`milestones.${own}`)}`
+    return [
+      `${t('milestones.own')} · ${t(`milestones.${own}`)}`,
+      `${t('milestones.parents')} · ${t(`milestones.${parents}`)}`
+    ].join('\n')
   }
 
   private milestoneOption(): ViewOption {
@@ -1495,6 +1552,20 @@ export class ProjectView extends ItemView {
   }
 
   private openMilestones(anchor: HTMLElement): void {
+    if (this.offersParents()) {
+      const { own, parents } = this.milestoneShow()
+      openMilestonesPopover(anchor, [
+        { label: t('milestones.own'), ofParent: false, mode: own, onPick: (mode) => this.setMilestones(mode) },
+        {
+          label: t('milestones.parents'),
+          project: this.projectScope?.parent?.title,
+          ofParent: true,
+          mode: parents,
+          onPick: (mode) => this.setMilestones(mode, true)
+        }
+      ])
+      return
+    }
     const menu = new PluginMenu()
     for (const mode of milestoneChoices(this.currentView)) {
       menu.addItem((item) =>
@@ -1507,20 +1578,34 @@ export class ProjectView extends ItemView {
     showMenuBelow(menu, anchor)
   }
 
-  private setMilestones(mode: MilestoneMode): void {
+  private setMilestones(mode: MilestoneMode, ofParent = false): void {
     const view = this.currentView
     // What the settings say anyway isn't kept, so that the view goes on following them.
-    Reflect.deleteProperty(this.milestones, view)
-    if (this.milestoneMode() !== mode) this.milestones[view] = mode
-    // The lines are dates, so the tasks have to run by date for them to rule anything off.
-    if (mode === 'lines' && this.sort[0]?.key !== 'due') {
+    if (ofParent) {
+      const { parents = {}, ...own } = this.milestones
+      const rest = { ...parents }
+      Reflect.deleteProperty(rest, view)
+      this.milestones = { ...own, ...(Object.keys(rest).length && { parents: rest }) }
+      if (this.milestoneShow().parents !== mode) this.milestones.parents = { ...rest, [view]: mode }
+    } else {
+      const { parents } = this.milestoneShow()
+      Reflect.deleteProperty(this.milestones, view)
+      if (this.milestoneMode() !== mode) this.milestones[view] = mode
+      // Those of a parent in view went along until now. Each is set by itself, so they stay as they were.
+      if (this.offersParents() && this.milestoneShow().parents !== parents) {
+        this.milestones.parents = { ...this.milestones.parents, [view]: parents }
+      }
+    }
+    // The table's lines are dates, so the tasks have to run by date for them to rule anything off.
+    if (mode === 'lines' && view === 'table' && this.sort[0]?.key !== 'due') {
       const rest = this.sort.filter((rule) => rule.key !== 'due')
       this.sort.splice(0, this.sort.length, { key: 'due', dir: 'asc' }, ...rest.slice(0, MAX_SORT_RULES - 1))
     }
     void this.persistFilter()
-    this.syncMilestones()
-    this.renderHeader()
     this.renderCurrentView()
+    // The header stays, and with it the button an open panel hangs on.
+    this.syncHeader()
+    this.syncFoldButton()
   }
 
   private toggleGridLines(): void {
@@ -1585,12 +1670,13 @@ export class ProjectView extends ItemView {
     const setup = this.groupSetup()
     if (!setup) return []
     const { field } = this.tableGrouping()
-    const lines = this.milestoneMode() === 'lines' && this.linesFit()
+    const divides = isDivider(scope, this.milestoneShow())
+    const linesFit = this.currentView === 'gantt' || this.linesFit()
     const { showArchived } = this.query.filter
     const projects = projectGroups(this.plugin, scope).map(({ project, ...group }) => ({
       ...group,
       tasks: applyTaskFilterPromote(
-        lines ? splitMilestones(project.tasks, showArchived).tasks : project.tasks,
+        splitMilestones(project.tasks, showArchived, (task) => linesFit && divides(task)).tasks,
         this.query,
         setup.ctx
       )
@@ -1836,7 +1922,7 @@ export class ProjectView extends ItemView {
 
   private renderCurrentView(): void {
     this.syncMilestones()
-    this.drawnMilestones = this.milestoneMode()
+    this.drawnMilestones = this.milestoneShow()
     const scope = this.projectScope
     if (!scope?.primary) return
     if (this.noneTicked) {
@@ -1881,7 +1967,7 @@ export class ProjectView extends ItemView {
           fields,
           () => (phone ? this.handlePhoneTableFields(fields) : this.handleFieldsChange()),
           this.group,
-          this.milestoneMode() === 'lines'
+          this.milestoneShow()
         )
         if (savedTableScrollTop !== null) table.setPendingScrollTop(savedTableScrollTop)
         this.subview = table
@@ -1904,7 +1990,8 @@ export class ProjectView extends ItemView {
             this.rememberZoom()
           },
           this.ganttSort,
-          this.group
+          this.group,
+          this.milestoneShow()
         )
         if (savedGanttScroll) gantt.setPendingScroll(savedGanttScroll)
         if (savedGanttLabelWidth !== null) gantt.setLabelWidth(savedGanttLabelWidth)
@@ -1943,7 +2030,8 @@ export class ProjectView extends ItemView {
               delete this.nonWorkingDays.holidays
               this.handleTimelineAxisChange()
             }
-          }
+          },
+          this.milestoneShow()
         )
         break
       case 'matrix':

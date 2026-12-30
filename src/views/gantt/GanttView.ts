@@ -1,4 +1,5 @@
 import type { Scope } from 'obsidian'
+import { MILESTONE_ROWS, type MilestoneShow, isDivider, parentMilestones } from '../milestones'
 import type PMPlugin from '#main'
 import {
   type NonWorkingDays,
@@ -13,7 +14,9 @@ import {
   Temporal,
   today,
   t,
-  workCalendar
+  workCalendar,
+  isQueryActive,
+  type Project
 } from '@dotpm/core'
 import { personKeyer, type ProjectScope } from '#store'
 import {
@@ -39,7 +42,8 @@ import {
   layoutRows,
   ROW_HEIGHT,
   LABEL_WIDTH,
-  scaled
+  scaled,
+  splitMilestones
 } from '@dotpm/ui'
 import { openAddTask } from '../addTask'
 import type { SubView } from '../SubView'
@@ -93,6 +97,10 @@ export class GanttView implements SubView {
   private link: LinkState = makeLinkState()
   /** As dragged. Until then it leaves the bars most of a narrow page. */
   private draggedWidth: number | null = null
+  /** Milestones that divide the timeline instead of having a row. */
+  private dividers: Task[] = []
+  /** The rows of the project above. */
+  private guests: ReadonlySet<string> = new Set()
 
   private get labelWidth(): number {
     if (this.draggedWidth !== null) return this.draggedWidth
@@ -126,7 +134,8 @@ export class GanttView implements SubView {
     private onZoom: (zoom: number) => void,
     /** Empty keeps the stored order, the one rows can be dragged into. */
     private sort: SortRule[],
-    private group: GroupState
+    private group: GroupState,
+    private milestones: MilestoneShow = MILESTONE_ROWS
   ) {}
 
   /** Redraws at `zoom`, keeping the date at `clientX` (or the middle of the chart) where it was. */
@@ -191,8 +200,8 @@ export class GanttView implements SubView {
 
     const groups = this.visibleGroups()
     this.collapsedIds = collapsedTaskIds(this.plugin.settings, this.scope.projects)
-    this.rows = layoutRows(groups, this.collapsedIds, this.groupField() !== NO_GROUPS)
-    const shown = groups.flatMap((group) => group.tasks)
+    this.rows = layoutRows(groups, this.collapsedIds, this.groupField() !== NO_GROUPS, this.guests)
+    const shown = [...groups.flatMap((group) => group.tasks), ...this.dividers]
     this.cfg = buildTimelineConfig(shown, this.granularity, {
       zoom: this.zoom,
       isHidden: nonWorkingDay(this.nonWorkingDays, workCalendar(this.plugin.settings).exceptions()),
@@ -356,6 +365,9 @@ export class GanttView implements SubView {
   }
 
   private renderTaskRows(leftBody: HTMLElement, ctx: RendererContext): void {
+    // A status can have a color close to either kind's, so the color says one thing at a time.
+    const byProject = this.scope.parent !== null && this.milestones.parents !== 'hidden'
+    this.svgEl.classList.toggle('pm-gantt-svg--by-project', byProject)
     const barsGroup = svgEl('g', { class: 'pm-gantt-bars' })
     this.svgEl.appendChild(barsGroup)
 
@@ -365,6 +377,8 @@ export class GanttView implements SubView {
       statuses: this.scope.config.statuses,
       collapsedIds: this.collapsedIds,
       canReorder: !this.sort.length,
+      guests: this.guests,
+      byProject,
       onRefresh: this.onRefresh
     }
     inOrder(
@@ -399,6 +413,7 @@ export class GanttView implements SubView {
         progressOf: (task) => this.scope.progressOf(task.id)
       },
       rows: this.rows,
+      dividers: this.dividers,
       drag: this.drag,
       link: this.link,
       onRefresh: this.onRefresh,
@@ -422,10 +437,29 @@ export class GanttView implements SubView {
       compareTasks(a, b, this.sort, statuses, priorities, (task) => this.scope.progressOf(task.id))
     const field = this.groupField()
     const sorted = (tasks: Task[]): Task[] => (this.sort.length ? sortTaskTree(tasks, compare) : tasks)
-    const projects = projectGroups(this.plugin, this.scope).map(({ project, ...group }) => ({
-      ...group,
-      tasks: sorted(applyTaskFilterPromote(project.tasks, this.query, context))
-    }))
+    const filtered = isQueryActive(this.query)
+    const above = parentMilestones(this.scope, this.milestones, this.query, context)
+    const listed = above.listed.map(({ task }) => task)
+    this.guests = new Set(listed.map((task) => task.id))
+    this.dividers = []
+    const shownOf = (project: Project): Task[] => {
+      const { tasks, lines } = splitMilestones(
+        project.tasks,
+        this.query.filter.showArchived,
+        isDivider(this.scope, this.milestones)
+      )
+      const shown = applyTaskFilterPromote(tasks, this.query, context)
+      if (shown.length || !filtered) this.dividers.push(...lines.map(({ task }) => task))
+      return shown
+    }
+    const projects = projectGroups(this.plugin, this.scope).map(({ project, ...group }) => {
+      const tasks = shownOf(project)
+      // The project above has no heading here, so its milestones stand first among the page's own tasks.
+      return { ...group, tasks: sorted(project === this.scope.primary ? [...listed, ...tasks] : tasks) }
+    })
+    if (!filtered || projects.some((group) => group.tasks.length)) {
+      this.dividers.push(...above.lines.map(({ task }) => task))
+    }
     if (field === 'project') return projects
     // Without their headings the projects' tasks are in one list, so they sort as one.
     return headGanttGroups(projects, field, this.setup()).map((group) => ({ ...group, tasks: sorted(group.tasks) }))

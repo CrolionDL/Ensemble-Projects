@@ -587,3 +587,49 @@ button.pm-calendar-more:hover {
     display: none;
   }
 }
+
+/* A milestone as a line at the end of its day, over the tasks that go on past it. */
+.pm-calendar-divider {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: calc(var(--pm-divider-at, 0) * 4px);
+  bottom: 0;
+  width: 2px;
+  background: var(--pm-milestone-color);
+  pointer-events: none;
+}
+.pm-calendar-day:has(> .pm-calendar-divider) {
+  position: relative;
+}
+button.pm-calendar-divider-name {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  margin: 0 6px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--pm-milestone-color);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pm-calendar-divider-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-calendar-month button.pm-calendar-divider-name {
+  gap: 3px;
+  margin: 0 3px;
+  font-size: 9px;
+}
+.pm-calendar-month--slim .pm-calendar-divider-name > :not(.pm-milestone-mark) {
+  display: none;
+}

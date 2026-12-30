@@ -5,13 +5,16 @@ import {
   type MilestoneModes,
   type SortRule,
   type Task,
+  type TaskQuery,
   VIEW_MODES,
   type ViewMode
 } from '../types'
 
-/** What a view can do with milestones. Only the table, which reads from top to bottom, can rule itself off by them. */
+/** The views that run along dates: a milestone can divide them, and one of the project above can stand in them. */
+export const isDatedView = (view: ViewMode): boolean => view === 'table' || view === 'gantt' || view === 'calendar'
+
 export const milestoneChoices = (view: ViewMode): readonly MilestoneMode[] =>
-  view === 'table' ? MILESTONE_MODES : MILESTONE_MODES.filter((mode) => mode !== 'lines')
+  isDatedView(view) ? MILESTONE_MODES : MILESTONE_MODES.filter((mode) => mode !== 'lines')
 
 /** How a view shows milestones: as picked there, else as the settings have it, else as any task. */
 export function milestoneMode(
@@ -23,14 +26,41 @@ export function milestoneMode(
   return milestoneChoices(view).includes(mode) ? mode : 'rows'
 }
 
+/**
+ * How a view shows the milestones of the project above. Until that is picked they stay out,
+ * unless that project was added to the view: then they are shown as the rest of it is.
+ */
+export function parentMilestoneMode(
+  view: ViewMode,
+  picked: MilestoneModes = {},
+  defaults: MilestoneModes = {},
+  inView = false
+): MilestoneMode {
+  const own = milestoneMode(view, picked, defaults)
+  if (!isDatedView(view)) return own
+  return picked.parents?.[view] ?? defaults.parents?.[view] ?? (inView ? own : 'hidden')
+}
+
+/** Whether a view that hides milestones, all or some of them, leaves this task out. */
+export function leavesOut(hide: TaskQuery['hideMilestones'], task: Task): boolean {
+  if (!hide || task.type !== 'milestone') return false
+  return hide === true || hide(task)
+}
+
 export function hydrateMilestones(raw: unknown): MilestoneModes {
-  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const modes: MilestoneModes = {}
-  for (const view of VIEW_MODES) {
-    const mode = milestoneChoices(view).find((choice) => choice === r[view])
-    if (mode) modes[view] = mode
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  const read = (from: Record<string, unknown>, views: readonly ViewMode[]): MilestoneModes => {
+    const modes: MilestoneModes = {}
+    for (const view of views) {
+      const mode = milestoneChoices(view).find((choice) => choice === from[view])
+      if (mode) modes[view] = mode
+    }
+    return modes
   }
-  return modes
+  const r = record(raw)
+  const parents = read(record(r.parents), VIEW_MODES.filter(isDatedView))
+  return { ...read(r, VIEW_MODES), ...(Object.keys(parents).length && { parents }) }
 }
 
 /** The tasks with those milestones taken out that `lift` picks, whose subtasks move up into their place. */

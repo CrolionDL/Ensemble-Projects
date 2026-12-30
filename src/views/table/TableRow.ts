@@ -1,6 +1,8 @@
 import { clickTarget } from '../PMViewRouter'
+import { markParents } from '../milestones'
 import { type App, Notice } from 'obsidian'
 import {
+  type Task,
   getStatusConfig,
   dueUrgency,
   findTaskById,
@@ -86,13 +88,16 @@ export function renderMilestoneLine(tbody: HTMLElement, id: string, ctx: TableCo
   const project = ctx.scope.projectOf(id)
   const task = project && findTaskById(project, id)
   if (!project || !task) return
+  const ofParent = ctx.scope.isParents(id)
   const { el } = new MilestoneLineRow(tbody, {
     task,
     statuses: ctx.scope.configOf(id).statuses,
     columnCount: ctx.columns.length + 1,
-    project: ctx.scope.isMulti && ctx.groupField !== 'project' ? project.title : undefined,
+    project: ofParent || (ctx.scope.isMulti && ctx.groupField !== 'project') ? project.title : undefined,
+    ofParent,
     onOpen: () => openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
   })
+  if (ofParent) markParents(el, ctx.scope)
   attachTaskMenu(el, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 }
 
@@ -118,33 +123,9 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     }
   })
 
-  new SelectCell(row, {
-    checked: ctx.state.selectedTaskIds.has(task.id),
-    onClick: (e) => {
-      const cb = e.target as HTMLInputElement
-      const checked = cb.checked
-      if (e.shiftKey && ctx.state.lastCheckedTaskId) {
-        const ids = getVisibleTaskIds(ctx.state)
-        const curIdx = ids.indexOf(task.id)
-        const lastIdx = ids.indexOf(ctx.state.lastCheckedTaskId)
-        if (curIdx !== -1 && lastIdx !== -1) {
-          const [from, to] = curIdx < lastIdx ? [curIdx, lastIdx] : [lastIdx, curIdx]
-          for (let i = from; i <= to; i++) {
-            if (checked) ctx.state.selectedTaskIds.add(ids[i])
-            else ctx.state.selectedTaskIds.delete(ids[i])
-          }
-          updateSelectCheckboxes(ctx.state)
-        }
-      } else if (checked) {
-        ctx.state.selectedTaskIds.add(task.id)
-      } else {
-        ctx.state.selectedTaskIds.delete(task.id)
-      }
-      ctx.state.lastCheckedTaskId = task.id
-      updateHeadingCheckboxes(ctx.state)
-      ctx.onSelectionChange()
-    }
-  })
+  // One of the project above stays out of what is done to several tasks at once.
+  if (ctx.state.parentIds.has(task.id)) row.createEl('td', { cls: 'pm-table-cell pm-table-cell-select' })
+  else renderSelectCell(row, task, ctx)
 
   const customFields = ctx.scope.customFields()
   for (const column of ctx.columns) {
@@ -232,7 +213,43 @@ export function renderTaskRow(tbody: HTMLElement, flat: TableTreeRow, ctx: Table
     }
   }
 
-  attachTaskMenu(row, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh, onRename: () => startRename(row) })
+  if (ctx.scope.isParents(task.id)) markParents(row, ctx.scope)
+  attachTaskMenu(row, ctx.scope.whole(task), {
+    plugin: ctx.plugin,
+    project,
+    onRefresh: ctx.onRefresh,
+    onRename: () => startRename(row)
+  })
+}
+
+function renderSelectCell(row: HTMLElement, task: Task, ctx: TableContext): void {
+  new SelectCell(row, {
+    checked: ctx.state.selectedTaskIds.has(task.id),
+    onClick: (e) => {
+      const cb = e.target as HTMLInputElement
+      const checked = cb.checked
+      if (e.shiftKey && ctx.state.lastCheckedTaskId) {
+        const ids = getVisibleTaskIds(ctx.state).filter((id) => !ctx.state.parentIds.has(id))
+        const curIdx = ids.indexOf(task.id)
+        const lastIdx = ids.indexOf(ctx.state.lastCheckedTaskId)
+        if (curIdx !== -1 && lastIdx !== -1) {
+          const [from, to] = curIdx < lastIdx ? [curIdx, lastIdx] : [lastIdx, curIdx]
+          for (let i = from; i <= to; i++) {
+            if (checked) ctx.state.selectedTaskIds.add(ids[i])
+            else ctx.state.selectedTaskIds.delete(ids[i])
+          }
+          updateSelectCheckboxes(ctx.state)
+        }
+      } else if (checked) {
+        ctx.state.selectedTaskIds.add(task.id)
+      } else {
+        ctx.state.selectedTaskIds.delete(task.id)
+      }
+      ctx.state.lastCheckedTaskId = task.id
+      updateHeadingCheckboxes(ctx.state)
+      ctx.onSelectionChange()
+    }
+  })
 }
 
 function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project, ctx: TableContext): void {
@@ -254,7 +271,7 @@ function renderTitleCell(row: HTMLElement, flat: TableTreeRow, project: Project,
       : undefined,
     onTitleClick: () => {
       openTaskModal(ctx.plugin, project, {
-        task,
+        task: ctx.scope.whole(task),
         onSave: async () => {
           await ctx.onRefresh()
         }

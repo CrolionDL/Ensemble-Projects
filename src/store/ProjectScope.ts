@@ -86,7 +86,9 @@ export class ProjectScope {
   constructor(
     readonly spec: ScopeSpec,
     projects: Project[],
-    private store: TaskSource
+    private store: TaskSource,
+    /** The project above the one the page is about, whether it is in view or not. Its milestones can be shown here. */
+    readonly parent: Project | null = null
   ) {
     const root =
       spec.kind === 'subtree' || spec.kind === 'project'
@@ -146,12 +148,34 @@ export class ProjectScope {
     for (const project of this.projects) {
       if (project.taskIndex.has(taskId)) return project
     }
-    return null
+    return this.parent?.taskIndex.has(taskId) ? this.parent : null
+  }
+
+  get parentInView(): boolean {
+    return this.parent !== null && this.projects.includes(this.parent)
+  }
+
+  /** Whether the task is one of the project above. */
+  isParents(taskId: string): boolean {
+    return this.parent !== null && this.projectOf(taskId) === this.parent
+  }
+
+  /** The milestones of the project above, without their subtasks. None while it is in view, as `tasks` has them then. */
+  parentMilestones(showArchived: boolean): Task[] {
+    if (!this.parent || this.parentInView) return []
+    return flattenTasks(this.parent.tasks)
+      .filter(({ task }) => task.type === 'milestone' && (showArchived || !task.archived))
+      .map(({ task }) => ({ ...task, subtasks: [] }))
+  }
+
+  /** The task as its project has it, for one `parentMilestones` gave out. */
+  whole(task: Task): Task {
+    return (this.parent && this.isParents(task.id) && findTaskById(this.parent, task.id)) || task
   }
 
   taskById(taskId: string): Task | null {
     const owner = this.projectOf(taskId)
-    return owner ? findTaskById(owner, taskId) : null
+    return owner && this.projects.includes(owner) ? findTaskById(owner, taskId) : null
   }
 
   /** Groups task ids by owning project, so a bulk action becomes one call per project. */
@@ -187,7 +211,8 @@ export class ProjectScope {
 
   /** A task's progress as every view shows it, whole percent. */
   progressOf(taskId: string): number {
-    const task = this.taskById(taskId)
+    const owner = this.projectOf(taskId)
+    const task = owner && findTaskById(owner, taskId)
     return task ? shownProgress(task, this.configOf(taskId)) : 0
   }
 

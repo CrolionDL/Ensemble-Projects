@@ -7,6 +7,9 @@
   --pm-scale: 1;
 }
 body {
+  /* A project's own milestones, and on `.pm-milestone--parent` those of the project above. */
+  --pm-milestone-color: var(--color-purple);
+  --pm-milestone-parent: var(--color-cyan);
   --pm-font-ui-smaller: calc(var(--font-ui-smaller) * var(--pm-scale, 1));
   --pm-font-ui-small: calc(var(--font-ui-small) * var(--pm-scale, 1));
   --pm-font-ui-medium: calc(var(--font-ui-medium) * var(--pm-scale, 1));
@@ -23,6 +26,9 @@ body {
   --pm-size-4-4: calc(var(--size-4-4) * var(--pm-scale, 1));
   --pm-size-4-6: calc(var(--size-4-6) * var(--pm-scale, 1));
   --pm-size-4-8: calc(var(--size-4-8) * var(--pm-scale, 1));
+}
+.pm-milestone--parent {
+  --pm-milestone-color: var(--pm-milestone-parent);
 }
 .pm-root,
 .pm-pop,

@@ -29,6 +29,8 @@ import {
   getPriorityConfig,
   getStatusConfig,
   gridSize,
+  isMilestoneLine,
+  isQueryActive,
   isTerminalStatus,
   matchesQuery,
   mondayOf,
@@ -48,6 +50,7 @@ import {
 import {
   ChipButton,
   IconButton,
+  PARENT_MILESTONE,
   Popover,
   barAsideText,
   nonWorkingDay,
@@ -62,6 +65,14 @@ import { openTaskModal } from '#ui/ModalFactory'
 import { buildTaskContextMenu } from '#ui/TaskContextMenu'
 import { PluginMenu } from '#ui/PluginMenu'
 import { renderGridInputs } from '#ui/gridInputs'
+import {
+  MILESTONE_ROWS,
+  type MilestoneShow,
+  describeMilestone,
+  isDivider,
+  markParents,
+  parentMilestones
+} from './milestones'
 import { pageBySwipe } from './swipePages'
 import type { SubView, ViewOption } from './SubView'
 import { editTask } from './taskEdits'
@@ -134,6 +145,8 @@ export class CalendarView implements SubView {
   private rows: Rows = { slim: false, lanes: MIN_LANES }
   private shown: string[] = []
   private undated = 0
+  /** The milestones that divide the days, by the date they are drawn on. */
+  private dividers = new Map<string, Task[]>()
   private drag: Drag | null = null
   private dayList: Popover | null = null
   private filterContext!: FilterContext
@@ -153,7 +166,8 @@ export class CalendarView implements SubView {
     private onDrawn: () => void,
     /** A day within the month or week shown. */
     private date: Temporal.PlainDate = today(),
-    private hiding: HiddenDays | null = null
+    private hiding: HiddenDays | null = null,
+    private milestones: MilestoneShow = MILESTONE_ROWS
   ) {}
 
   getDate(): Temporal.PlainDate {
@@ -185,11 +199,11 @@ export class CalendarView implements SubView {
     this.isHidden = this.hiding ? nonWorkingDay(this.hiding.days, workCalendar(settings).exceptions()) : undefined
     this.filterContext = this.scope.filterContext(personKeyer(this.plugin.app))
     const root = this.container.createDiv('pm-calendar')
-    const tasks = flattenTasks(this.scope.tasks())
-      .map((flat) => flat.task)
-      .filter((task) => matchesQuery(task, this.query, this.filterContext))
+    const tasks = this.shownTasks()
     const above = tasksAbove(this.scope.tasks())
-    const undated = tasks.filter((task) => !this.isClosed(task) && !effectiveDue(task, above))
+    const undated = tasks.filter(
+      (task) => !this.isClosed(task) && !effectiveDue(task, above) && this.scope.taskById(task.id)
+    )
     this.undated = undated.length
     this.shown = shownFields(this.fields, 'calendar', this.scope.fieldCatalog())
 
@@ -246,6 +260,31 @@ export class CalendarView implements SubView {
     this.resize.observe(weeksEl)
   }
 
+  /** The tasks the filter leaves, with the milestones among them that divide the days kept apart. */
+  private shownTasks(): Task[] {
+    const { scope, query, milestones } = this
+    const { showArchived } = query.filter
+    const divides = isDivider(scope, milestones)
+    const shown: Task[] = []
+    const lines: Task[] = []
+    for (const project of scope.projects) {
+      const all = flattenTasks(project.tasks).map((flat) => flat.task)
+      const isLine = (task: Task): boolean => isMilestoneLine(task, showArchived) && divides(task)
+      const found = all.filter((task) => !isLine(task) && matchesQuery(task, query, this.filterContext))
+      shown.push(...found)
+      // A filter picks tasks and leaves the lines, but for those of a project none of whose tasks it found.
+      if (found.length || !isQueryActive(query)) lines.push(...all.filter(isLine))
+    }
+    const above = parentMilestones(scope, milestones, query, this.filterContext)
+    if (shown.length || !isQueryActive(query)) lines.push(...above.lines.map(({ task }) => task))
+    this.dividers.clear()
+    for (const line of lines) {
+      const day = parsePlainDate(line.due)?.toString()
+      if (day) this.dividers.set(day, [...(this.dividers.get(day) ?? []), line])
+    }
+    return [...shown, ...above.listed.map(({ task }) => task)]
+  }
+
   private renderWeekdays(parent: HTMLElement, { columns }: CalendarFrame): void {
     const names = parent.createDiv('pm-calendar-weekdays')
     const all = weekdayNames()
@@ -257,8 +296,16 @@ export class CalendarView implements SubView {
   private renderLeftOut(root: HTMLElement, entries: CalendarEntry[], pages: Page[]): void {
     const { isHidden, hiding } = this
     if (!isHidden || !hiding) return
+    const linesIn = (monday: Temporal.PlainDate, frame?: CalendarFrame): Task[] =>
+      (frame?.columns ?? [0, 1, 2, 3, 4, 5, 6])
+        .map((column) => monday.add({ days: column }))
+        .filter((day) => !frame || !this.isBlank(day, frame))
+        .flatMap((day) => this.dividers.get(day.toString()) ?? [])
     const ids = (weeks: Temporal.PlainDate[], frame?: CalendarFrame): string[] =>
-      weeks.flatMap((monday) => this.segments(entries, monday, frame).map((segment) => segment.task.id))
+      weeks.flatMap((monday) => [
+        ...this.segments(entries, monday, frame).map((segment) => segment.task.id),
+        ...linesIn(monday, frame).map((task) => task.id)
+      ])
     const drawn = new Set(pages.flatMap(({ frame }) => ids(frame.weeks, frame)))
     const missing = new Set(pages.flatMap(({ all }) => ids(all)).filter((id) => !drawn.has(id)))
     if (!missing.size) return
@@ -352,6 +399,7 @@ export class CalendarView implements SubView {
   }
 
   private colorOf(task: Task): string {
+    if (task.type === 'milestone' && this.scope.isParents(task.id)) return 'var(--pm-milestone-parent)'
     const { statuses, priorities } = this.scope.configOf(task.id)
     switch (this.plugin.settings.calendarColor) {
       case 'project':
@@ -589,7 +637,10 @@ export class CalendarView implements SubView {
       chip.toggleClass('pm-calendar-task--now', now >= segment.column && now < segment.column + segment.days)
       chip.toggleClass('pm-calendar-task--before', segment.before)
       chip.toggleClass('pm-calendar-task--after', segment.after)
-      this.makeDraggable(chip, segment.task, (e) => dayAt(this.columnAt(week, e, columns.length)))
+      // One of the project above is here to be seen; its own project is where it is moved.
+      if (this.scope.taskById(segment.task.id)) {
+        this.makeDraggable(chip, segment.task, (e) => dayAt(this.columnAt(week, e, columns.length)))
+      }
     }
     const compact = this.plugin.settings.calendarScale === 'months'
     hidden.forEach((count, column) => {
@@ -640,6 +691,7 @@ export class CalendarView implements SubView {
       tag.toggleClass('pm-calendar-day-mark--worked', !work.off)
       setTooltip(tag, mark)
     }
+    this.renderDividers(cell, head, this.dividers.get(iso) ?? [])
     const add = (): void => this.onAdd({ start: iso, due: iso })
     const has = segments.some((segment) => column >= segment.column && column < segment.column + segment.days)
     if (slim) {
@@ -659,14 +711,50 @@ export class CalendarView implements SubView {
     return cell
   }
 
+  /** A line at the end of the day for each project that has a milestone on it, and their name beside the day's number. */
+  private renderDividers(cell: HTMLElement, head: HTMLElement, tasks: Task[]): void {
+    if (!tasks.length) return
+    const ofParent = (task: Task): boolean => this.scope.isParents(task.id)
+    const kinds = [...new Set(tasks.map(ofParent))]
+    kinds.forEach((parents, at) => {
+      const line = cell.createDiv('pm-calendar-divider')
+      line.toggleClass(PARENT_MILESTONE, parents)
+      line.style.setProperty('--pm-divider-at', String(at))
+    })
+    const [first] = tasks
+    const name = head.createEl('button', { cls: 'pm-calendar-divider-name' })
+    renderMilestoneMark(name, first)
+    name.createSpan({ cls: 'pm-calendar-divider-title', text: first.title })
+    if (tasks.length > 1) name.createSpan({ text: `+${tasks.length - 1}` })
+    name.toggleClass(PARENT_MILESTONE, ofParent(first))
+    setTooltip(name, tasks.map((task) => describeMilestone(task, this.scope)).join('\n'))
+    name.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (tasks.length === 1) this.openTask(first)
+      else this.openDividers(name, tasks)
+    })
+  }
+
+  private openDividers(anchor: HTMLElement, tasks: Task[]): void {
+    const pop = new Popover({ anchor, width: 280 })
+    this.dayList = pop
+    pop.contentEl.addClass('pm-calendar-pop')
+    pop.contentEl.createDiv({ cls: 'pm-calendar-tray-title', text: formatDateLong(tasks[0].due) })
+    const list = pop.contentEl.createDiv('pm-calendar-tray-list')
+    for (const task of tasks) this.renderTask(list, task).addEventListener('click', () => pop.close())
+    pop.open()
+  }
+
   private renderTask(parent: HTMLElement, task: Task): HTMLElement {
     const owner = this.scope.projectOf(task.id)
     const { statuses, priorities } = this.scope.configOf(task.id)
     const chip = parent.createDiv({ cls: 'pm-calendar-task', attr: { role: 'button', tabindex: '0' } })
     chip.dataset.taskId = task.id
     chip.style.setProperty('--pm-calendar-color', this.colorOf(task))
-    if (task.type === 'milestone') renderMilestoneMark(chip, task)
-    else if (this.shown.includes('status')) renderStatusDot(chip, task.status, statuses, 'pm-calendar-task-dot')
+    if (task.type === 'milestone') {
+      renderMilestoneMark(chip, task)
+      if (this.scope.isParents(task.id)) markParents(chip, this.scope)
+    } else if (this.shown.includes('status')) renderStatusDot(chip, task.status, statuses, 'pm-calendar-task-dot')
     const text = chip.createDiv('pm-calendar-task-text')
     text.createSpan({ cls: 'pm-calendar-task-title', text: task.title })
     if (owner && this.shown.includes('project')) text.createSpan({ cls: 'pm-calendar-task-project', text: owner.title })
@@ -705,7 +793,11 @@ export class CalendarView implements SubView {
       if (!owner) return
       e.preventDefault()
       const menu = new PluginMenu()
-      buildTaskContextMenu(menu, task, { plugin: this.plugin, project: owner, onRefresh: this.onRefresh })
+      buildTaskContextMenu(menu, this.scope.whole(task), {
+        plugin: this.plugin,
+        project: owner,
+        onRefresh: this.onRefresh
+      })
       menu.showAtMouseEvent(e)
     })
     return chip
@@ -713,7 +805,7 @@ export class CalendarView implements SubView {
 
   private openTask(task: Task): void {
     const owner = this.scope.projectOf(task.id)
-    if (owner) openTaskModal(this.plugin, owner, { task, onSave: () => this.onRefresh() })
+    if (owner) openTaskModal(this.plugin, owner, { task: this.scope.whole(task), onSave: () => this.onRefresh() })
   }
 
   private renderUndated(main: HTMLElement, tasks: Task[]): void {

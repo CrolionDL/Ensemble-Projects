@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In a sub-project, the table, calendar and timeline can show the parent project's milestones too. The milestones button sets this project's and the parent's separately: show, dividers or hide. The parent's stay out until you ask for them. They have a color of their own, open from where they are, and are neither counted nor selected with the sub-project's tasks. The settings have the default for each view.
+- The calendar and the timeline can show milestones as dividers, a line at the end of their day with their name at the top. Exported timelines show this project's too.
+
+### Changed
+
+- A divider keeps its color once it is overdue, so that both kinds stay apart; the date still turns red. On the timeline, the line and name of a milestone have that color as well, no longer that of its status; so do the diamonds while the parent's are shown.
+
 ## [0.14.0] - 2026-12-29
 
 ### Added

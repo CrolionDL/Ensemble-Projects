@@ -301,13 +301,13 @@ button.pm-chip-btn--active:hover {
   width: 7px;
   height: 7px;
   border-radius: 1px;
-  background: var(--color-purple);
+  background: var(--pm-milestone-color);
   transform: rotate(45deg);
 }
 .pm-milestone-mark--key {
   width: 6px;
   height: 6px;
-  outline: 1px solid var(--color-purple);
+  outline: 1px solid var(--pm-milestone-color);
   outline-offset: 1.5px;
 }
 /* A milestone as a line between the tasks due by it and those due later. */
@@ -327,13 +327,13 @@ button.pm-chip-btn--active:hover {
   content: '';
   flex: 0 0 16px;
   height: 1px;
-  background: var(--color-purple);
+  background: var(--pm-milestone-color);
 }
 .pm-milestone-line-rule {
   flex: 1 1 24px;
   min-width: 24px;
   height: 1px;
-  background: var(--color-purple);
+  background: var(--pm-milestone-color);
 }
 button.pm-milestone-line-title,
 .pm-milestone-line-title {
@@ -367,10 +367,6 @@ button.pm-milestone-line-title:hover {
 }
 .pm-milestone-line--done .pm-milestone-line-inner {
   opacity: 0.6;
-}
-.pm-milestone-line--overdue .pm-milestone-line-inner::before,
-.pm-milestone-line--overdue .pm-milestone-line-rule {
-  background: var(--color-red);
 }
 /* The cell stays a real table cell, so a row made taller by another column still centers
    the title. The title and its badges are this flex row inside it. */

@@ -16,6 +16,7 @@ import {
   makeTask,
   setLocale
 } from '@dotpm/core'
+import type { MilestoneShow } from '../milestones'
 import { GanttView, wheelAxis } from './GanttView'
 
 const menus = vi.hoisted((): { title: string; run: () => void }[] => [])
@@ -91,10 +92,16 @@ describe('GanttView', () => {
     for (const entry of tasks) await store.insertTask(created, entry)
     return created
   }
-  const show = (projects: Project[], sort: SortRule[] = [], table?: string): void => {
+  const show = (
+    projects: Project[],
+    sort: SortRule[] = [],
+    table?: string,
+    milestones?: MilestoneShow,
+    parent?: Project
+  ): void => {
     view = new GanttView(
       host,
-      new ProjectScope({ kind: 'vault' }, projects, store),
+      new ProjectScope({ kind: 'vault' }, projects, store, parent),
       plugin,
       () => {
         view.refresh()
@@ -108,10 +115,13 @@ describe('GanttView', () => {
       {},
       () => {},
       sort,
-      { field: 'status', table }
+      { field: 'status', table },
+      milestones
     )
     view.render()
   }
+  const names = (selector: string): (string | null)[] =>
+    [...host.querySelectorAll(selector)].map((el) => el.textContent)
   const group = (id: string): Element => found(host.querySelector(`.pm-gantt-bar-group[data-task-id="${id}"]`))
   const dot = (id: string, side: 'left' | 'right'): Element =>
     found(group(id).querySelectorAll('.pm-gantt-link-dot')[side === 'left' ? 0 : 1])
@@ -328,5 +338,41 @@ describe('GanttView', () => {
     host.querySelector<HTMLElement>('.pm-gantt-jump')?.click()
     expect(arrows()).toHaveLength(1)
     expect(host.querySelector('.pm-gantt-bar-group--found')?.getAttribute('data-task-id')).toBe('early')
+  })
+
+  describe('milestones', () => {
+    const stone = (id: string, day: number): Task => task(id, day, day, { type: 'milestone', start: '' })
+    const setUp = async (): Promise<[Project, Project]> => {
+      const above = await project('Above', [task('top', 1, 3), stone('gate', 28)])
+      return [above, await project('Child', [task('a', 5, 9), stone('mine', 12)], above)]
+    }
+
+    it('divide the timeline without a row, each project in its color', async () => {
+      const [above, child] = await setUp()
+      show([child], [], undefined, { own: 'lines', parents: 'lines' }, above)
+      expect(names('.pm-gantt-label-title')).toEqual(['a'])
+      expect(host.querySelectorAll('.pm-gantt-milestone-divider')).toHaveLength(2)
+      expect(host.querySelectorAll('.pm-gantt-milestone-divider.pm-milestone--parent')).toHaveLength(1)
+      const hits = [...host.querySelectorAll('.pm-gantt-milestone-divider-hit')]
+      expect(hits).toHaveLength(2)
+    })
+
+    it('of the project above have rows that stay out of the heading, the order and links', async () => {
+      const [above, child] = await setUp()
+      const other = await project('Other', [task('b', 1, 2)])
+      show([child, other], [], 'project', { own: 'rows', parents: 'rows' }, above)
+      expect(names('.pm-gantt-label-title')).toEqual(['gate', 'a', 'mine', 'b'])
+      expect(names('.pm-project-heading-count')).toEqual(['2 个任务', '1 个任务'])
+      const row = found(host.querySelector<HTMLElement>('.pm-gantt-label-row.pm-milestone--parent'))
+      expect(row.draggable).toBeFalsy()
+      expect(host.querySelectorAll('.pm-gantt-label-dot--by-project')).toHaveLength(2)
+      expect(host.querySelector('.pm-gantt-bar-group.pm-milestone--parent .pm-gantt-link-dot')).toBeNull()
+    })
+
+    it('of the project above stay out by default', async () => {
+      const [above, child] = await setUp()
+      show([child], [], undefined, undefined, above)
+      expect(names('.pm-gantt-label-title')).toEqual(['a', 'mine'])
+    })
   })
 })

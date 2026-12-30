@@ -212,7 +212,31 @@
 .pm-gantt-milestone:hover {
   filter: brightness(1.2);
 }
+.pm-gantt-svg--by-project .pm-gantt-milestone {
+  fill: var(--pm-milestone-color);
+}
+.pm-gantt-milestone-line {
+  stroke: var(--pm-milestone-color);
+  stroke-width: 1px;
+  stroke-dasharray: 4 4;
+  opacity: 0.4;
+}
+.pm-gantt-milestone-divider {
+  stroke: var(--pm-milestone-color);
+  stroke-width: 2px;
+  pointer-events: none;
+}
+/* Wider than the line it follows, to be pointed at. */
+.pm-gantt-milestone-divider-hit {
+  stroke: transparent;
+  stroke-width: 10px;
+  pointer-events: stroke;
+}
+.pm-gantt-milestone-open {
+  cursor: pointer;
+}
 .pm-gantt-milestone-label {
+  fill: var(--pm-milestone-color);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.03em;

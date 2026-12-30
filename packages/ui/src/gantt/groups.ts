@@ -31,7 +31,9 @@ export interface GanttRows {
 export function layoutRows(
   groups: GanttGroup[],
   collapsedIds: ReadonlySet<string>,
-  headed = groups.length > 1
+  headed = groups.length > 1,
+  /** Tasks that only stand among a group's: its heading neither counts them nor spans their dates. */
+  guests: ReadonlySet<string> = new Set()
 ): GanttRows {
   const rows: GanttRows = { tasks: [], groups: [], count: 0 }
   const addTasks = (tasks: Task[], indent: number): void => {
@@ -45,11 +47,12 @@ export function layoutRows(
   }
 
   const tasksOf = (group: GanttGroup): Task[] => flattenTasks(group.tasks).map((flat) => flat.task)
-  walkGroups(groups, collapsedIds, tasksOf, (heading, tasks) => {
+  walkGroups(groups, collapsedIds, tasksOf, (heading, under) => {
+    const tasks = under.filter((task) => !guests.has(task.id))
     const dates = tasks.flatMap((task) => [task.start, task.due]).filter((date) => parsePlainDate(date))
     dates.sort()
     const span = dates.length ? { start: dates[0], due: dates[dates.length - 1] } : null
-    rows.groups.push({ ...heading, span, row: rows.count++ })
+    rows.groups.push({ ...heading, count: tasks.length, span, row: rows.count++ })
     if (!heading.collapsed) addTasks(heading.group.tasks, heading.depth + 1)
   })
   return rows

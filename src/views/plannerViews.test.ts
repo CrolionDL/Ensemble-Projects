@@ -18,6 +18,7 @@ import {
   today
 } from '@dotpm/core'
 import { CalendarView } from './CalendarView'
+import type { MilestoneShow } from './milestones'
 import { MatrixView } from './MatrixView'
 
 vi.mock('#ui/ModalFactory', () => ({}))
@@ -93,6 +94,48 @@ describe('planner views', () => {
     host.remove()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  describe('milestones in the calendar', () => {
+    const show = (own: MilestoneShow['own'], parents: MilestoneShow['parents'], above: Project): void => {
+      new CalendarView(
+        host,
+        new ProjectScope({ kind: 'vault' }, [project], store, above),
+        plugin,
+        () => Promise.resolve(),
+        query,
+        {},
+        () => {},
+        () => {},
+        today(),
+        null,
+        { own, parents }
+      ).render()
+    }
+    const count = (selector: string): number => host.querySelectorAll(selector).length
+
+    it('are lines at the end of their day or tasks on it, those of the project above in their color', async () => {
+      const above = await store.createProject('Above', 'Projects')
+      const stone = (id: string): Task => makeTask({ id, title: id, type: 'milestone', status: 'todo', due: ahead(0) })
+      await store.insertTask(above, stone('gate'))
+      await store.insertTask(project, stone('mine'))
+
+      show('lines', 'lines', above)
+      expect(count('.pm-calendar-divider')).toBe(2)
+      expect(count('.pm-calendar-divider.pm-milestone--parent')).toBe(1)
+      expect(count('.pm-calendar-task')).toBe(0)
+      expect(host.querySelector('.pm-calendar-divider-name')?.textContent).toBe('mine+1')
+
+      show('hidden', 'rows', above)
+      expect(count('.pm-calendar-divider')).toBe(0)
+      const chip = found(host.querySelector<HTMLElement>('.pm-calendar-task.pm-milestone--parent'))
+      expect(chip.dataset.taskId).toBe('gate')
+      expect(chip.draggable).toBeFalsy()
+
+      show('rows', 'hidden', above)
+      expect(count('.pm-milestone--parent')).toBe(0)
+      expect(count('.pm-calendar-task')).toBe(1)
+    })
   })
 
   describe('CalendarView', () => {

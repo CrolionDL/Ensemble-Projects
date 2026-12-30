@@ -1,6 +1,7 @@
 import { clickTarget } from '../PMViewRouter'
 import {
   Chip,
+  PARENT_MILESTONE,
   CollapseToggle,
   IconButton,
   type GanttGroupRow,
@@ -8,6 +9,7 @@ import {
   renderGroupLabel,
   renderStatusDot,
   safeAsync,
+  setTooltip,
   ROW_HEIGHT,
   VALUE_GROUP,
   scaled
@@ -27,6 +29,10 @@ export interface LabelContext {
   collapsedIds: ReadonlySet<string>
   /** Whether rows can be dragged into another order; not while a sort decides it. */
   canReorder: boolean
+  /** The rows of the project above: they stand here, but have no place in the order. */
+  guests: ReadonlySet<string>
+  /** Milestones are told apart by project, with those of the one above among them, rather than by status. */
+  byProject: boolean
   onRefresh: () => Promise<void>
 }
 
@@ -66,9 +72,11 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
   el.style.height = `${ROW_HEIGHT}px`
   el.style.paddingLeft = `${scaled(depth * 18 + 8)}px`
   el.dataset.taskId = task.id
-  attachTaskMenu(el, task, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
+  const guest = ctx.guests.has(task.id)
+  const whole = ctx.scope.whole(task)
+  attachTaskMenu(el, whole, { plugin: ctx.plugin, project, onRefresh: ctx.onRefresh })
 
-  if (ctx.canReorder) makeReorderable(el, task, project, ctx)
+  if (ctx.canReorder && !guest) makeReorderable(el, task, project, ctx)
 
   if (task.subtasks.length > 0) {
     new CollapseToggle(el, {
@@ -83,26 +91,36 @@ export function renderTaskLabel(container: HTMLElement, task: Task, depth: numbe
     el.createSpan({ cls: 'pm-gantt-label-spacer' })
   }
 
-  renderStatusDot(el, task.status, ctx.statuses, labelDotClass(task))
+  if (task.type === 'milestone' && ctx.byProject) {
+    el.createSpan(`${labelDotClass(task)} pm-gantt-label-dot--by-project`)
+    if (ctx.scope.isParents(task.id)) {
+      el.addClass(PARENT_MILESTONE)
+      setTooltip(el, t('milestones.ofParent', { title: project.title }))
+    }
+  } else {
+    renderStatusDot(el, task.status, ctx.statuses, labelDotClass(task))
+  }
 
   // The button follows the name, and shows once the pointer is near the two.
   const name = el.createDiv('pm-gantt-label-name')
   const titleEl = name.createSpan({ text: task.title, cls: 'pm-gantt-label-title' })
   titleEl.addEventListener('click', () => {
-    openTaskModal(ctx.plugin, project, { task, onSave: () => ctx.onRefresh() })
+    openTaskModal(ctx.plugin, project, { task: whole, onSave: () => ctx.onRefresh() })
   })
-  new IconButton(name)
-    .setIcon('plus')
-    .setTooltip(t('taskMenu.addSubtask'))
-    .setRevealOnHover(true)
-    .onClick((e) => {
-      e.stopPropagation()
-      openTaskModal(ctx.plugin, project, { parentId: task.id, onSave: () => ctx.onRefresh() })
-    })
+  if (!guest) {
+    new IconButton(name)
+      .setIcon('plus')
+      .setTooltip(t('taskMenu.addSubtask'))
+      .setRevealOnHover(true)
+      .onClick((e) => {
+        e.stopPropagation()
+        openTaskModal(ctx.plugin, project, { parentId: task.id, onSave: () => ctx.onRefresh() })
+      })
+  }
 
   // A predecessor outside this view draws no arrow, so the row says it is there.
   const elsewhere = task.dependencies
-    .filter((id) => !ctx.scope.taskById(id))
+    .filter((id) => !ctx.scope.taskById(id) && !ctx.guests.has(id))
     .map((id) => ctx.plugin.index.task(id))
     .filter((ref): ref is TaskRef => ref !== null)
   if (elsewhere.length) {

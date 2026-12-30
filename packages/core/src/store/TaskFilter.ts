@@ -2,6 +2,7 @@ import { parsePlainDate, Temporal, today } from '../dates'
 import type { DateBucket, FilterCondition, FilterState, StatusConfig, Task, TaskQuery } from '../types'
 import { displayName, isTerminalStatus, stringifyCustomValue } from '../utils'
 import { filterKind, filterValue, valueKey, type FilterContext } from './FilterFields'
+import { leavesOut } from './Milestones'
 import type { FlatTask } from './TaskTreeOps'
 
 /** Whether anything narrows the view. Showing archived tasks widens it, so it doesn't count. */
@@ -16,7 +17,7 @@ export function countActiveFilters(filter: FilterState): number {
 
 export function matchesQuery(task: Task, query: TaskQuery, ctx: FilterContext): boolean {
   if (task.archived && !query.filter.showArchived) return false
-  if (query.hideMilestones && task.type === 'milestone') return false
+  if (leavesOut(query.hideMilestones, task)) return false
   if (!query.filter.conditions.every((condition) => matchesCondition(task, condition, ctx))) return false
   return matchesSearch(task, query.text, ctx)
 }

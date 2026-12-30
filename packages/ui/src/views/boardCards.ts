@@ -2,6 +2,8 @@ import {
   type CustomFieldDef,
   type Task,
   flattenTasks,
+  type TaskQuery,
+  leavesOut,
   liftMilestones,
   formatDateLong,
   stringifyCustomValue,
@@ -10,10 +12,10 @@ import {
 import type { CardFieldValue } from '../composites/KanbanCard'
 
 /** The tasks a board deals cards for: the top-level ones, or every task once subtasks get cards of their own. */
-export function boardCandidates(tasks: Task[], fields: string[], hideMilestones = false): Task[] {
+export function boardCandidates(tasks: Task[], fields: string[], hide: TaskQuery['hideMilestones'] = false): Task[] {
   if (fields.includes('subtasks')) return flattenTasks(tasks).map((flat) => flat.task)
   // What is under a milestone left out would be left out with it.
-  return hideMilestones ? liftMilestones(tasks, (task) => !task.archived) : tasks
+  return hide ? liftMilestones(tasks, (task) => !task.archived && leavesOut(hide, task)) : tasks
 }
 
 /** A description as one line of plain text, cut to what a card has room for. */
