@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
 ### Added
 
 - In a sub-project, the table, calendar and timeline can show the parent project's milestones too. The milestones button sets this project's and the parent's separately: show, dividers or hide. The parent's stay out until you ask for them. They have a color of their own, open from where they are, and are neither counted nor selected with the sub-project's tasks. The settings have the default for each view.

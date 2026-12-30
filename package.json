@@ -1,6 +1,6 @@
 {
   "name": "ensemble-projects",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "See how every project and sub-project is progressing, over plain Markdown notes in Obsidian.",
   "repository": "github:CrolionDL/Ensemble-Projects",
   "type": "module",
